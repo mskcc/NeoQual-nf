@@ -1,12 +1,11 @@
 process PHYLOWGS_WRITERESULTSGO {
     tag "$meta.id"
     label 'process_medium'
-    // Reuses the existing phylowgs container: write_results_go.py (bin/) only
-    // replaces the pickle-based tree loader, it still calls the same
-    // pwgsresults.ResultMunger / JsonWriter classes this image already ships.
+    // Native Go `phylowgs-go write-results` (same CLI/output as Python write_results.py), shipped in the
+    // phylowgs-go image. Needs the explicit docker.io/ host (see PHYLOWGS_MULTIEVOLVEGO).
     container "${ workflow.containerEngine == 'singularity' && !task.ext.singularity_pull_docker_container ?
-        'docker://ghcr.io/mskcc-omics-workflows/phylowgs:v1.5-msk':
-        'ghcr.io/mskcc-omics-workflows/phylowgs:v1.5-msk' }"
+        'docker://docker.io/orgeraj/phylowgs-go:go-native-3b381c0':
+        'docker.io/orgeraj/phylowgs-go:go-native-3b381c0' }"
 
     input:
     tuple val(meta), path(trees), path(mutlist)
@@ -25,7 +24,7 @@ process PHYLOWGS_WRITERESULTSGO {
     def prefix = task.ext.prefix ?: "${meta.id}"
 
     """
-    write_results_go.py \\
+    phylowgs-go write-results \\
         ${args} \\
         --include-ssm-names \\
         ${prefix} \\
@@ -36,7 +35,7 @@ process PHYLOWGS_WRITERESULTSGO {
         ${prefix}.mutass.zip
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":
-	    phylowgs: \$PHYLOWGS_TAG
+	    phylowgs_go: \$PHYLOWGS_GO_TAG
 	END_VERSIONS
     """
 
@@ -50,7 +49,7 @@ process PHYLOWGS_WRITERESULTSGO {
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":
-	    phylowgs: \$PHYLOWGS_TAG
+	    phylowgs_go: \$PHYLOWGS_GO_TAG
 	END_VERSIONS
     """
 }

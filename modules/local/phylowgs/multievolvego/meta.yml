@@ -44,13 +44,12 @@ output:
           description: >
             Zip of included tree snapshots. Same file naming/layout as
             PHYLOWGS_MULTIEVOLVE's trees.zip, but JSON-encoded rather than
-            pickled — feeds PHYLOWGS_MULTIEVOLVEGO's write_results_go.py
-            adapter (in bin/), not the upstream python2 write_results.py
-            directly.
+            pickled — feeds `phylowgs-go write-results`
+            (not the upstream python2 write_results.py).
           pattern: "trees.zip"
       - chains/mutlist.json:
           type: file
-          description: Mutation reference table, paired with trees.zip for write_results_go.py
+          description: Mutation reference table, paired with trees.zip for phylowgs-go write-results
           pattern: "mutlist.json"
   - best_tree:
       - chains/best_tree.json:
