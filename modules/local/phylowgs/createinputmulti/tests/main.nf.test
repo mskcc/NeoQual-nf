@@ -66,6 +66,7 @@ nextflow_process {
                 // Site in s1 (t_ref 331, t_alt 8) but dropped from s2: second value is the script's
                 // imputation (alt = 0 so a == d, at imputed depth 323). 323 is what the script
                 // emits (geometric-mean depth), asserted as observed, not derived independently.
+                // NOTE: the second value below is the script's own imputation, not independently derived.
                 { assert bySite['2_38301947_C_T'][2] == '331,323' },
                 { assert bySite['2_38301947_C_T'][3] == '339,323' },
                 { assert process.out.imputed[0][1].toString().trim() == '23' },
