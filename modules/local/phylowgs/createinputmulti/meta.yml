@@ -20,13 +20,19 @@ input:
         type: map
         description: |
           Groovy Map with patient id, e.g. `[ id:'pat', n_samples:2 ]`
+    - sample_ids:
+        type: list
+        description: |
+          Sample ids, one per tumor, in `order` rank. sample_ids, mafs and cnvs are parallel lists
+          and MUST be built from one rank-sorted stream of [idx, id, maf, cnv] tuples.
+          Length mismatch fails the task early.
     - mafs:
         type: file
-        description: unfiltered MAFs with read counts, one per tumor, in `order` rank
+        description: unfiltered MAFs with read counts, one per tumor, in `order` rank (staged as maf<k>/, so equal basenames are fine)
         pattern: "*.maf"
     - cnvs:
         type: file
-        description: parsed CNV files (parse_cnvs.py output), same tumor order as mafs
+        description: parsed CNV files (parse_cnvs.py output), same tumor order (staged as cnv<k>/, so every file may be named cnvs.txt)
         pattern: "*.txt"
 output:
   - phylowgsinput:
@@ -47,7 +53,7 @@ output:
           description: Groovy Map as in input
       - sample_order.tsv:
           type: file
-          description: "`index<TAB>sample` (0-based index, sample = MAF basename), one line per tumor in order rank"
+          description: "`index<TAB>sample` (0-based index, sample = the sample_ids entry), one line per tumor in order rank"
           pattern: "sample_order.tsv"
   - imputed:
       - pmeta:

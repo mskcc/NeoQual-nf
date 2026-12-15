@@ -17,15 +17,26 @@ nextflow_process {
 
     test("two_samples") {
 
+        // Worst-case staging: every MAF is literally tumor.maf and every CNV literally cnvs.txt
+        // (as PHYLOWGS_PARSECNVS emits), from different dirs. Ids differ from file names so
+        // sample_order.tsv must come from sample_ids.
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def mk = { String src, String name ->
+            def d = java.nio.file.Files.createTempDirectory('cim')
+            java.nio.file.Files.copy(java.nio.file.Paths.get(fx + "/" + src), d.resolve(name))
+            d.resolve(name).toString()
+        }
+        def m1 = mk('s1.maf', 'tumor.maf');   def m2 = mk('s2.maf', 'tumor.maf')
+        def c1 = mk('s1.cnvs.txt', 'cnvs.txt'); def c2 = mk('s2.cnvs.txt', 'cnvs.txt')
+
         when {
             process {
                 """
                 input[0] = [
                     [ id:'pat', n_samples:2 ],
-                    [ file("${projectDir}/tests/fixtures/multisample/s1.maf", checkIfExists: true),
-                      file("${projectDir}/tests/fixtures/multisample/s2.maf", checkIfExists: true) ],
-                    [ file("${projectDir}/tests/fixtures/multisample/s1.cnvs.txt", checkIfExists: true),
-                      file("${projectDir}/tests/fixtures/multisample/s2.cnvs.txt", checkIfExists: true) ]
+                    [ 'tumA', 'tumB' ],
+                    [ file('${m1}'), file('${m2}') ],
+                    [ file('${c1}'), file('${c2}') ]
                 ]
                 """
             }
@@ -33,6 +44,7 @@ nextflow_process {
 
         then {
             def ssm = path(process.out.phylowgsinput[0][2]).readLines()
+            def bySite = ssm.drop(1).collectEntries { def f = it.split('\t') as List; [(f[1]): f] }
             def header = ssm[0].split('\t') as List
             def rows = ssm.drop(1).collect { it.split('\t') as List }
             def aIdx = header.indexOf('a')
@@ -45,7 +57,17 @@ nextflow_process {
                 { assert rows.every { it[aIdx].split(',').size() == 2 && it[dIdx].split(',').size() == 2 } },
                 { assert cnv.size() > 1 },
                 { assert cnv.drop(1).every { it.split('\t')[2].split(',').size() == 2 } },
-                { assert path(process.out.order[0][1]).readLines() == ['0\ts1', '1\ts2'] },
+                { assert path(process.out.order[0][1]).readLines() == ['0\ttumA', '1\ttumB'] },
+                // Site in both MAFs. a = ref reads, d = ref+alt. Values read straight from the
+                // fixture MAF (s1: t_ref 439 t_alt 6; s2: t_ref 411 t_alt 7), NOT from module output;
+                // a swapped sample order would give '411,439' / '418,445'.
+                { assert bySite['1_8425918_C_T'][2] == '439,411' },
+                { assert bySite['1_8425918_C_T'][3] == '445,418' },
+                // Site in s1 (t_ref 331, t_alt 8) but dropped from s2: second value is the script's
+                // imputation (alt = 0 so a == d, at imputed depth 323). 323 is what the script
+                // emits (geometric-mean depth), asserted as observed, not derived independently.
+                { assert bySite['2_38301947_C_T'][2] == '331,323' },
+                { assert bySite['2_38301947_C_T'][3] == '339,323' },
                 { assert process.out.imputed[0][1].toString().trim() == '23' },
                 { assert process.out.imputed[0][0].id == 'pat' }
             )
@@ -61,6 +83,7 @@ nextflow_process {
                 """
                 input[0] = [
                     [ id:'pat', n_samples:2 ],
+                    [ 'tumA', 'tumB' ],
                     [ file("${projectDir}/tests/fixtures/multisample/s1.maf", checkIfExists: true),
                       file("${projectDir}/tests/fixtures/multisample/s2.maf", checkIfExists: true) ],
                     [ file("${projectDir}/tests/fixtures/multisample/s1.cnvs.txt", checkIfExists: true),
@@ -73,9 +96,34 @@ nextflow_process {
         then {
             assertAll(
                 { assert process.success },
-                { assert path(process.out.order[0][1]).readLines() == ['0\ts1', '1\ts2'] },
+                { assert path(process.out.order[0][1]).readLines() == ['0\ttumA', '1\ttumB'] },
                 { assert process.out.phylowgsinput[0][1].toString().endsWith('cnv_data.txt') },
                 { assert process.out.phylowgsinput[0][2].toString().endsWith('ssm_data.txt') }
+            )
+        }
+    }
+
+    test("length mismatch fails early") {
+
+        when {
+            process {
+                """
+                input[0] = [
+                    [ id:'pat', n_samples:2 ],
+                    [ 'tumA' ],
+                    [ file("${projectDir}/tests/fixtures/multisample/s1.maf", checkIfExists: true),
+                      file("${projectDir}/tests/fixtures/multisample/s2.maf", checkIfExists: true) ],
+                    [ file("${projectDir}/tests/fixtures/multisample/s1.cnvs.txt", checkIfExists: true),
+                      file("${projectDir}/tests/fixtures/multisample/s2.cnvs.txt", checkIfExists: true) ]
+                ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('differ in length') }
             )
         }
     }
