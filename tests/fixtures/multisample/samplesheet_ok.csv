@@ -1,0 +1,6 @@
+sample,maf,facets_hisens_cncf,hla_file,patient,order
+tA1,/data/tA1.maf,/data/tA1_cncf.txt,/data/tA1_hla.txt,patientA,1
+tA2,/data/tA2.maf,/data/tA2_cncf.txt,/data/tA2_hla.txt,patientA,2
+tB3,/data/tB3.maf,/data/tB3_cncf.txt,/data/tB3_hla.txt,patientB,3
+tB1,/data/tB1.maf,/data/tB1_cncf.txt,/data/tB1_hla.txt,patientB,1
+tB2,/data/tB2.maf,/data/tB2_cncf.txt,/data/tB2_hla.txt,patientB,2

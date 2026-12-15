@@ -49,6 +49,13 @@
             "fa_icon": "fas fa-cogs",
             "description": "Neoantigen pipeline-specific parameters.",
             "properties": {
+                "multisample": {
+                    "type": "boolean",
+                    "default": false,
+                    "fa_icon": "fas fa-layer-group",
+                    "description": "Enable multisample mode: the samplesheet has one row per tumor with extra 'patient' and 'order' columns (schema: assets/schema_input_multisample.json).",
+                    "help_text": "When false (default) the original per-sample samplesheet (assets/schema_input.json) is used and pipeline behaviour is unchanged."
+                },
                 "kd_cutoff": {
                     "type": "number",
                     "default": 2000,

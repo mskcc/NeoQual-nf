@@ -1,0 +1,65 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://raw.githubusercontent.com/mskcc/neoqual-nf/master/assets/schema_input_multisample.json",
+    "title": "mskcc/neoqual-nf pipeline - params.input schema (multisample)",
+    "description": "Schema for the file provided with params.input",
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "sample": {
+                "type": "string",
+                "pattern": "^\\S+$",
+                "errorMessage": "Sample name must be provided and cannot contain spaces",
+                "meta": [
+                    "id"
+                ]
+            },
+            "maf": {
+                "type": "string",
+                "format": "file-path",
+                "exists": true,
+                "pattern": "^\\S+.maf$",
+                "errorMessage": "TEMPO outputted maf file.  Other mafs may be usable. '*.maf'"
+            },
+            "facets_hisens_cncf": {
+                "type": "string",
+                "format": "file-path",
+                "exists": true,
+                "pattern": "^\\S+.txt$",
+                "errorMessage": "Facets hisens cncf file output for the sample pair '*.txt'"
+            },
+            "hla_file": {
+                "type": "string",
+                "format": "file-path",
+                "exists": true,
+                "pattern": "^\\S+.txt$",
+                "errorMessage": "HLA_file output by polysolver."
+            },
+            "patient": {
+                "type": "string",
+                "pattern": "^\\S+$",
+                "errorMessage": "Patient name must be provided and cannot contain spaces",
+                "meta": [
+                    "patient"
+                ]
+            },
+            "order": {
+                "type": "integer",
+                "minimum": 1,
+                "errorMessage": "Order must be an integer >= 1 (temporal/sampling order of the tumor within the patient)",
+                "meta": [
+                    "order"
+                ]
+            }
+        },
+        "required": [
+            "sample",
+            "maf",
+            "facets_hisens_cncf",
+            "hla_file",
+            "patient",
+            "order"
+        ]
+    }
+}

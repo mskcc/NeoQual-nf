@@ -1,0 +1,63 @@
+nextflow_workflow {
+
+    name "Test Subworkflow MULTISAMPLE_INPUT"
+    script "../main.nf"
+    workflow "MULTISAMPLE_INPUT"
+
+    tag "subworkflows"
+    tag "multisample_input"
+
+    test("groups_valid_patients") {
+
+        when {
+            workflow {
+                """
+                input[0] = channel
+                    .fromPath("${projectDir}/tests/fixtures/multisample/samplesheet_ok.csv")
+                    .splitCsv(header: true)
+                    .map { r -> [[id: r.sample, patient: r.patient, order: r.order as int], file(r.maf), file(r.facets_hisens_cncf), file(r.hla_file)] }
+                """
+            }
+        }
+
+        then {
+            def patients = workflow.out.patients.collectEntries { p -> [p[0].id, p] }
+            def tumors   = workflow.out.tumors.collect { it[0] }
+            assertAll(
+                { assert workflow.success },
+                { assert patients.size() == 2 },
+                { assert patients['patientA'][0].n_samples == 2 },
+                { assert patients['patientB'][0].n_samples == 3 },
+                { assert patients['patientB'][1].collect { it.order } == [1, 2, 3] },
+                { assert tumors.size() == 5 },
+                { assert tumors.find { it.patient == 'patientB' && it.order == 3 }.idx == 2 },
+                { assert tumors.find { it.patient == 'patientA' && it.order == 1 }.idx == 0 }
+            )
+        }
+    }
+
+    test("rejects_bad_patients") {
+
+        when {
+            workflow {
+                """
+                input[0] = channel
+                    .fromPath("${projectDir}/tests/fixtures/multisample/samplesheet_bad.csv")
+                    .splitCsv(header: true)
+                    .map { r -> [[id: r.sample, patient: r.patient, order: r.order as int], file(r.maf), file(r.facets_hisens_cncf), file(r.hla_file)] }
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.success },
+                { assert workflow.out.patients.size() == 1 },
+                { assert workflow.out.patients[0][0].id == 'patientF' },
+                { assert workflow.out.tumors.size() == 2 },
+                { assert workflow.out.rejected[0].contains('rejected 3 patients') },
+                { assert workflow.out.rejected[0].contains('single_tumor=1') && workflow.out.rejected[0].contains('duplicate_order=2') }
+            )
+        }
+    }
+}

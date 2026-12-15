@@ -91,8 +91,10 @@ workflow PIPELINE_INITIALISATION {
     // Create channel from input file provided through params.input
     //
 
+    def input_schema = params.multisample ? "${projectDir}/assets/schema_input_multisample.json" : "${projectDir}/assets/schema_input.json"
+
     channel
-        .fromList(samplesheetToList(input, "${projectDir}/assets/schema_input.json"))
+        .fromList(samplesheetToList(input, input_schema))
         .map {
             meta, maf, facets_gene, hla_file ->
                 [meta, maf, facets_gene, hla_file]
