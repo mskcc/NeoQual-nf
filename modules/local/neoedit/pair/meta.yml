@@ -4,7 +4,9 @@ description: >
   Pairwise (primary vs later tumor) neoantigen-editing analysis. Runs bin/neoedit_pair.py,
   which annotates both clone-tree JSONs with later-tumor clone fractions (tilde files),
   fits the step-4 model (Sigma_I, Sigma_P, KL_prediction, KL_null, N_eff, delta_ll, n_trees,
-  n_clones_new) and writes the per-clone step-3 table.
+  n_clones_new, n_empty_clones_primary/_later) and writes the per-clone step-3 table.
+  The step-3 table deliberately omits the root clone (clone 0): its obs_ratio and model_ratio
+  are 1 by construction, so the authors' own table row carries no information here.
   Container neoantigen-editing:1.1 (authors' Dockerfile installs python3-pandas/scipy/numpy
   via apt). UNVERIFIED: `docker run ... python -c "import scipy, pandas, numpy"` could not be
   run (docker down at implementation time); the real nf-test was run outside a container.

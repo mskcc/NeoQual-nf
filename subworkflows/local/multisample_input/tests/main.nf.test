@@ -61,4 +61,29 @@ nextflow_workflow {
             )
         }
     }
+
+    test("errors_when_no_patient_accepted") {
+
+        when {
+            workflow {
+                """
+                input[0] = channel
+                    .fromPath("${projectDir}/tests/fixtures/multisample/samplesheet_bad.csv")
+                    .splitCsv(header: true)
+                    .filter { r -> r.patient != 'patientF' }
+                    .map { r -> [[id: r.sample, patient: r.patient, order: r.order as int], file(r.maf), file(r.facets_hisens_cncf), file(r.hla_file)] }
+                """
+            }
+        }
+
+        then {
+            // every patient in the sheet is invalid once the one valid patient is removed:
+            // an empty run must fail loudly instead of producing nothing
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.stdout.any { it.contains('no patient passed validation') } ||
+                         workflow.errorReport.contains('no patient passed validation') }
+            )
+        }
+    }
 }

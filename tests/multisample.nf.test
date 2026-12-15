@@ -45,7 +45,7 @@ nextflow_pipeline {
                 { assert step4.every { it ==~ /^patient[AB]\/neoedit\/patient[AB]__t[AB][23]__(python|go)\.step4\.json$/ } },
                 // one header + one row per pair x engine
                 { assert tsv_lines.size() == 7 },
-                { assert tsv_lines[0].split('\t').toList() == ['patient', 'later', 'engine', 'Sigma_I', 'Sigma_P', 'KL_prediction', 'KL_null', 'N_eff', 'delta_ll', 'n_trees', 'n_clones_new'] },
+                { assert tsv_lines[0].split('\t').toList() == ['patient', 'later', 'engine', 'Sigma_I', 'Sigma_P', 'KL_prediction', 'KL_null', 'N_eff', 'delta_ll', 'n_trees', 'n_clones_new', 'n_empty_clones_primary', 'n_empty_clones_later'] },
                 { assert pairs.size() == 6 },
                 { assert pairs.findAll { it[0] == 'patientA' }.size() == 2 },
                 { assert pairs.collect { it[2] }.toSet() == ['python', 'go'] as Set },

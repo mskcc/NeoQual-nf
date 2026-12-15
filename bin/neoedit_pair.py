@@ -35,6 +35,15 @@ def _clone_ids(tree):
     return sorted(n["clone_id"] for n in _iter_nodes(tree))
 
 
+def _parent_map(tree):
+    """clone_id -> parent clone_id (None for the root). Identifies the tree's topology."""
+    parents = {tree["topology"]["clone_id"]: None}
+    for node in _iter_nodes(tree):
+        for child in node.get("children", []):
+            parents[child["clone_id"]] = node["clone_id"]
+    return parents
+
+
 # ---------------------------------------------------------------- contract
 def check_pair(prim: dict, rec: dict) -> None:
     """Raise ValueError naming the first mismatch between the two views of a pair."""
@@ -49,6 +58,15 @@ def check_pair(prim: dict, rec: dict) -> None:
         ia, ib = _clone_ids(a), _clone_ids(b)
         if ia != ib:
             raise ValueError(f"tree {i}: clone_id sets differ: primary {ia} vs later {ib}")
+        # Same clone ids are not enough: the two views must be the SAME tree, so every
+        # clone must have the same parent in both (a permuted topology would silently
+        # pair unrelated clones in tilde_x and in the step 3 table).
+        pa, pb = _parent_map(a), _parent_map(b)
+        if pa != pb:
+            diff = sorted(c for c in pa if pa[c] != pb.get(c, "<missing>"))
+            raise ValueError(f"tree {i}: parent/child topology differs for clones {diff}: "
+                             f"primary parents {({c: pa[c] for c in diff})} vs later parents "
+                             f"{({c: pb.get(c) for c in diff})}")
         for name, t in (("primary", a), ("later", b)):
             root = t["topology"]
             if abs(root["X"] - 1.0) > 1e-6:
@@ -74,6 +92,13 @@ def set_tilde_x(prim: dict, rec: dict, thr: float = NEW_CLONE_THRESHOLD) -> int:
             raise ValueError("clone_id sets differ between views")
         new = {c for c in pn if pn[c]["X"] < thr and rn[c]["X"] >= thr}
         n_new_total += len(new)
+        # Every non-root clone new means there is nothing to renormalise against: the root
+        # alone is not a composition (renormalising onto it would silently return tilde_x = 1
+        # for the root and 0 everywhere else), so raise instead, whatever the root's x.
+        root_id = pt["topology"]["clone_id"]
+        non_root = set(pn) - {root_id}
+        if non_root and non_root <= new:
+            raise ValueError("no non-new clones")
         for nodes in (pn, rn):
             keep = [c for c, n in nodes.items() if c not in new and n["x"] > 0]
             total = sum(nodes[c]["x"] for c in keep)
@@ -225,6 +250,29 @@ def optimize_weights(prim_json, rec_json, seed=0):
     return {"Sigma_I": val["x"][0], "Sigma_P": val["x"][1]}
 
 
+# ---------------------------------------------------------------- dropped-mutation proxy
+def count_empty_clones(view: dict, tree_index: int = 0) -> int:
+    """Non-root clones of one tree carrying no mutations (TMB == 0).
+
+    generate_input.py drops SSMs it cannot annotate (its own `dropped X of Y` lines), and a
+    clone can lose all of its mutations that way while staying in the tree. Such a clone has
+    no fitness signal, so report the count next to n_clones_new rather than leaving it in
+    the task log. TMB is written by generate_input for every clone; a non-root clone without
+    it is a contract break, not a zero.
+    """
+    tree = view["sample_trees"][tree_index]
+    root_id = tree["topology"]["clone_id"]
+    n_empty = 0
+    for node in _iter_nodes(tree):
+        if node["clone_id"] == root_id:
+            continue
+        if "TMB" not in node:
+            raise ValueError(f"clone {node['clone_id']} has no TMB field (cannot count empty clones)")
+        if node["TMB"] == 0:
+            n_empty += 1
+    return n_empty
+
+
 # ---------------------------------------------------------------- step 4
 def fit_step4(prim, rec, seed: int = 0) -> dict:
     """Fit weights and compute the BIC-corrected delta log-likelihood. Inputs are not modified."""
@@ -236,15 +284,20 @@ def fit_step4(prim, rec, seed: int = 0) -> dict:
     n_new = set_tilde_x(prim, rec)
     w = optimize_weights(prim, rec, seed=seed)
     predict_tilde_x(prim, w)
-    N = rec["Effective_N"]
     kl_pred = KL_prediction(prim, rec)
     kl_null = KL_null(prim, rec)
     # BIC correction of the 2-parameter model (2 * log N / 2); the null model has no parameters
     delta_ll = (-N * kl_pred - np.log(N)) - (-N * kl_null)
+    # Reported Sigma_P is clamped to the optimiser's own bounds [0, 10]: basinhopping can
+    # return -8e-17 style values just outside them on a flat surface. This is a REPORTING
+    # clamp only -- the fit above, and the fitness/predictions derived from it, use the raw
+    # value, so delta_ll is unaffected.
     return {
-        "Sigma_I": float(w["Sigma_I"]), "Sigma_P": float(w["Sigma_P"]),
+        "Sigma_I": float(w["Sigma_I"]), "Sigma_P": float(min(max(w["Sigma_P"], 0.0), 10.0)),
         "KL_prediction": float(kl_pred), "KL_null": float(kl_null), "N_eff": float(N),
         "delta_ll": float(delta_ll), "n_trees": len(prim["sample_trees"]), "n_clones_new": int(n_new),
+        "n_empty_clones_primary": count_empty_clones(prim),
+        "n_empty_clones_later": count_empty_clones(rec),
     }
 
 

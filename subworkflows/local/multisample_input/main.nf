@@ -34,16 +34,22 @@ workflow MULTISAMPLE_INPUT {
             [patient, rows, reason]
         }
 
-    // Log rejected patients as a count per reason (emits once, also when zero)
+    // Log rejected patients as a count per reason (emits once, also when zero). Rejecting
+    // every patient (or an empty samplesheet) is an error, not a silent empty run.
     rejected = ch_checked
-        .filter { it[2] != null }
-        .map { it[2] }
+        // NB: a map closure returning null emits NOTHING in Nextflow, so accepted patients
+        // (reason == null) must be mapped to an explicit token to be counted at all.
+        .map { _patient, _rows, reason -> reason ?: 'accepted' }
         .toList()
-        .map { reasons ->
+        .map { all_reasons ->
+            def reasons = all_reasons.findAll { it != 'accepted' }
             def counts = reasons.countBy { it }
             def detail = counts.collect { k, v -> "${k}=${v}" }.sort().join(' ')
             def msg = "multisample: rejected ${reasons.size()} patients (reason=count ${detail})"
             log.info msg
+            if (reasons.size() == all_reasons.size()) {
+                error "multisample: no patient passed validation (${all_reasons.size()} patients checked). ${msg}"
+            }
             msg
         }
 

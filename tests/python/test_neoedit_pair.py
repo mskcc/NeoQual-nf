@@ -88,6 +88,30 @@ def test_all_nonroot_new_raises():
         nep.set_tilde_x(prim, rec)
 
 
+def test_all_nonroot_new_raises_even_with_root_x():
+    # Review focus 4: the root keeping x > 0 must not hide "every non-root clone is new"
+    # (renormalising onto the root alone would silently give tilde_x = 1 for the root).
+    prim, rec = _flat_pair([0.01, 0.02], [0.4, 0.5])
+    for j in (prim, rec):
+        root = j["sample_trees"][0]["topology"]
+        root["x"] = 0.97 if j is prim else 0.1
+    assert prim["sample_trees"][0]["topology"]["x"] > 0
+    with pytest.raises(ValueError, match="no non-new clones"):
+        nep.set_tilde_x(prim, rec)
+
+
+def test_check_pair_rejects_permuted_topology():
+    # Same clone ids and an x/X bookkeeping that adds up in both views: the only difference
+    # is that clone 2 hangs off clone 1 in the primary and off the root in the later view.
+    # Nothing but the parent/child comparison can catch this.
+    prim = _json([(_node(0, 1.0, 0.4, [_node(1, 0.6, 0.3, [_node(2, 0.3, 0.3)])]), 0.0)])
+    rec = _json([(_node(0, 1.0, 0.1, [_node(1, 0.6, 0.6), _node(2, 0.3, 0.3)]), 0.0)])
+    nep.check_pair(prim, prim)   # each view satisfies x = X - sum(child X) on its own
+    nep.check_pair(rec, rec)
+    with pytest.raises(ValueError, match="topology differs"):
+        nep.check_pair(prim, rec)
+
+
 def test_check_pair_accepts_reference(ref):
     prim, rec, _ = ref
     nep.check_pair(prim, rec)
@@ -192,3 +216,31 @@ def test_fit_step4_requires_positive_effective_n(ref, bad):
         rec["Effective_N"] = bad
     with pytest.raises(ValueError, match="Effective_N"):
         nep.fit_step4(prim, rec)
+
+
+def test_count_empty_clones_counts_non_root_tmb_zero(ref):
+    prim, _rec, _ = ref
+    before = nep.count_empty_clones(prim)
+    kids = prim["sample_trees"][0]["topology"]["children"]
+    kids[0]["TMB"] = 0
+    assert nep.count_empty_clones(prim) == before + 1
+    # the root is never counted, even though its TMB is 0 by construction
+    assert prim["sample_trees"][0]["topology"]["TMB"] == 0
+
+
+def test_count_empty_clones_raises_on_missing_tmb(ref):
+    prim, _rec, _ = ref
+    del prim["sample_trees"][0]["topology"]["children"][0]["TMB"]
+    with pytest.raises(ValueError, match="no TMB"):
+        nep.count_empty_clones(prim)
+
+
+def test_fit_step4_reports_empty_clone_counts_and_clamps_sigma_p(ref):
+    prim, rec, _ = ref
+    rec["sample_trees"][0]["topology"]["children"][0]["TMB"] = 0
+    res = nep.fit_step4(prim, rec)
+    assert res["n_empty_clones_primary"] == nep.count_empty_clones(prim)
+    assert res["n_empty_clones_later"] == nep.count_empty_clones(rec)
+    assert res["n_empty_clones_later"] >= 1
+    assert 0.0 <= res["Sigma_P"] <= 10.0
+    assert 0.0 <= res["Sigma_I"] <= 10.0

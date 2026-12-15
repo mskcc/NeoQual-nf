@@ -8,8 +8,14 @@ include { NEOEDIT_PAIR                    } from '../../../modules/local/neoedit
 // Columns of neoedit_step4.tsv after (patient, later, engine): the keys fit_step4 writes
 // into <prefix>.step4.json (bin/neoedit_pair.py), spec section 5.3. A key the JSON does not
 // carry is written as NA, never as 0 (stub runs write an empty object).
+// n_empty_clones_{primary,later} count that view's non-root clones of the top tree left with
+// no mutations at all (TMB == 0) after generate_input.py dropped the SSMs it could not
+// annotate -- the artifact-side proxy for its `dropped X of Y` log lines, reported next to
+// n_clones_new. One column per view: a row is a pair, so a single count could not say which
+// view it described.
 def step4Columns() {
-    return ['Sigma_I', 'Sigma_P', 'KL_prediction', 'KL_null', 'N_eff', 'delta_ll', 'n_trees', 'n_clones_new']
+    return ['Sigma_I', 'Sigma_P', 'KL_prediction', 'KL_null', 'N_eff', 'delta_ll', 'n_trees',
+            'n_clones_new', 'n_empty_clones_primary', 'n_empty_clones_later']
 }
 
 /*

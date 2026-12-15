@@ -121,7 +121,10 @@ per pair:    NEOEDIT_PAIR (new local module): (primary view, later view i) -> ti
 
 ### 5.3 Outputs (per patient, under `outdir/<patient>/neoedit/`)
 - `<patient>__<later>__<engine>.step4.json` and a row in `neoedit_step4.tsv`: Sigma_I, Sigma_P, KL_prediction,
-  KL_null, N_eff, delta_ll, n_trees, n_clones_new (zeroed by tilde_x), engine.
+  KL_null, N_eff, delta_ll, n_trees, n_clones_new (zeroed by tilde_x), engine, and
+  n_empty_clones_primary / n_empty_clones_later (added 2026-12-15 during review: non-root clones of each
+  view's top tree with TMB == 0, i.e. left with no mutations after `generate_input.py` dropped the SSMs it
+  could not annotate — the visible, artifact-side counterpart of its `dropped X of Y` log lines).
 - `<patient>__<later>__<engine>.step3_clones.tsv`: clone, X_prim, X_rec, X_pred, fitness, obs ratio, model ratio.
 - The per-view annotated JSONs (as today, with `tilde_x` added).
 - Pilot only: `engine_compare.tsv` (see §8).
