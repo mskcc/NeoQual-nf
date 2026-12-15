@@ -44,6 +44,7 @@ workflow NEOQUAL_NF {
     // then runs on the accepted tumors only (rejected patients are logged, never dropped
     // silently). Single-sample mode keeps ch_samplesheet itself, so its graph is unchanged.
     if ( params.multisample ) {
+        if ( !params.run_phylowgs ) { log.warn "multisample mode runs the per-patient joint PhyloWGS fit itself: --run_phylowgs false is ignored" }
         MULTISAMPLE_INPUT(ch_samplesheet)
         MULTISAMPLE_INPUT.out.rejected.view { msg -> msg }
         ch_tumors   = MULTISAMPLE_INPUT.out.tumors

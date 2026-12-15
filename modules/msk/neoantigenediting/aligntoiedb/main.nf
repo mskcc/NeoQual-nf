@@ -44,7 +44,7 @@ process NEOANTIGENEDITING_ALIGNTOIEDB {
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":
-	    neoantigenEditing: \${NEOANTIGEN_EDITING_TAG:-stub}
+	    neoantigenEditing: \$NEOANTIGEN_EDITING_TAG
 	END_VERSIONS
     """
 }

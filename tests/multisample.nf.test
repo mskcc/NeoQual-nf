@@ -7,7 +7,7 @@ nextflow_pipeline {
 
     test("multisample_stub") {
 
-        config "../conf/test_multisample.config"
+        config "./config/multisample_stub.config"
         options "-stub"
 
         when {
@@ -63,7 +63,7 @@ nextflow_pipeline {
         // Guard for the default (single-sample) path: with multisample = false the
         // multisample processes must not appear and the output layout stays per sample.
         // The real snapshot check is tests/default.nf.test, which needs containers.
-        config "../conf/test.config"
+        config "./config/single_sample_stub.config"
         options "-stub"
 
         when {

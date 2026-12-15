@@ -41,7 +41,7 @@ process PHYLOWGS_PARSECNVS {
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":
-	    phylowgs: \${PHYLOWGS_TAG:-stub}
+	    phylowgs: \$PHYLOWGS_TAG
 	END_VERSIONS
     """
 }
