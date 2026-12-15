@@ -1,11 +1,6 @@
 {
  "dataset_name": "synthetic_joint",
- "hyperparameters": {},
- "tree_densities": {
-  "0": 0.4,
-  "1": 0.35,
-  "2": 0.25
- },
+ "params": {},
  "trees": {
   "0": {
    "llh": -1520.5,
@@ -54,37 +49,9 @@
     "2": [],
     "3": []
    },
-   "mut_assignments": {
-    "0": {
-     "ssms": [],
-     "cnvs": []
-    },
-    "1": {
-     "ssms": [
-      "s1_0"
-     ],
-     "cnvs": [
-      "c1"
-     ]
-    },
-    "2": {
-     "ssms": [
-      "s2_0",
-      "s2_1"
-     ],
-     "cnvs": []
-    },
-    "3": {
-     "ssms": [
-      "s3_0",
-      "s3_1",
-      "s3_2"
-     ],
-     "cnvs": [
-      "c3"
-     ]
-    }
-   }
+   "linearity_index": 0.5,
+   "branching_index": 0.25,
+   "clustering_index": 0.1
   },
   "1": {
    "llh": -1498.25,
@@ -133,37 +100,9 @@
     "2": [],
     "3": []
    },
-   "mut_assignments": {
-    "0": {
-     "ssms": [],
-     "cnvs": []
-    },
-    "1": {
-     "ssms": [
-      "s1_0"
-     ],
-     "cnvs": [
-      "c1"
-     ]
-    },
-    "2": {
-     "ssms": [
-      "s2_0",
-      "s2_1"
-     ],
-     "cnvs": []
-    },
-    "3": {
-     "ssms": [
-      "s3_0",
-      "s3_1",
-      "s3_2"
-     ],
-     "cnvs": [
-      "c3"
-     ]
-    }
-   }
+   "linearity_index": 0.6,
+   "branching_index": 0.3,
+   "clustering_index": 0.12000000000000001
   },
   "2": {
    "llh": -1533.75,
@@ -212,37 +151,14 @@
     "2": [],
     "3": []
    },
-   "mut_assignments": {
-    "0": {
-     "ssms": [],
-     "cnvs": []
-    },
-    "1": {
-     "ssms": [
-      "s1_0"
-     ],
-     "cnvs": [
-      "c1"
-     ]
-    },
-    "2": {
-     "ssms": [
-      "s2_0",
-      "s2_1"
-     ],
-     "cnvs": []
-    },
-    "3": {
-     "ssms": [
-      "s3_0",
-      "s3_1",
-      "s3_2"
-     ],
-     "cnvs": [
-      "c3"
-     ]
-    }
-   }
+   "linearity_index": 0.7,
+   "branching_index": 0.35,
+   "clustering_index": 0.14
   }
+ },
+ "tree_densities": {
+  "0": 0.4,
+  "1": 0.35,
+  "2": 0.25
  }
 }

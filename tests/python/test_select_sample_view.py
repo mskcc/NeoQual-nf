@@ -44,7 +44,8 @@ def test_llh_and_structure_unchanged(summ):
         o = summ["trees"][t]
         assert tree["llh"] == o["llh"]
         assert tree["structure"] == o["structure"]
-        assert tree["mut_assignments"] == o["mut_assignments"]
+        for k in ("linearity_index", "branching_index", "clustering_index"):
+            assert tree[k] == o[k]
         assert set(tree["populations"]) == set(o["populations"])
     assert view["tree_densities"] == summ["tree_densities"]
 
