@@ -1,0 +1,269 @@
+{
+ "dataset_name": "synthetic_joint",
+ "hyperparameters": {
+  "phi_k": 1.0
+ },
+ "params": {},
+ "tree_densities": {
+  "0": 0.4,
+  "1": 0.35,
+  "2": 0.25
+ },
+ "trees": {
+  "0": {
+   "llh": -1520.5,
+   "linearity_index": 0.5,
+   "branching_index": 0.25,
+   "clustering_index": 0.1,
+   "scaling_factor": 1.0,
+   "populations": {
+    "0": {
+     "cellular_prevalence": [
+      1.0,
+      1.0
+     ],
+     "num_ssms": 0,
+     "num_cnvs": 0,
+     "cellular_prevalence_std": [
+      0.05,
+      0.05
+     ],
+     "phi": [
+      1.0,
+      1.0
+     ]
+    },
+    "1": {
+     "cellular_prevalence": [
+      0.3576,
+      0.1933
+     ],
+     "num_ssms": 4,
+     "num_cnvs": 1,
+     "cellular_prevalence_std": [
+      0.0179,
+      0.0097
+     ],
+     "phi": [
+      0.3576,
+      0.1933
+     ]
+    },
+    "2": {
+     "cellular_prevalence": [
+      0.6684,
+      0.1188
+     ],
+     "num_ssms": 7,
+     "num_cnvs": 0,
+     "cellular_prevalence_std": [
+      0.0334,
+      0.0059
+     ],
+     "phi": [
+      0.6684,
+      0.1188
+     ]
+    },
+    "3": {
+     "cellular_prevalence": [
+      0.5591,
+      0.3974
+     ],
+     "num_ssms": 10,
+     "num_cnvs": 1,
+     "cellular_prevalence_std": [
+      0.028,
+      0.0199
+     ],
+     "phi": [
+      0.5591,
+      0.3974
+     ]
+    }
+   },
+   "structure": {
+    "0": [
+     1
+    ],
+    "1": [
+     2,
+     3
+    ],
+    "2": [],
+    "3": []
+   },
+   "mut_assignments": {}
+  },
+  "1": {
+   "llh": -1498.25,
+   "linearity_index": 0.5,
+   "branching_index": 0.25,
+   "clustering_index": 0.1,
+   "scaling_factor": 1.0,
+   "populations": {
+    "0": {
+     "cellular_prevalence": [
+      1.0,
+      1.0
+     ],
+     "num_ssms": 0,
+     "num_cnvs": 0,
+     "cellular_prevalence_std": [
+      0.05,
+      0.05
+     ],
+     "phi": [
+      1.0,
+      1.0
+     ]
+    },
+    "1": {
+     "cellular_prevalence": [
+      0.1051,
+      0.5321
+     ],
+     "num_ssms": 4,
+     "num_cnvs": 1,
+     "cellular_prevalence_std": [
+      0.0053,
+      0.0266
+     ],
+     "phi": [
+      0.1051,
+      0.5321
+     ]
+    },
+    "2": {
+     "cellular_prevalence": [
+      0.0856,
+      0.462
+     ],
+     "num_ssms": 7,
+     "num_cnvs": 0,
+     "cellular_prevalence_std": [
+      0.0043,
+      0.0231
+     ],
+     "phi": [
+      0.0856,
+      0.462
+     ]
+    },
+    "3": {
+     "cellular_prevalence": [
+      0.1164,
+      0.1362
+     ],
+     "num_ssms": 10,
+     "num_cnvs": 1,
+     "cellular_prevalence_std": [
+      0.0058,
+      0.0068
+     ],
+     "phi": [
+      0.1164,
+      0.1362
+     ]
+    }
+   },
+   "structure": {
+    "0": [
+     1
+    ],
+    "1": [
+     2,
+     3
+    ],
+    "2": [],
+    "3": []
+   },
+   "mut_assignments": {}
+  },
+  "2": {
+   "llh": -1533.75,
+   "linearity_index": 0.5,
+   "branching_index": 0.25,
+   "clustering_index": 0.1,
+   "scaling_factor": 1.0,
+   "populations": {
+    "0": {
+     "cellular_prevalence": [
+      1.0,
+      1.0
+     ],
+     "num_ssms": 0,
+     "num_cnvs": 0,
+     "cellular_prevalence_std": [
+      0.05,
+      0.05
+     ],
+     "phi": [
+      1.0,
+      1.0
+     ]
+    },
+    "1": {
+     "cellular_prevalence": [
+      0.4533,
+      0.8355
+     ],
+     "num_ssms": 4,
+     "num_cnvs": 1,
+     "cellular_prevalence_std": [
+      0.0227,
+      0.0418
+     ],
+     "phi": [
+      0.4533,
+      0.8355
+     ]
+    },
+    "2": {
+     "cellular_prevalence": [
+      0.1676,
+      0.2621
+     ],
+     "num_ssms": 7,
+     "num_cnvs": 0,
+     "cellular_prevalence_std": [
+      0.0084,
+      0.0131
+     ],
+     "phi": [
+      0.1676,
+      0.2621
+     ]
+    },
+    "3": {
+     "cellular_prevalence": [
+      0.6461,
+      0.9503
+     ],
+     "num_ssms": 10,
+     "num_cnvs": 1,
+     "cellular_prevalence_std": [
+      0.0323,
+      0.0475
+     ],
+     "phi": [
+      0.6461,
+      0.9503
+     ]
+    }
+   },
+   "structure": {
+    "0": [
+     1
+    ],
+    "1": [
+     2,
+     3
+    ],
+    "2": [],
+    "3": []
+   },
+   "mut_assignments": {}
+  }
+ }
+}

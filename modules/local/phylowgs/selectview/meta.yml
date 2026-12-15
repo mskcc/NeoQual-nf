@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "phylowgs_selectview"
+description: >
+  Rewrites the summ.json of a joint (multi-tumor) PhyloWGS fit as a single-sample
+  view for tumor index meta.idx: every clone's per-sample lists
+  (cellular_prevalence, cellular_prevalence_std, phi) become [value_at_idx].
+  llh and tree structure are unchanged. muts.json and mutass.zip are passed
+  through unchanged by the caller. Needed because neoantigen-utils generate_input.py
+  reads only cellular_prevalence[0].
+  Review Focus 1 - a later tumor's MAF may lack mutations present in the joint tree;
+  this is exercised in the Task 6 stub (NEOANTIGENINPUT must succeed), not here.
+keywords:
+  - phylowgs
+  - multisample
+  - summ.json
+tools:
+  - "select_sample_view":
+      description: "bin/select_sample_view.py (python stdlib)"
+      homepage: ""
+      identifier: ""
+input:
+  - - meta:
+        type: map
+        description: |
+          Groovy Map with id, idx (0-based tumor index), patient, engine
+    - summ:
+        type: file
+        description: joint summ.json.gz with S-length cellular_prevalence lists
+        pattern: "*.summ.json.gz"
+output:
+  - summ:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.summ.json.gz":
+          type: file
+          description: single-sample summ.json.gz for tumor meta.idx
+          pattern: "*.summ.json.gz"
+authors:
+  - "@orgeraj"
+maintainers:
+  - "@orgeraj"
