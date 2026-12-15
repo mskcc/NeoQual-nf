@@ -1,9 +1,6 @@
 {
  "dataset_name": "synthetic_joint",
- "hyperparameters": {
-  "phi_k": 1.0
- },
- "params": {},
+ "hyperparameters": {},
  "tree_densities": {
   "0": 0.4,
   "1": 0.35,
@@ -12,10 +9,6 @@
  "trees": {
   "0": {
    "llh": -1520.5,
-   "linearity_index": 0.5,
-   "branching_index": 0.25,
-   "clustering_index": 0.1,
-   "scaling_factor": 1.0,
    "populations": {
     "0": {
      "cellular_prevalence": [
@@ -23,63 +16,31 @@
       1.0
      ],
      "num_ssms": 0,
-     "num_cnvs": 0,
-     "cellular_prevalence_std": [
-      0.05,
-      0.05
-     ],
-     "phi": [
-      1.0,
-      1.0
-     ]
+     "num_cnvs": 0
     },
     "1": {
      "cellular_prevalence": [
-      0.3576,
-      0.1933
+      0.3253,
+      0.1782
      ],
-     "num_ssms": 4,
-     "num_cnvs": 1,
-     "cellular_prevalence_std": [
-      0.0179,
-      0.0097
-     ],
-     "phi": [
-      0.3576,
-      0.1933
-     ]
+     "num_ssms": 1,
+     "num_cnvs": 1
     },
     "2": {
      "cellular_prevalence": [
-      0.6684,
-      0.1188
+      0.6033,
+      0.1116
      ],
-     "num_ssms": 7,
-     "num_cnvs": 0,
-     "cellular_prevalence_std": [
-      0.0334,
-      0.0059
-     ],
-     "phi": [
-      0.6684,
-      0.1188
-     ]
+     "num_ssms": 2,
+     "num_cnvs": 0
     },
     "3": {
      "cellular_prevalence": [
-      0.5591,
-      0.3974
+      0.5055,
+      0.3608
      ],
-     "num_ssms": 10,
-     "num_cnvs": 1,
-     "cellular_prevalence_std": [
-      0.028,
-      0.0199
-     ],
-     "phi": [
-      0.5591,
-      0.3974
-     ]
+     "num_ssms": 3,
+     "num_cnvs": 1
     }
    },
    "structure": {
@@ -93,14 +54,40 @@
     "2": [],
     "3": []
    },
-   "mut_assignments": {}
+   "mut_assignments": {
+    "0": {
+     "ssms": [],
+     "cnvs": []
+    },
+    "1": {
+     "ssms": [
+      "s1_0"
+     ],
+     "cnvs": [
+      "c1"
+     ]
+    },
+    "2": {
+     "ssms": [
+      "s2_0",
+      "s2_1"
+     ],
+     "cnvs": []
+    },
+    "3": {
+     "ssms": [
+      "s3_0",
+      "s3_1",
+      "s3_2"
+     ],
+     "cnvs": [
+      "c3"
+     ]
+    }
+   }
   },
   "1": {
    "llh": -1498.25,
-   "linearity_index": 0.5,
-   "branching_index": 0.25,
-   "clustering_index": 0.1,
-   "scaling_factor": 1.0,
    "populations": {
     "0": {
      "cellular_prevalence": [
@@ -108,63 +95,31 @@
       1.0
      ],
      "num_ssms": 0,
-     "num_cnvs": 0,
-     "cellular_prevalence_std": [
-      0.05,
-      0.05
-     ],
-     "phi": [
-      1.0,
-      1.0
-     ]
+     "num_cnvs": 0
     },
     "1": {
      "cellular_prevalence": [
-      0.1051,
-      0.5321
+      0.0993,
+      0.4813
      ],
-     "num_ssms": 4,
-     "num_cnvs": 1,
-     "cellular_prevalence_std": [
-      0.0053,
-      0.0266
-     ],
-     "phi": [
-      0.1051,
-      0.5321
-     ]
+     "num_ssms": 1,
+     "num_cnvs": 1
     },
     "2": {
      "cellular_prevalence": [
-      0.0856,
-      0.462
+      0.0819,
+      0.4186
      ],
-     "num_ssms": 7,
-     "num_cnvs": 0,
-     "cellular_prevalence_std": [
-      0.0043,
-      0.0231
-     ],
-     "phi": [
-      0.0856,
-      0.462
-     ]
+     "num_ssms": 2,
+     "num_cnvs": 0
     },
     "3": {
      "cellular_prevalence": [
-      0.1164,
-      0.1362
+      0.1094,
+      0.1271
      ],
-     "num_ssms": 10,
-     "num_cnvs": 1,
-     "cellular_prevalence_std": [
-      0.0058,
-      0.0068
-     ],
-     "phi": [
-      0.1164,
-      0.1362
-     ]
+     "num_ssms": 3,
+     "num_cnvs": 1
     }
    },
    "structure": {
@@ -178,14 +133,40 @@
     "2": [],
     "3": []
    },
-   "mut_assignments": {}
+   "mut_assignments": {
+    "0": {
+     "ssms": [],
+     "cnvs": []
+    },
+    "1": {
+     "ssms": [
+      "s1_0"
+     ],
+     "cnvs": [
+      "c1"
+     ]
+    },
+    "2": {
+     "ssms": [
+      "s2_0",
+      "s2_1"
+     ],
+     "cnvs": []
+    },
+    "3": {
+     "ssms": [
+      "s3_0",
+      "s3_1",
+      "s3_2"
+     ],
+     "cnvs": [
+      "c3"
+     ]
+    }
+   }
   },
   "2": {
    "llh": -1533.75,
-   "linearity_index": 0.5,
-   "branching_index": 0.25,
-   "clustering_index": 0.1,
-   "scaling_factor": 1.0,
    "populations": {
     "0": {
      "cellular_prevalence": [
@@ -193,63 +174,31 @@
       1.0
      ],
      "num_ssms": 0,
-     "num_cnvs": 0,
-     "cellular_prevalence_std": [
-      0.05,
-      0.05
-     ],
-     "phi": [
-      1.0,
-      1.0
-     ]
+     "num_cnvs": 0
     },
     "1": {
      "cellular_prevalence": [
-      0.4533,
-      0.8355
+      0.4108,
+      0.7528
      ],
-     "num_ssms": 4,
-     "num_cnvs": 1,
-     "cellular_prevalence_std": [
-      0.0227,
-      0.0418
-     ],
-     "phi": [
-      0.4533,
-      0.8355
-     ]
+     "num_ssms": 1,
+     "num_cnvs": 1
     },
     "2": {
      "cellular_prevalence": [
-      0.1676,
-      0.2621
+      0.1552,
+      0.2398
      ],
-     "num_ssms": 7,
-     "num_cnvs": 0,
-     "cellular_prevalence_std": [
-      0.0084,
-      0.0131
-     ],
-     "phi": [
-      0.1676,
-      0.2621
-     ]
+     "num_ssms": 2,
+     "num_cnvs": 0
     },
     "3": {
      "cellular_prevalence": [
-      0.6461,
-      0.9503
+      0.5833,
+      0.8556
      ],
-     "num_ssms": 10,
-     "num_cnvs": 1,
-     "cellular_prevalence_std": [
-      0.0323,
-      0.0475
-     ],
-     "phi": [
-      0.6461,
-      0.9503
-     ]
+     "num_ssms": 3,
+     "num_cnvs": 1
     }
    },
    "structure": {
@@ -263,7 +212,37 @@
     "2": [],
     "3": []
    },
-   "mut_assignments": {}
+   "mut_assignments": {
+    "0": {
+     "ssms": [],
+     "cnvs": []
+    },
+    "1": {
+     "ssms": [
+      "s1_0"
+     ],
+     "cnvs": [
+      "c1"
+     ]
+    },
+    "2": {
+     "ssms": [
+      "s2_0",
+      "s2_1"
+     ],
+     "cnvs": []
+    },
+    "3": {
+     "ssms": [
+      "s3_0",
+      "s3_1",
+      "s3_2"
+     ],
+     "cnvs": [
+      "c3"
+     ]
+    }
+   }
   }
  }
 }

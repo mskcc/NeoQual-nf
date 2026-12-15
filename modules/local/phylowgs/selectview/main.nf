@@ -1,17 +1,14 @@
 process PHYLOWGS_SELECTVIEW {
     tag "$meta.id"
     label 'process_single'
-    // Stdlib-only python script (bin/select_sample_view.py); no python image exists elsewhere in the repo.
-    // Explicit docker.io/ host: see PHYLOWGS_MULTIEVOLVEGO.
-    container "${ workflow.containerEngine == 'singularity' && !task.ext.singularity_pull_docker_container ?
-        'docker://docker.io/library/python:3.11-slim':
-        'docker.io/library/python:3.11-slim' }"
+    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1"
 
     input:
     tuple val(meta), path(summ)
 
     output:
     tuple val(meta), path("*.summ.json.gz"), emit: summ
+    path "versions.yml"                    , emit: versions
 
     when:
     task.ext.when == null || task.ext.when
@@ -22,10 +19,20 @@ process PHYLOWGS_SELECTVIEW {
         --summ ${summ} \\
         --index ${meta.idx} \\
         --out ${meta.id}.summ.json.gz
+
+    cat <<-END_VERSIONS > versions.yml
+	"${task.process}":
+	    python: \$(python3 --version | sed 's/Python //')
+	END_VERSIONS
     """
 
     stub:
     """
     echo '{"trees": {}}' | gzip > ${meta.id}.summ.json.gz
+
+    cat <<-END_VERSIONS > versions.yml
+	"${task.process}":
+	    python: stub
+	END_VERSIONS
     """
 }

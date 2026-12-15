@@ -22,6 +22,10 @@ def summ():
 
 
 def test_view_picks_index(summ):
+    for tree in summ["trees"].values():  # optional keys: injected, not in the real writer's shape
+        for pop in tree["populations"].values():
+            pop["cellular_prevalence_std"] = [0.01, 0.02]
+            pop["phi"] = [0.3, 0.4]
     orig = copy.deepcopy(summ)
     view = ssv.select_view(summ, 1)
     assert summ == orig  # input untouched (deep copy)
@@ -40,6 +44,7 @@ def test_llh_and_structure_unchanged(summ):
         o = summ["trees"][t]
         assert tree["llh"] == o["llh"]
         assert tree["structure"] == o["structure"]
+        assert tree["mut_assignments"] == o["mut_assignments"]
         assert set(tree["populations"]) == set(o["populations"])
     assert view["tree_densities"] == summ["tree_densities"]
 
@@ -53,9 +58,15 @@ def test_index_out_of_range_raises(summ, bad):
 def test_single_sample_input_index0_is_identity(summ):
     for tree in summ["trees"].values():
         for pop in tree["populations"].values():
-            for k in PER_SAMPLE:
-                pop[k] = pop[k][:1]
+            pop["cellular_prevalence"] = pop["cellular_prevalence"][:1]
     assert ssv.select_view(summ, 0) == summ
+
+
+def test_wrong_length_optional_key_raises(summ):
+    pop = summ["trees"]["0"]["populations"]["1"]
+    pop["phi"] = [0.3]
+    with pytest.raises(IndexError):
+        ssv.select_view(summ, 1)
 
 
 def test_cli_roundtrip_gz(summ, tmp_path):

@@ -7,8 +7,9 @@ description: >
   llh and tree structure are unchanged. muts.json and mutass.zip are passed
   through unchanged by the caller. Needed because neoantigen-utils generate_input.py
   reads only cellular_prevalence[0].
-  Review Focus 1 - a later tumor's MAF may lack mutations present in the joint tree;
-  this is exercised in the Task 6 stub (NEOANTIGENINPUT must succeed), not here.
+  Review Focus 1 invariant - a later tumor's MAF may lack mutations present in the joint
+  tree; view generation tolerates this and never touches muts.json. (End-to-end check
+  with NEOANTIGENINPUT is exercised in the Task 6 stub.)
 keywords:
   - phylowgs
   - multisample
@@ -36,6 +37,11 @@ output:
           type: file
           description: single-sample summ.json.gz for tumor meta.idx
           pattern: "*.summ.json.gz"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
 authors:
   - "@orgeraj"
 maintainers:
