@@ -1,0 +1,30 @@
+nextflow_workflow {
+
+    name "Test multisample samplesheet schema"
+    script "./parse_sheet.nf"
+    workflow "PARSE_MULTISAMPLE_SHEET"
+
+    tag "multisample_input"
+
+    test("samplesheet_schema_parses") {
+
+        when {
+            workflow {
+                """
+                input[0] = "${projectDir}/tests/fixtures/multisample/samplesheet_schema.csv"
+                """
+            }
+        }
+
+        then {
+            def tumors = workflow.out.tumors
+            assertAll(
+                { assert workflow.success },
+                { assert tumors.size() == 2 },
+                { assert tumors.every { it[0].patient == 'patientA' && it[0].order instanceof Integer } },
+                { assert tumors.collect { it[0].idx } == [0, 1] },
+                { assert tumors.every { it[1].toString().endsWith('.maf') && it[2].toString().endsWith('_cncf.txt') && it[3].toString().endsWith('_hla.txt') } }
+            )
+        }
+    }
+}

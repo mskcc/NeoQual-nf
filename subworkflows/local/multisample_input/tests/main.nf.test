@@ -29,6 +29,7 @@ nextflow_workflow {
                 { assert patients['patientA'][0].n_samples == 2 },
                 { assert patients['patientB'][0].n_samples == 3 },
                 { assert patients['patientB'][1].collect { it.order } == [1, 2, 3] },
+                { assert workflow.out.rejected[0].contains('rejected 0 patients') },
                 { assert tumors.size() == 5 },
                 { assert tumors.find { it.patient == 'patientB' && it.order == 3 }.idx == 2 },
                 { assert tumors.find { it.patient == 'patientA' && it.order == 1 }.idx == 0 }
@@ -55,8 +56,8 @@ nextflow_workflow {
                 { assert workflow.out.patients.size() == 1 },
                 { assert workflow.out.patients[0][0].id == 'patientF' },
                 { assert workflow.out.tumors.size() == 2 },
-                { assert workflow.out.rejected[0].contains('rejected 3 patients') },
-                { assert workflow.out.rejected[0].contains('single_tumor=1') && workflow.out.rejected[0].contains('duplicate_order=2') }
+                { assert workflow.out.rejected[0].contains('rejected 4 patients') },
+                { assert workflow.out.rejected[0].contains('single_tumor=1') && workflow.out.rejected[0].contains('duplicate_order=2') && workflow.out.rejected[0].contains('no_primary=1') }
             )
         }
     }
