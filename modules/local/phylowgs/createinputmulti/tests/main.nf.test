@@ -1,0 +1,82 @@
+nextflow_process {
+
+    name "Test Process PHYLOWGS_CREATEINPUTMULTI"
+    script "../main.nf"
+    process "PHYLOWGS_CREATEINPUTMULTI"
+
+    tag "modules"
+    tag "modules_local"
+    tag "phylowgs"
+    tag "phylowgs/createinputmulti"
+
+    // Fixture: synthetic 2-sample derivative of the msk createinput test MAF
+    // (tests/fixtures/multisample/make_fixture.py). Expected numbers were obtained
+    // by running create_phylowgs_inputs.py on the committed fixture:
+    //   s1.maf 267 sites, s2.maf 243 sites, union 267 (all pass chrom/FILTER);
+    //   254 ssm rows survive the script's CN-region filter; 23 of those are absent from s2.
+
+    test("two_samples") {
+
+        when {
+            process {
+                """
+                input[0] = [
+                    [ id:'pat', n_samples:2 ],
+                    [ file("${projectDir}/tests/fixtures/multisample/s1.maf", checkIfExists: true),
+                      file("${projectDir}/tests/fixtures/multisample/s2.maf", checkIfExists: true) ],
+                    [ file("${projectDir}/tests/fixtures/multisample/s1.cnvs.txt", checkIfExists: true),
+                      file("${projectDir}/tests/fixtures/multisample/s2.cnvs.txt", checkIfExists: true) ]
+                ]
+                """
+            }
+        }
+
+        then {
+            def ssm = path(process.out.phylowgsinput[0][2]).readLines()
+            def header = ssm[0].split('\t') as List
+            def rows = ssm.drop(1).collect { it.split('\t') as List }
+            def aIdx = header.indexOf('a')
+            def dIdx = header.indexOf('d')
+            def cnv = path(process.out.phylowgsinput[0][1]).readLines()
+            assertAll(
+                { assert process.success },
+                { assert header == ['id', 'gene', 'a', 'd', 'mu_r', 'mu_v'] },
+                { assert rows.size() == 254 },
+                { assert rows.every { it[aIdx].split(',').size() == 2 && it[dIdx].split(',').size() == 2 } },
+                { assert cnv.size() > 1 },
+                { assert cnv.drop(1).every { it.split('\t')[2].split(',').size() == 2 } },
+                { assert path(process.out.order[0][1]).readLines() == ['0\ts1', '1\ts2'] },
+                { assert process.out.imputed[0][1].toString().trim() == '23' },
+                { assert process.out.imputed[0][0].id == 'pat' }
+            )
+        }
+    }
+
+    test("two_samples - stub") {
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [
+                    [ id:'pat', n_samples:2 ],
+                    [ file("${projectDir}/tests/fixtures/multisample/s1.maf", checkIfExists: true),
+                      file("${projectDir}/tests/fixtures/multisample/s2.maf", checkIfExists: true) ],
+                    [ file("${projectDir}/tests/fixtures/multisample/s1.cnvs.txt", checkIfExists: true),
+                      file("${projectDir}/tests/fixtures/multisample/s2.cnvs.txt", checkIfExists: true) ]
+                ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert path(process.out.order[0][1]).readLines() == ['0\ts1', '1\ts2'] },
+                { assert process.out.phylowgsinput[0][1].toString().endsWith('cnv_data.txt') },
+                { assert process.out.phylowgsinput[0][2].toString().endsWith('ssm_data.txt') }
+            )
+        }
+    }
+}

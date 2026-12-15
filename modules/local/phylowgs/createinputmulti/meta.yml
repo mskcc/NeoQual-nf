@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "phylowgs_createinputmulti"
+description: >
+  Joint PhyloWGS input for a multi-tumor patient. Runs create_phylowgs_inputs.py once with
+  one --cnvs/--vcf-type/MAF triplet per tumor (labels S1..Sn in `order` rank), so ssm_data.txt
+  and cnv_data.txt carry n comma-separated values per row. Sites absent from a MAF are
+  imputed by the script (alt = 0 at imputed depth); their count is emitted per patient.
+keywords:
+  - phylowgs
+  - multisample
+  - cnvs
+tools:
+  - "phylowgs_createinput":
+      description: "create phylowgs expected input"
+      homepage: "https://genomebiology.biomedcentral.com/articles/10.1186/s13059-015-0602-8"
+      tool_dev_url: "https://github.com/mskcc/phylowgs"
+      identifier: ""
+input:
+  - - pmeta:
+        type: map
+        description: |
+          Groovy Map with patient id, e.g. `[ id:'pat', n_samples:2 ]`
+    - mafs:
+        type: file
+        description: unfiltered MAFs with read counts, one per tumor, in `order` rank
+        pattern: "*.maf"
+    - cnvs:
+        type: file
+        description: parsed CNV files (parse_cnvs.py output), same tumor order as mafs
+        pattern: "*.txt"
+output:
+  - phylowgsinput:
+      - pmeta:
+          type: map
+          description: Groovy Map as in input
+      - cnv_data.txt:
+          type: file
+          description: joint cnv_data.txt
+          pattern: "cnv_data.txt"
+      - ssm_data.txt:
+          type: file
+          description: joint ssm_data.txt
+          pattern: "ssm_data.txt"
+  - order:
+      - pmeta:
+          type: map
+          description: Groovy Map as in input
+      - sample_order.tsv:
+          type: file
+          description: "`index<TAB>sample` (0-based index, sample = MAF basename), one line per tumor in order rank"
+          pattern: "sample_order.tsv"
+  - imputed:
+      - pmeta:
+          type: map
+          description: Groovy Map as in input
+      - n_imputed:
+          type: string
+          description: stdout, integer count of ssm rows absent from at least one MAF (no trailing newline)
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"
