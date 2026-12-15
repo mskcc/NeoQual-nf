@@ -64,7 +64,7 @@ process NEOANTIGENUTILS_NEOANTIGENINPUT {
 
         cat <<-END_VERSIONS > versions.yml
 	"${task.process}":
-	    neoantigeninput: \$(echo \$(generate_input.py -v))
+	    neoantigeninput: stub
 	END_VERSIONS
     """
 }

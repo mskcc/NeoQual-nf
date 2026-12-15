@@ -1,0 +1,6 @@
+sample,maf,facets_hisens_cncf,hla_file,patient,order
+tA1,FIXTURES/s1.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientA,1
+tA2,FIXTURES/s2.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientA,2
+tB1,FIXTURES/s1.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientB,1
+tB2,FIXTURES/s2.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientB,2
+tB3,FIXTURES/s3.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientB,3

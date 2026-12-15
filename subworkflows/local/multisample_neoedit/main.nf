@@ -1,0 +1,209 @@
+include { PHYLOWGS_PARSECNVS              } from '../../../modules/msk/phylowgs/parsecnvs/main'
+include { PHYLOWGS_JOINT                  } from '../phylowgs_joint/main'
+include { PHYLOWGS_SELECTVIEW             } from '../../../modules/local/phylowgs/selectview/main'
+include { NEOANTIGENUTILS_NEOANTIGENINPUT } from '../../../modules/msk/neoantigenutils/neoantigeninput/main'
+include { NEOANTIGEN_EDITING              } from '../../msk/neoantigen_editing/main'
+include { NEOEDIT_PAIR                    } from '../../../modules/local/neoedit/pair/main'
+
+// Columns of neoedit_step4.tsv after (patient, later, engine): the keys fit_step4 writes
+// into <prefix>.step4.json (bin/neoedit_pair.py), spec section 5.3. A key the JSON does not
+// carry is written as NA, never as 0 (stub runs write an empty object).
+def step4Columns() {
+    return ['Sigma_I', 'Sigma_P', 'KL_prediction', 'KL_null', 'N_eff', 'delta_ll', 'n_trees', 'n_clones_new']
+}
+
+/*
+ * MULTISAMPLE_NEOEDIT: per-patient joint PhyloWGS fit -> per-tumor summ.json view ->
+ * NeoantigenEditing per view -> one NEOEDIT_PAIR per (patient, later tumor, engine).
+ *
+ * Per-tumor steps that already ran upstream (GENERATE_MUTATED_PEPTIDES, NETMHCSTABANDPAN)
+ * are untouched; this subworkflow only consumes their TSVs.
+ *
+ * take:
+ *   ch_tumors        [ meta(id, patient, order, idx), maf, facets_hisens_cncf, hla ]  (MULTISAMPLE_INPUT.out.tumors)
+ *   ch_patients      [ pmeta(id=patient, n_samples), [tumor metas sorted by order] ]  (MULTISAMPLE_INPUT.out.patients)
+ *   ch_netmhc_mut    [ meta(id=tumor), netMHC MUT tsv ]
+ *   ch_netmhc_wt     [ meta(id=tumor), netMHC WT tsv ]
+ *   ch_gtf_and_cdna  value: [ gtf, cdna ]
+ *   iedbfasta        file
+ */
+workflow MULTISAMPLE_NEOEDIT {
+
+    take:
+    ch_tumors
+    ch_patients
+    ch_netmhc_mut
+    ch_netmhc_wt
+    ch_gtf_and_cdna
+    iedbfasta
+
+    main:
+
+    ch_versions = channel.empty()
+
+    //
+    // Per tumor: CNVs (unchanged module, unchanged ext.args)
+    //
+    PHYLOWGS_PARSECNVS(ch_tumors.map { meta, _maf, facets, _hla -> [meta, facets] })
+    ch_versions = ch_versions.mix(PHYLOWGS_PARSECNVS.out.versions)
+
+    //
+    // Per patient: ONE rank-sorted [idx, id, maf, cnv] stream -> the three parallel lists
+    // PHYLOWGS_CREATEINPUTMULTI requires (building them from separate joins would let
+    // samples swap silently; see the contract in createinputmulti/main.nf).
+    //
+    ch_maf_cnv = ch_tumors
+        .map { meta, maf, _facets, _hla -> [meta.id, meta, maf] }
+        .join(PHYLOWGS_PARSECNVS.out.cnv.map { meta, cnv -> [meta.id, cnv] })
+        .map { _id, meta, maf, cnv -> [meta, maf, cnv] }
+
+    ch_joint_in = ch_maf_cnv
+        .map { meta, maf, cnv -> [meta.patient, [meta.idx, meta.id, maf, cnv]] }
+        .groupTuple()
+        .join(ch_patients.map { pmeta, _metas -> [pmeta.id, pmeta] })
+        .map { patient, recs, pmeta ->
+            def ranked = recs.sort(false) { it[0] }
+            if (ranked.size() != pmeta.n_samples) {
+                error "MULTISAMPLE_NEOEDIT (${patient}): ${ranked.size()} tumors reached the joint input but MULTISAMPLE_INPUT grouped ${pmeta.n_samples}"
+            }
+            if (ranked.collect { it[0] } != (0..<ranked.size()).toList()) {
+                error "MULTISAMPLE_NEOEDIT (${patient}): tumor idx values are not a 0-based dense rank: ${ranked.collect { it[0] }}"
+            }
+            [pmeta, ranked.collect { it[1] }, ranked.collect { it[2] }, ranked.collect { it[3] }]
+        }
+
+    PHYLOWGS_JOINT(ch_joint_in)
+    ch_versions = ch_versions.mix(PHYLOWGS_JOINT.out.versions)
+
+    PHYLOWGS_JOINT.out.imputed.subscribe { pmeta, count ->
+        log.info "multisample: ${pmeta.id}: ${count} imputed ssm sites (absent from >=1 tumor MAF)"
+    }
+
+    //
+    // Joint outputs per (patient, engine). meta.engine is added here and keys every join
+    // from this point on; muts.json / mutass.zip are passed through unchanged.
+    //
+    ch_joint = tagJointOutputs(PHYLOWGS_JOINT.out.summ, PHYLOWGS_JOINT.out.muts, PHYLOWGS_JOINT.out.mutass, 'python')
+        .mix(tagJointOutputs(PHYLOWGS_JOINT.out.go_summ, PHYLOWGS_JOINT.out.go_muts, PHYLOWGS_JOINT.out.go_mutass, 'go'))
+
+    //
+    // Per (patient, tumor, engine): one summ.json view. meta.id is the view key and is
+    // deliberately distinct from the joint prefix (the patient), so the written
+    // <id>.summ.json.gz cannot collide with the staged joint <patient>.summ.json.gz.
+    //
+    ch_view_in = ch_joint
+        .map { patient, engine, summ, _muts, _mutass -> [patient, engine, summ] }
+        .combine(ch_tumors.map { meta, _maf, _facets, _hla -> [meta.patient, meta] }, by: 0)
+        .map { patient, engine, summ, meta ->
+            [meta + [id: "${patient}__${meta.id}__${engine}".toString(), sample_id: meta.id, engine: engine], summ]
+        }
+
+    PHYLOWGS_SELECTVIEW(ch_view_in)
+    ch_versions = ch_versions.mix(PHYLOWGS_SELECTVIEW.out.versions.first())
+
+    //
+    // Per view: generate_input.py inputs = that tumor's maf/hla/netMHC TSVs, the view's
+    // summ, the patient's shared muts/mutass (passed through unchanged, so every view of a
+    // patient sees the same joint mutation assignments). A joint tree therefore carries
+    // mutations private to another tumor, absent from this view's MAF and netMHC output
+    // (spec risk 6): generate_input.py must tolerate that. The fixture exercises it
+    // structurally (s2/s3 drop ~10% of s1's variants); the real check needs the container.
+    //
+    ch_input_assembled = PHYLOWGS_SELECTVIEW.out.summ
+        .map { vmeta, view -> [vmeta.sample_id, vmeta, view] }
+        .combine(ch_tumors.map { meta, maf, _facets, hla -> [meta.id, maf, hla] }, by: 0)
+        .combine(ch_netmhc_mut.map { meta, tsv -> [meta.id, tsv] }, by: 0)
+        .combine(ch_netmhc_wt.map { meta, tsv -> [meta.id, tsv] }, by: 0)
+        .map { _sid, vmeta, view, maf, hla, mut_tsv, wt_tsv ->
+            ["${vmeta.patient}::${vmeta.engine}".toString(), vmeta, view, maf, hla, mut_tsv, wt_tsv]
+        }
+        .combine(ch_joint.map { patient, engine, _summ, muts, mutass -> ["${patient}::${engine}".toString(), muts, mutass] }, by: 0)
+
+    NEOANTIGENUTILS_NEOANTIGENINPUT(
+        ch_input_assembled.map { _k, vmeta, _view, maf, hla, _mut, _wt, _muts, _mutass -> [vmeta, maf, [], hla] },
+        ch_input_assembled.map { _k, vmeta, view, _maf, _hla, _mut, _wt, muts, mutass -> [vmeta, view, muts, mutass] },
+        ch_input_assembled.map { _k, vmeta, _view, _maf, _hla, mut, wt, _muts, _mutass -> [vmeta, mut, wt] },
+        ch_gtf_and_cdna
+    )
+    ch_versions = ch_versions.mix(NEOANTIGENUTILS_NEOANTIGENINPUT.out.versions.first())
+
+    NEOANTIGEN_EDITING(NEOANTIGENUTILS_NEOANTIGENINPUT.out.json, iedbfasta)
+    ch_versions = ch_versions.mix(NEOANTIGEN_EDITING.out.versions)
+
+    //
+    // Pairs: primary view (order == 1, i.e. idx == 0) x each later view of the same
+    // (patient, engine). With 3+ tumors the primary annotated JSON is reused as-is
+    // (the same file) across that patient's pairs.
+    //
+    ch_annotated = NEOANTIGEN_EDITING.out.annotated_output
+
+    ch_primary = ch_annotated
+        .filter { meta, _json -> meta.idx == 0 }
+        .map { meta, json -> ["${meta.patient}::${meta.engine}".toString(), json] }
+
+    ch_pairs = ch_annotated
+        .filter { meta, _json -> meta.idx != 0 }
+        .map { meta, json -> ["${meta.patient}::${meta.engine}".toString(), meta, json] }
+        .combine(ch_primary, by: 0)
+        .map { _key, lmeta, later_json, primary_json ->
+            [
+                [
+                    id: "${lmeta.patient}__${lmeta.sample_id}__${lmeta.engine}".toString(),
+                    patient: lmeta.patient,
+                    later: lmeta.sample_id,
+                    engine: lmeta.engine,
+                ],
+                primary_json,
+                later_json,
+            ]
+        }
+
+    NEOEDIT_PAIR(ch_pairs)
+    ch_versions = ch_versions.mix(NEOEDIT_PAIR.out.versions.first())
+
+    //
+    // Collected tables. neoedit_pairs.tsv records which primary view each pair used, so
+    // primary reuse (and a mis-wired join) is visible in the outputs, not only in a log.
+    //
+    ch_pairs_tsv = ch_pairs
+        .map { meta, primary_json, later_json ->
+            [meta.patient, meta.later, meta.engine, primary_json.toString(), later_json.toString()].join('\t') + '\n'
+        }
+        .collectFile(
+            name: 'neoedit_pairs.tsv',
+            storeDir: "${params.outdir}",
+            seed: "patient\tlater\tengine\tprimary_view\tlater_view\n",
+            sort: true
+        )
+
+    ch_step4_tsv = NEOEDIT_PAIR.out.step4
+        .map { meta, step4 ->
+            def parsed = new groovy.json.JsonSlurper().parseText(step4.text)
+            def values = step4Columns().collect { k -> parsed instanceof Map && parsed.containsKey(k) ? parsed[k] : 'NA' }
+            ([meta.patient, meta.later, meta.engine] + values).join('\t') + '\n'
+        }
+        .collectFile(
+            name: 'neoedit_step4.tsv',
+            storeDir: "${params.outdir}",
+            seed: (['patient', 'later', 'engine'] + step4Columns()).join('\t') + '\n',
+            sort: true
+        )
+
+    emit:
+    annotated = ch_annotated                 // channel: [ val(vmeta), annotated json ]  (one per patient x tumor x engine)
+    step4     = NEOEDIT_PAIR.out.step4       // channel: [ val(meta), step4.json ]
+    step3     = NEOEDIT_PAIR.out.step3       // channel: [ val(meta), step3_clones.tsv ]
+    tilde     = NEOEDIT_PAIR.out.annotated   // channel: [ val(meta), [ *.tilde.json ] ]
+    step4_tsv = ch_step4_tsv                 // channel: neoedit_step4.tsv
+    pairs_tsv = ch_pairs_tsv                 // channel: neoedit_pairs.tsv
+    versions  = ch_versions                  // channel: [ versions.yml ]
+}
+
+// Joint per-patient outputs of one engine, keyed by patient and tagged with the engine:
+// [ patient, engine, summ, muts, mutass ].
+def tagJointOutputs(ch_summ, ch_muts, ch_mutass, engine) {
+    return ch_summ
+        .join(ch_muts)
+        .join(ch_mutass)
+        .map { pmeta, summ, muts, mutass -> [pmeta.id, engine, summ, muts, mutass] }
+}

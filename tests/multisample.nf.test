@@ -1,0 +1,96 @@
+nextflow_pipeline {
+
+    name "Test pipeline (multisample)"
+    script "../main.nf"
+    tag "pipeline"
+    tag "multisample"
+
+    test("multisample_stub") {
+
+        config "../conf/test_multisample.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                // nf-schema resolves relative samplesheet paths against the launch dir, so
+                // materialise the fixture sheet with absolute paths (FIXTURES token).
+                input = new File("${outputDir}/../samplesheet_stub.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            def all_files = getAllFilesFromDir(params.outdir, relative: true, includeDir: false)
+            def step4     = all_files.collect { it.toString() }.findAll { it.endsWith('.step4.json') }
+            def step3     = all_files.collect { it.toString() }.findAll { it.endsWith('.step3_clones.tsv') }
+
+            def tsv_lines = file("${params.outdir}/neoedit_step4.tsv").readLines()
+            def pairs     = file("${params.outdir}/neoedit_pairs.tsv").readLines()
+                                .drop(1)
+                                .collect { it.split('\t') }
+            // patient B has 3 tumors -> 2 pairs per engine, each pairing with the primary (order == 1)
+            def b_python  = pairs.findAll { it[0] == 'patientB' && it[2] == 'python' }
+
+            assertAll(
+                { assert workflow.success },
+                // 1 pair (patient A) + 2 pairs (patient B) = 3, x 2 engines = 6
+                { assert step4.size() == 6 },
+                { assert step3.size() == 6 },
+                // every pair output lands under outdir/<patient>/neoedit/
+                { assert step4.every { it ==~ /^patient[AB]\/neoedit\/patient[AB]__t[AB][23]__(python|go)\.step4\.json$/ } },
+                // one header + one row per pair x engine
+                { assert tsv_lines.size() == 7 },
+                { assert tsv_lines[0].split('\t').toList() == ['patient', 'later', 'engine', 'Sigma_I', 'Sigma_P', 'KL_prediction', 'KL_null', 'N_eff', 'delta_ll', 'n_trees', 'n_clones_new'] },
+                { assert pairs.size() == 6 },
+                { assert pairs.findAll { it[0] == 'patientA' }.size() == 2 },
+                { assert pairs.collect { it[2] }.toSet() == ['python', 'go'] as Set },
+                // patient B's two pairs are both against the primary, and it is the SAME file
+                { assert b_python.size() == 2 },
+                { assert b_python.collect { it[1] }.toSet() == ['tB2', 'tB3'] as Set },
+                { assert b_python.collect { it[3] }.toSet().size() == 1 },
+                { assert b_python.every { it[3] != it[4] } }
+            )
+        }
+    }
+
+    test("single_sample_unchanged") {
+
+        // Guard for the default (single-sample) path: with multisample = false the
+        // multisample processes must not appear and the output layout stays per sample.
+        // The real snapshot check is tests/default.nf.test, which needs containers.
+        config "../conf/test.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                run_phylowgs = true
+                // local placeholders: stub tasks stage but never read the references
+                reference_fasta = "${projectDir}/tests/fixtures/multisample/placeholder.maf"
+                reference_gff3  = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
+                gtf             = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
+                cdna            = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
+                iedbfasta       = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
+            }
+        }
+
+        then {
+            def processes = workflow.trace.tasks().collect { it.name }.toSet()
+            def all_files = getAllFilesFromDir(params.outdir, relative: true, includeDir: false).collect { it.toString() }
+
+            assertAll(
+                { assert workflow.success },
+                { assert processes.every { !(it ==~ /.*(MULTISAMPLE|SELECTVIEW|CREATEINPUTMULTI|NEOEDIT_PAIR).*/) } },
+                { assert processes.any { it.contains('PHYLOWGS:PHYLOWGS_CREATEINPUT') } },
+                { assert processes.any { it.contains('NEOANTIGENUTILS_CONVERTANNOTJSON') } },
+                { assert all_files.every { !it.contains('neoedit') } },
+                { assert all_files.any { it.startsWith('tumor_normal/') } }
+            )
+        }
+    }
+}

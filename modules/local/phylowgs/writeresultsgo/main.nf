@@ -49,7 +49,7 @@ process PHYLOWGS_WRITERESULTSGO {
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":
-	    phylowgs_go: \$PHYLOWGS_GO_TAG
+	    phylowgs_go: \${PHYLOWGS_GO_TAG:-stub}
 	END_VERSIONS
     """
 }

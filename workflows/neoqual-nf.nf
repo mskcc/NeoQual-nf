@@ -18,6 +18,8 @@ include { NEOANTIGENUTILS_NEOANTIGENINPUT } from '../modules/msk/neoantigenutils
 include { NEOANTIGEN_EDITING } from '../subworkflows/msk/neoantigen_editing'
 include { NEOANTIGENUTILS_CONVERTANNOTJSON } from '../modules/msk/neoantigenutils/convertannotjson'
 include { PHYLOWGS_STUB } from '../modules/local/phylowgs/stub/main'
+include { MULTISAMPLE_INPUT } from '../subworkflows/local/multisample_input/main'
+include { MULTISAMPLE_NEOEDIT } from '../subworkflows/local/multisample_neoedit/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -38,8 +40,21 @@ workflow NEOQUAL_NF {
 
     ch_gtf_and_cdna = Channel.value([file(params.gtf), file(params.cdna)])
 
+    // multisample mode: group the samplesheet by patient first; every per-tumor step below
+    // then runs on the accepted tumors only (rejected patients are logged, never dropped
+    // silently). Single-sample mode keeps ch_samplesheet itself, so its graph is unchanged.
+    if ( params.multisample ) {
+        MULTISAMPLE_INPUT(ch_samplesheet)
+        MULTISAMPLE_INPUT.out.rejected.view { msg -> msg }
+        ch_tumors   = MULTISAMPLE_INPUT.out.tumors
+        ch_patients = MULTISAMPLE_INPUT.out.patients
+    } else {
+        ch_tumors   = ch_samplesheet
+        ch_patients = channel.empty()
+    }
+
     // Generate mutated peptides (MUTALYZER_RETRIEVER + GENERATEMUTFASTA + GENERATEHLASTRING + NEOSV)
-    ch_maf_hla_sv = ch_samplesheet.map { meta, maf, facets_hisens_cncf, hla_file ->
+    ch_maf_hla_sv = ch_tumors.map { meta, maf, facets_hisens_cncf, hla_file ->
         [meta, maf, hla_file, null]  // null sv = no structural variants
     }
 
@@ -56,7 +71,7 @@ workflow NEOQUAL_NF {
         .join(GENERATE_MUTATED_PEPTIDES.out.wt_fasta)
         .join(GENERATE_MUTATED_PEPTIDES.out.hla_string)
 
-    ch_samplesheet.map {
+    ch_tumors.map {
             meta, maf, facets_hisens_cncf, hla_file ->
                 [meta, maf, hla_file]
 
@@ -64,7 +79,7 @@ workflow NEOQUAL_NF {
         .set { netMHCpan_input_ch }
 
 
-    ch_samplesheet.map {
+    ch_tumors.map {
             meta, maf, facets_hisens_cncf, hla_file ->
                 [meta, maf, facets_hisens_cncf]
 
@@ -74,8 +89,13 @@ workflow NEOQUAL_NF {
     ch_sv = GENERATE_MUTATED_PEPTIDES.out.sv_mut_fasta
         .join(GENERATE_MUTATED_PEPTIDES.out.sv_wt_fasta)
 
-    // phylowgs workflow (optional)
-    if ( params.run_phylowgs ) {
+    // phylowgs workflow (optional). In multisample mode the per-patient joint fit runs
+    // inside MULTISAMPLE_NEOEDIT instead, so neither branch is used here.
+    if ( params.multisample ) {
+        phylowgs_summ   = channel.empty()
+        phylowgs_muts   = channel.empty()
+        phylowgs_mutass = channel.empty()
+    } else if ( params.run_phylowgs ) {
         PHYLOWGS(phylowgs_input_ch)
         ch_versions = ch_versions.mix(PHYLOWGS.out.versions)
         phylowgs_summ   = PHYLOWGS.out.summ
@@ -101,6 +121,24 @@ workflow NEOQUAL_NF {
                         .filter{ it[0].typeMut == true && it[0].fromStab == true }
     stabnetMHCpanWT = NETMHCSTABANDPAN.out.tsv
                         .filter{ it[0].typeMut == false && it[0].fromStab == true }
+
+    if ( params.multisample ) {
+
+        MULTISAMPLE_NEOEDIT(
+            ch_tumors,
+            ch_patients,
+            netMHCpanMut,
+            netMHCpanWT,
+            ch_gtf_and_cdna,
+            file(params.iedbfasta)
+        )
+
+        ch_versions = ch_versions.mix(MULTISAMPLE_NEOEDIT.out.versions)
+
+        ch_neo_out = MULTISAMPLE_NEOEDIT.out.annotated
+        ch_tsv_out = MULTISAMPLE_NEOEDIT.out.step4_tsv
+
+    } else {
 
     merged = merge_for_input_generation(netMHCpan_input_ch, phylowgs_summ, phylowgs_muts, phylowgs_mutass, netMHCpanMut, netMHCpanWT)
 
@@ -128,6 +166,11 @@ workflow NEOQUAL_NF {
     NEOANTIGENUTILS_CONVERTANNOTJSON(NEOANTIGEN_EDITING.out.annotated_output)
 
     ch_versions = ch_versions.mix(NEOANTIGENUTILS_CONVERTANNOTJSON.out.versions)
+
+    ch_neo_out = NEOANTIGEN_EDITING.out.annotated_output
+    ch_tsv_out = NEOANTIGENUTILS_CONVERTANNOTJSON.out.neoantigenTSV
+
+    }
 
     //
     // Collate and save software versions
@@ -161,8 +204,8 @@ workflow NEOQUAL_NF {
 
     emit:
     versions         = ch_versions                 // channel: [ path(versions.yml) ]
-    neo_out          = NEOANTIGEN_EDITING.out.annotated_output
-    tsv_out          = NEOANTIGENUTILS_CONVERTANNOTJSON.out.neoantigenTSV
+    neo_out          = ch_neo_out
+    tsv_out          = ch_tsv_out
 }
 
 def merge_for_input_generation(netMHCpan_input_ch, summ_ch, muts_ch, mutass_ch, netmhcpan_mut_tsv_ch, netmhcpan_wt_tsv_ch ) {

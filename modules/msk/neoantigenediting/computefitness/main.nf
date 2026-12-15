@@ -41,7 +41,7 @@ process NEOANTIGENEDITING_COMPUTEFITNESS {
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":
-	    neoantigenEditing: \$NEOANTIGEN_EDITING_TAG
+	    neoantigenEditing: \${NEOANTIGEN_EDITING_TAG:-stub}
 	END_VERSIONS
     """
 }
