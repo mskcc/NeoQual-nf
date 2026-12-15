@@ -228,6 +228,9 @@ def optimize_weights(prim_json, rec_json, seed=0):
 # ---------------------------------------------------------------- step 4
 def fit_step4(prim, rec, seed: int = 0) -> dict:
     """Fit weights and compute the BIC-corrected delta log-likelihood. Inputs are not modified."""
+    N = rec.get("Effective_N")
+    if N is None or not N > 0:
+        raise ValueError(f"Effective_N missing or not positive: {N}")
     prim, rec = copy.deepcopy(prim), copy.deepcopy(rec)
     check_pair(prim, rec)
     n_new = set_tilde_x(prim, rec)
@@ -259,6 +262,8 @@ def step3_table(prim, rec, weights: dict) -> pd.DataFrame:
         "fitness": get_property(pt, "fitness"),
     })
     tab = tab[tab.X_prim > 0.03]
+    # root excluded: obs_ratio = model_ratio = 1 by construction
+    tab = tab[tab.clone != 0]
     tab = tab[[not (r.X_rec < 0.03 and r.X_prim < 3 * 0.03) for r in tab.itertuples()]]
     tab = tab.assign(obs_ratio=tab.X_rec / tab.X_prim, model_ratio=tab.X_pred / tab.X_prim)
     return tab.reset_index(drop=True)

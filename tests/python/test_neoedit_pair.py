@@ -121,8 +121,8 @@ def test_step3_filters():
     rec = _json([(_node(0, 1.0, 0.0, rec_kids), 0.0)])
     tab = nep.step3_table(prim, rec, {"Sigma_I": 0.0, "Sigma_P": 0.0})
     assert list(tab.columns) == ["clone", "X_prim", "X_rec", "X_pred", "fitness", "obs_ratio", "model_ratio"]
-    # root (X_prim = X_rec = 1) is kept, as in the authors' code; of the three children only clone 3 survives
-    assert list(tab.clone) == [0, 3]
+    # root is excluded (obs_ratio = model_ratio = 1 by construction); only clone 3 survives
+    assert list(tab.clone) == [3]
     assert tab.loc[tab.clone == 3, "obs_ratio"].iloc[0] == pytest.approx(0.01 / 0.10)
 
 
@@ -134,7 +134,7 @@ def test_step3_model_ratio_uses_x_not_tilde_x():
     for k in prim["sample_trees"][0]["topology"]["children"]:
         k["tilde_x"] = 0.0  # must be ignored by step 3
     tab = nep.step3_table(prim, rec, {"Sigma_I": 0.0, "Sigma_P": 0.0})
-    assert tab.X_pred.tolist() == pytest.approx([1.0, 0.5, 0.5])
+    assert tab.X_pred.tolist() == pytest.approx([0.5, 0.5])
 
 
 def _published_delta_ll(prim, rec, w):
@@ -181,3 +181,14 @@ def test_cli_writes_outputs(tmp_path, monkeypatch):
         j = json.loads((tmp_path / f"out.{name}.tilde.json").read_text())
         assert all("predicted_x" not in n for t in j["sample_trees"] for n in _nodes(t))
         assert all("tilde_x" in n for t in j["sample_trees"] for n in _nodes(t))
+
+
+@pytest.mark.parametrize("bad", [None, 0, -5.0])
+def test_fit_step4_requires_positive_effective_n(ref, bad):
+    prim, rec, _ = ref
+    if bad is None:
+        del rec["Effective_N"]
+    else:
+        rec["Effective_N"] = bad
+    with pytest.raises(ValueError, match="Effective_N"):
+        nep.fit_step4(prim, rec)
