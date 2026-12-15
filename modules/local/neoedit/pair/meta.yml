@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "neoedit_pair"
+description: >
+  Pairwise (primary vs later tumor) neoantigen-editing analysis. Runs bin/neoedit_pair.py,
+  which annotates both clone-tree JSONs with later-tumor clone fractions (tilde files),
+  fits the step-4 model (Sigma_I, Sigma_P, KL_prediction, KL_null, N_eff, delta_ll, n_trees,
+  n_clones_new) and writes the per-clone step-3 table.
+  Container neoantigen-editing:1.1 (authors' Dockerfile installs python3-pandas/scipy/numpy
+  via apt). UNVERIFIED: `docker run ... python -c "import scipy, pandas, numpy"` could not be
+  run (docker down at implementation time); the real nf-test was run outside a container.
+keywords:
+  - neoantigen
+  - editing
+  - multisample
+tools:
+  - "neoedit_pair":
+      description: "pairwise neoantigen editing statistics (pipeline bin/neoedit_pair.py)"
+      homepage: "https://github.com/mskcc-omics-workflows/neoantigen-editing"
+      identifier: ""
+input:
+  - - meta:
+        type: map
+        description: |
+          Groovy Map `[ id:'<patient>__<later>__<engine>', patient:'<patient>', later:'<later>', engine:'<engine>' ]`.
+          `engine` is passed as --engine, `id` as --prefix.
+    - primary_json:
+        type: file
+        description: annotated clone-tree JSON of the primary tumor
+        pattern: "*.json"
+    - later_json:
+        type: file
+        description: annotated clone-tree JSON of the later tumor
+        pattern: "*.json"
+output:
+  - step4:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.step4.json":
+          type: file
+          description: step-4 fit (Sigma_I, Sigma_P, KL_prediction, KL_null, N_eff, delta_ll, n_trees, n_clones_new, engine)
+          pattern: "*.step4.json"
+  - step3:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.step3_clones.tsv":
+          type: file
+          description: per-clone observed vs model ratio table
+          pattern: "*.step3_clones.tsv"
+  - annotated:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.tilde.json":
+          type: file
+          description: primary and later clone-tree JSONs with later-tumor X annotations (<id>.primary.tilde.json, <id>.later.tilde.json)
+          pattern: "*.tilde.json"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"

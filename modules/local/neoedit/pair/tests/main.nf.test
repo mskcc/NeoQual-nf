@@ -1,0 +1,73 @@
+nextflow_process {
+
+    name "Test Process NEOEDIT_PAIR"
+    script "../main.nf"
+    process "NEOEDIT_PAIR"
+
+    tag "modules"
+    tag "modules_local"
+    tag "neoedit"
+    tag "neoedit/pair"
+
+    // Fixtures: Task 4 reference pair (tests/python/fixtures/ref_pair).
+    // The real run needs python3 with numpy/scipy/pandas and bin/neoedit_pair.py on PATH
+    // (container neoantigen-editing:1.1 in the pipeline).
+
+    test("ref_pair") {
+
+        when {
+            process {
+                """
+                input[0] = [
+                    [ id:'pat__recA__phylowgs', patient:'pat', later:'recA', engine:'phylowgs' ],
+                    file("\${projectDir}/tests/python/fixtures/ref_pair/prim.json"),
+                    file("\${projectDir}/tests/python/fixtures/ref_pair/rec.json")
+                ]
+                """
+            }
+        }
+
+        then {
+            def step4 = new groovy.json.JsonSlurper().parse(process.out.step4[0][1] as File)
+            assertAll(
+                { assert process.success },
+                { assert process.out.step4[0][0].id == 'pat__recA__phylowgs' },
+                { assert path(process.out.step4[0][1]).fileName.toString() == 'pat__recA__phylowgs.step4.json' },
+                { assert path(process.out.step3[0][1]).fileName.toString() == 'pat__recA__phylowgs.step3_clones.tsv' },
+                { assert path(process.out.step3[0][1]).readLines().size() >= 1 },
+                { assert process.out.annotated[0][1].size() == 2 },
+                { assert process.out.annotated[0][1].every { path(it).fileName.toString().endsWith('.tilde.json') } },
+                { assert step4.keySet().containsAll(['Sigma_I', 'Sigma_P', 'KL_prediction', 'KL_null', 'N_eff', 'delta_ll', 'n_trees', 'n_clones_new']) },
+                { assert step4.engine == 'phylowgs' },
+                { assert process.out.versions }
+            )
+        }
+    }
+
+    test("ref_pair - stub") {
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [
+                    [ id:'pat__recA__phylowgs', patient:'pat', later:'recA', engine:'phylowgs' ],
+                    file("\${projectDir}/tests/python/fixtures/ref_pair/prim.json"),
+                    file("\${projectDir}/tests/python/fixtures/ref_pair/rec.json")
+                ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert path(process.out.step4[0][1]).exists() },
+                { assert path(process.out.step3[0][1]).exists() },
+                { assert process.out.annotated[0][1].size() == 2 },
+                { assert process.out.versions }
+            )
+        }
+    }
+}
