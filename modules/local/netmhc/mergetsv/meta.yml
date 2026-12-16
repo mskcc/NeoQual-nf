@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "merge_netmhc_tsv"
+description: >
+  Merge the per-chunk FORMATNETMHCPAN TSVs of one (sample, MUT|WT) netMHCpan scatter back into the
+  unsplit run's row order: allele blocks in netMHCpan `-a` order, then chunk index parsed from the
+  file name (never staging order), then each chunk's own rows; header once. Asserts the manifest's
+  chunk set is complete and unique, headers equal, and the closed form rows(chunk, allele) ==
+  n_peptides(chunk) for every allele. Refuses multi-transcript inputs (*.altMUT.fa, *.altWT.fa,
+  *transcript_map.tsv). bin/merge_netmhc_tsv.py, stdlib-only python3. See
+  docs/superpowers/notes/2026-12-16-netmhc-id-encoding.md section 4.
+keywords:
+  - netmhcpan
+  - tsv
+  - gather
+  - merge
+tools:
+  - "merge_netmhc_tsv":
+      description: "chunk-index-ordered merge of formatted netMHCpan TSVs (bin/merge_netmhc_tsv.py)"
+      homepage: "https://github.com/mskcc-omics-workflows/neoantigen-nf"
+      identifier: ""
+input:
+  - - meta:
+        type: map
+        description: Groovy Map of the merged output (the unsplit NETMHCPAN4 output meta)
+    - tsvs:
+        type: file
+        description: per-chunk formatted TSVs `<id>.chunk_<k>_<rest>.tsv`, any order; staged as chunk<n>/ (n = staging order, not padded)
+        pattern: "*.chunk_*.tsv"
+    - manifest:
+        type: file
+        description: SPLIT_PEPTIDES manifest of the same scatter; staged as manifest/
+        pattern: "*.chunk_manifest.tsv"
+output:
+  - tsv:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.tsv":
+          type: file
+          description: merged TSV `<id>_<rest>.tsv`, same name and row order as the unsplit FORMATNETMHCPAN output
+          pattern: "*.tsv"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"

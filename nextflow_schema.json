@@ -99,6 +99,20 @@
                     "description": "Maximum Kd (nM) for a neoantigen to be eligible for clone-level fitness scoring (--kd_cutoff_fitness). Distinct from kd_cutoff, which filters weak binders earlier at NEOANTIGENUTILS_NEOANTIGENINPUT.",
                     "fa_icon": "fas fa-calculator"
                 },
+                "netmhc_scatter": {
+                    "type": "boolean",
+                    "default": false,
+                    "fa_icon": "fas fa-random",
+                    "description": "Run netMHCpan as a scatter over peptide-FASTA chunks and merge the formatted TSVs back into the unsplit row order (subworkflows/local/netmhc_scatter).",
+                    "help_text": "Off by default: with false the netMHCpan path is unchanged. Chunks are sized by netmhc_chunk_size enumerated 9/10-mer peptides; the merge fails on a missing or duplicate chunk and refuses multi-transcript (altMUT/transcript_map) inputs."
+                },
+                "netmhc_chunk_size": {
+                    "type": "integer",
+                    "default": 10000,
+                    "minimum": 1,
+                    "fa_icon": "fas fa-cut",
+                    "description": "netMHCpan scatter: maximum enumerated 9/10-mer peptides per chunk (a FASTA record is never split; a larger record is its own chunk). Used only with netmhc_scatter."
+                },
                 "run_phylowgs": {
                     "type": "boolean",
                     "default": true,

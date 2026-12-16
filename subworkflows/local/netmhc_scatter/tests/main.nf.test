@@ -1,0 +1,97 @@
+nextflow_workflow {
+
+    name "Test Subworkflow NETMHC_SCATTER (scatter vs unsplit, fake netMHCpan)"
+    script "./scatter_vs_unsplit.nf"
+    workflow "SCATTER_VS_UNSPLIT"
+    config "../../../../tests/config/netmhc_scatter_fake.config"
+
+    tag "subworkflows"
+    tag "subworkflows_local"
+    tag "netmhc"
+    tag "netmhc_scatter"
+
+    // Needs Docker: the UNMODIFIED upstream NETMHCPAN4 runs with the deterministic fake netMHCpan
+    // (tests/fixtures/netmhc/fake_netmhcpan.py) bind-mounted at its hard-coded binary path, and
+    // the real pinned FORMATNETMHCPAN formats every output. The oracle is the UNSPLIT run of the
+    // same upstream modules on the same input (emitted by the test wrapper), not the code under
+    // test; tests/fixtures/netmhc/scatter/merge_mut/expected is a second, committed oracle (fake +
+    // real formatter, produced outside Nextflow). Fixture: 8 synthetic records of length
+    // 25,25,9,8,60,25,30,25 -> 33,33,1,0,103,33,43,33 enumerated 9/10-mers (279), 3 alleles.
+
+    test("scatter_equals_unsplit") {
+
+        when {
+            params {
+                netmhc_chunk_size = 50
+                fake_netmhcpan    = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
+                outdir            = "$outputDir"
+            }
+            workflow {
+                """
+                def fx  = '${projectDir}/tests/fixtures/netmhc/scatter'
+                def hla = 'HLA-A02:01,HLA-B07:02,HLA-C07:01'
+                input[0] = Channel.of(
+                    [ [ id:'S' ], file("\${fx}/scatter.MUT.sequences.fa", checkIfExists: true), [], hla, 'MUT' ],
+                    [ [ id:'S' ], file("\${fx}/scatter.WT.sequences.fa",  checkIfExists: true), [], hla, 'WT'  ]
+                )
+                """
+            }
+        }
+
+        then {
+            def byType = { ch -> ch.collectEntries { [ (it[0].typeMut ? 'MUT' : 'WT'), it ] } }
+            def un = byType(workflow.out.unsplit)
+            def sc = byType(workflow.out.scatter)
+            def lines = { p -> path(p.toString()).readLines() }
+            def man = workflow.out.manifest.collectEntries { [ (it[0].scatter_type): path(it[1].toString()).readLines().drop(1) ] }
+            def expected = new File("${projectDir}/tests/fixtures/netmhc/scatter/merge_mut/expected/S_netmhcpan.output.MUT.tsv").readLines()
+            assertAll(
+                { assert workflow.success },
+                { assert un.keySet() == ['MUT', 'WT'] as Set && sc.keySet() == ['MUT', 'WT'] as Set },
+                // same output meta and file name as the unsplit FORMATNETMHCPAN output
+                { assert sc.MUT[0] == un.MUT[0] && sc.WT[0] == un.WT[0] },
+                { assert sc.MUT[0] == [ id:'S', typeMut:true, fromStab:false, fromPan:true ] },
+                { assert sc.MUT[1].toString().endsWith('/S_netmhcpan.output.MUT.tsv') },
+                { assert sc.WT[1].toString().endsWith('/S_netmhcpan.output.WT.tsv') },
+                // the scatter really scattered: 6 chunks per side at chunk size 50
+                { assert man.MUT.size() == 6 && man.WT.size() == 6 },
+                { assert man.MUT.collect { it.split('\t')[3] as int }.sum() == 279 },
+                // row for row (raw lines) equal to the unsplit run, and to the committed oracle
+                { assert lines(un.MUT[1]).size() == 1 + 279 * 3 },
+                { assert lines(sc.MUT[1]) == lines(un.MUT[1]) },
+                { assert lines(sc.WT[1])  == lines(un.WT[1]) },
+                { assert lines(un.MUT[1]) == expected }
+            )
+        }
+    }
+
+    test("chunk_size_param_changes_chunk_count") {
+
+        when {
+            params {
+                netmhc_chunk_size = 100
+                fake_netmhcpan    = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
+                outdir            = "$outputDir"
+            }
+            workflow {
+                """
+                def fx  = '${projectDir}/tests/fixtures/netmhc/scatter'
+                input[0] = Channel.of(
+                    [ [ id:'S' ], file("\${fx}/scatter.MUT.sequences.fa", checkIfExists: true), [], 'HLA-A02:01,HLA-B07:02,HLA-C07:01', 'MUT' ]
+                )
+                """
+            }
+        }
+
+        then {
+            def man = path(workflow.out.manifest[0][1].toString()).readLines().drop(1)
+            assertAll(
+                { assert workflow.success },
+                // 100 -> [25,25,9,8 = 67][60 = 103][25,30 = 76][25 = 33]; it was 6 at 50
+                { assert man.size() == 4 },
+                { assert man.collect { it.split('\t')[2] as int } == [4, 1, 2, 1] },
+                { assert path(workflow.out.scatter[0][1].toString()).readLines() == path(workflow.out.unsplit[0][1].toString()).readLines() }
+            )
+        }
+    }
+}

@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "split_peptides"
+description: >
+  Split the peptide FASTA(s) of one netMHCpan run into chunks sized by ENUMERATED peptide count
+  (sum over k in 9,10 of max(0, len - k + 1), matching NETMHCPAN4's `-l 9,10`), never splitting a
+  record (a record bigger than the chunk size is its own chunk), plus a manifest. Inputs are read in
+  the given order (as `cat fasta svfasta`). Chunk size from ext.args `--chunk-size N`
+  (params.netmhc_chunk_size). bin/split_peptides.py, stdlib-only python3. See
+  docs/superpowers/notes/2026-12-16-netmhc-id-encoding.md section 4.
+keywords:
+  - netmhcpan
+  - fasta
+  - scatter
+  - chunk
+tools:
+  - "split_peptides":
+      description: "chunk a peptide FASTA by enumerated peptide count (bin/split_peptides.py)"
+      homepage: "https://github.com/mskcc-omics-workflows/neoantigen-nf"
+      identifier: ""
+input:
+  - - meta:
+        type: map
+        description: Groovy Map, e.g. `[ id:'sample.MUT' ]`; passed through unchanged; meta.id is the default prefix
+    - fasta:
+        type: file
+        description: one or more peptide FASTAs, in netMHCpan read order; staged as in<k>/
+        pattern: "*.fa"
+output:
+  - chunks:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.chunk_[0-9]*.fa":
+          type: file
+          description: chunk FASTAs `<prefix>.chunk_<k>.fa`, k 0-based, zero-padded to >= 4 digits; concatenated in k order they reproduce the input records
+          pattern: "*.chunk_*.fa"
+  - manifest:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.chunk_manifest.tsv":
+          type: file
+          description: one row per chunk; columns chunk_index, file, n_records, n_peptides
+          pattern: "*.chunk_manifest.tsv"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"

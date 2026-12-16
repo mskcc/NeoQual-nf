@@ -1,0 +1,159 @@
+nextflow_process {
+
+    name "Test Process MERGE_NETMHC_TSV"
+    script "../main.nf"
+    process "MERGE_NETMHC_TSV"
+
+    tag "modules"
+    tag "modules_local"
+    tag "netmhc"
+    tag "netmhc/mergetsv"
+
+    // Fixtures tests/fixtures/netmhc/scatter/merge_mut (synthetic): 6 chunk TSVs and the split
+    // manifest of scatter.MUT.sequences.fa at chunk size 50, each chunk run through the test fake
+    // netMHCpan (3 alleles) and the REAL pinned format_netmhcpan_output.py (neoantigen-utils-base
+    // 1.6.1). expected/S_netmhcpan.output.MUT.tsv is the UNSPLIT fake run of the whole FASTA through
+    // the same real formatter: the oracle never comes from the code under test.
+
+    test("merge_in_order") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/scatter/merge_mut"
+
+        when {
+            process {
+                """
+                def c = (0..5).collect { file(String.format('${fx}/chunks/S.chunk_%04d_netmhcpan.output.MUT.tsv', it), checkIfExists: true) }
+                input[0] = [ [ id:'S', typeMut:true, fromStab:false, fromPan:true ], c, file('${fx}/S.MUT.chunk_manifest.tsv', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            def expected = new File("${fx}/expected/S_netmhcpan.output.MUT.tsv").readLines()
+            assertAll(
+                { assert process.success },
+                { assert process.out.tsv[0][0] == [ id:'S', typeMut:true, fromStab:false, fromPan:true ] },
+                { assert process.out.tsv[0][1].toString().endsWith('/S_netmhcpan.output.MUT.tsv') },
+                { assert expected.size() == 1 + 279 * 3 },
+                { assert path(process.out.tsv[0][1].toString()).readLines() == expected }
+            )
+        }
+    }
+
+    test("merge_out_of_order_chunks_detected") {
+
+        // Chunks staged in REVERSE: chunk1/ holds index 5 ... chunk6/ holds index 0. A merge that
+        // used arrival/staging order (or the chunk<n> dir names) would not reproduce the unsplit run.
+        def fx = "${projectDir}/tests/fixtures/netmhc/scatter/merge_mut"
+
+        when {
+            process {
+                """
+                def c = (5..0).collect { file(String.format('${fx}/chunks/S.chunk_%04d_netmhcpan.output.MUT.tsv', it), checkIfExists: true) }
+                input[0] = [ [ id:'S' ], c, file('${fx}/S.MUT.chunk_manifest.tsv', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            def expected = new File("${fx}/expected/S_netmhcpan.output.MUT.tsv").readLines()
+            def naive = [expected[0]] + (5..0).collectMany { new File(String.format("${fx}/chunks/S.chunk_%04d_netmhcpan.output.MUT.tsv", it)).readLines().drop(1) }
+            assertAll(
+                { assert process.success },
+                { assert naive != expected },
+                { assert path(process.out.tsv[0][1].toString()).readLines() == expected }
+            )
+        }
+    }
+
+    test("merge_missing_chunk_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/scatter/merge_mut"
+
+        when {
+            process {
+                """
+                def c = [0, 1, 2, 4, 5].collect { file(String.format('${fx}/chunks/S.chunk_%04d_netmhcpan.output.MUT.tsv', it), checkIfExists: true) }
+                input[0] = [ [ id:'S' ], c, file('${fx}/S.MUT.chunk_manifest.tsv', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('missing chunk index(es) [3]') }
+            )
+        }
+    }
+
+    test("merge_duplicate_chunk_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/scatter/merge_mut"
+
+        when {
+            process {
+                """
+                def c = [0, 1, 2, 2, 3, 4, 5].collect { file(String.format('${fx}/chunks/S.chunk_%04d_netmhcpan.output.MUT.tsv', it), checkIfExists: true) }
+                input[0] = [ [ id:'S' ], c, file('${fx}/S.MUT.chunk_manifest.tsv', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('duplicate chunk index 2') }
+            )
+        }
+    }
+
+    test("merge_refuses_alt_fasta") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/scatter/merge_mut"
+        def d = java.nio.file.Files.createTempDirectory('mg')
+        def alt = d.resolve('S.altMUT.fa')
+        java.nio.file.Files.write(alt, ">1\nAVAAAAAAAAAA\n".getBytes('UTF-8'))
+
+        when {
+            process {
+                """
+                def c = (0..5).collect { file(String.format('${fx}/chunks/S.chunk_%04d_netmhcpan.output.MUT.tsv', it), checkIfExists: true) }
+                input[0] = [ [ id:'S' ], c + [ file('${alt}') ], file('${fx}/S.MUT.chunk_manifest.tsv', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('multi-transcript inputs are not supported') },
+                { assert process.errorReport.contains('S.altMUT.fa') }
+            )
+        }
+    }
+
+    test("merge - stub") {
+
+        options "-stub"
+        def fx = "${projectDir}/tests/fixtures/netmhc/scatter/merge_mut"
+
+        when {
+            process {
+                """
+                def c = (0..5).collect { file(String.format('${fx}/chunks/S.chunk_%04d_netmhcpan.output.MUT.tsv', it), checkIfExists: true) }
+                input[0] = [ [ id:'S' ], c, file('${fx}/S.MUT.chunk_manifest.tsv', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert process.out.tsv[0][1].toString().endsWith('/S_netmhcpan.output.MUT.tsv') },
+                { assert path(process.out.tsv[0][1].toString()).readLines()[0].startsWith('pos\tMHC\tpeptide') },
+                { assert process.out.versions.size() == 1 }
+            )
+        }
+    }
+}

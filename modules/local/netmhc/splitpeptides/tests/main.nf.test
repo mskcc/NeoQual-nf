@@ -1,0 +1,125 @@
+nextflow_process {
+
+    name "Test Process SPLIT_PEPTIDES"
+    script "../main.nf"
+    process "SPLIT_PEPTIDES"
+
+    tag "modules"
+    tag "modules_local"
+    tag "netmhc"
+    tag "netmhc/splitpeptides"
+
+    // Fixture tests/fixtures/netmhc/scatter (synthetic): 8 records of length 25,25,9,8,60,25,30,25.
+    // Expected chunking is computed HERE from the input sequence lengths (enumerated 9/10-mers,
+    // greedy in file order, a record never split), never from the module output.
+
+    test("split_by_enumerated_peptides") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/scatter"
+
+        when {
+            params {
+                netmhc_chunk_size = 50
+            }
+            process {
+                """
+                input[0] = [ [ id:'S.MUT' ], file('${fx}/scatter.MUT.sequences.fa', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            def text = new File("${fx}/scatter.MUT.sequences.fa").text
+            def lens = text.readLines().findAll { !it.startsWith('>') && it }.collect { it.length() }
+            def npep = lens.collect { L -> [9, 10].sum { k -> Math.max(0, L - k + 1) } }
+            def plan = []; def cur = []; def n = 0
+            npep.eachWithIndex { c, i -> if (cur && n + c > 50) { plan << cur; cur = []; n = 0 }; cur << i; n += c }
+            plan << cur
+            def chunks = process.out.chunks[0][1]
+            def man = path(process.out.manifest[0][1].toString()).readLines()
+            assertAll(
+                { assert process.success },
+                { assert plan.size() == 6 },
+                { assert chunks.size() == plan.size() },
+                { assert chunks.collect { new File(it.toString()).name } == (0..<plan.size()).collect { String.format('S.MUT.chunk_%04d.fa', it) } },
+                { assert chunks.collect { path(it.toString()).text }.join('') == text },
+                { assert man[0] == 'chunk_index\tfile\tn_records\tn_peptides' },
+                { assert man.drop(1).collect { it.split('\t')[2] as int } == plan.collect { it.size() } },
+                { assert man.drop(1).collect { it.split('\t')[3] as int } == plan.collect { p -> p.sum { npep[it] } } }
+            )
+        }
+    }
+
+    test("chunk_size_param_changes_chunk_count") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/scatter"
+
+        when {
+            params {
+                netmhc_chunk_size = 100
+            }
+            process {
+                """
+                input[0] = [ [ id:'S.MUT' ], file('${fx}/scatter.MUT.sequences.fa', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                // 100 -> [33,33,1,0 = 67][103][33,43 = 76][33]; 6 chunks at 50 (test above)
+                { assert process.out.chunks[0][1].size() == 4 },
+                { assert path(process.out.manifest[0][1].toString()).readLines().drop(1).collect { it.split('\t')[3] as int } == [67, 103, 76, 33] }
+            )
+        }
+    }
+
+    test("fasta_and_sv_fasta_chunked_in_order") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/scatter"
+
+        when {
+            params {
+                netmhc_chunk_size = 10000
+            }
+            process {
+                """
+                input[0] = [ [ id:'S.MUT' ], [ file('${fx}/scatter.MUT.sequences.fa', checkIfExists: true), file('${fx}/scatter.WT.sequences.fa', checkIfExists: true) ] ]
+                """
+            }
+        }
+
+        then {
+            def chunk = process.out.chunks[0][1]
+            assertAll(
+                { assert process.success },
+                // one chunk; content is `cat fasta sv_fasta`, as NETMHCPAN4 builds combined_input.fa
+                { assert !(chunk instanceof List) || chunk.size() == 1 },
+                { assert path((chunk instanceof List ? chunk[0] : chunk).toString()).text == new File("${fx}/scatter.MUT.sequences.fa").text + new File("${fx}/scatter.WT.sequences.fa").text }
+            )
+        }
+    }
+
+    test("split - stub") {
+
+        options "-stub"
+        def fx = "${projectDir}/tests/fixtures/netmhc/scatter"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'S.MUT' ], file('${fx}/scatter.MUT.sequences.fa', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert path(process.out.manifest[0][1].toString()).readLines()[0] == 'chunk_index\tfile\tn_records\tn_peptides' },
+                { assert process.out.versions.size() == 1 }
+            )
+        }
+    }
+}
