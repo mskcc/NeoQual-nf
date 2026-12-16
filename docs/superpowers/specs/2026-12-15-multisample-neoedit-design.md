@@ -1,7 +1,14 @@
 # Multi-sample (per-patient) neoantigen pipeline with NeoantigenEditing steps 3–4
 
-Date: 2026-12-15. Branch: `feat/multisample-neoedit`, off `feat/phylowgs-go-native` (4db5652), which is off
+Date: 2026-12-15 (updated 2026-12-16, see "Changes since 2026-12-15" at the end). Branch
+`feat/multisample-neoedit`, off `feat/phylowgs-go-native` (4db5652), which is off
 `feature/release_candidate_2.0.0` ("v2").
+
+**Dual-mode contract.** The sample-level (single-sample) path is unchanged: `--multisample` is false by default and
+that path keeps today's DAG. The patient-level path is opt-in via `--multisample`. Equivalence between old and new
+code paths (and between plain, scattered and deduplicated netMHCpan runs) is judged on the computed VALUES
+(`*_input.json` / annotated: neoantigen quality, Kd, KdWT, R, fitness) within tolerance, **not on bytes**: many
+peptide IDs change by design. Harness: `bin/compare_input_values.py` (N0).
 
 ## 1. Intent
 
@@ -78,7 +85,9 @@ recurrences two different trees. Consequence: patients with 3+ tumors exercise G
 
 ```
 per tumor:   PHYLOWGS_PARSECNVS                       (existing, unchanged)
-             GENERATE_MUTATED_PEPTIDES, NETMHCSTABANDPAN (existing, unchanged; per tumor)
+             MAF_NORMALISE_CHROM                      (bare chromosome names; before PhyloWGS)
+per patient: HLA_CHECK (BEFORE netMHC), PATIENT_UNION_MAF, GENERATE_MUTATED_PEPTIDES + NETMHCSTABANDPAN on the
+             UNION MAF (planned wiring, N5; optional rename/scatter/dedupe, see below)
 per patient: PHYLOWGS_CREATEINPUT_MULTI  (new local module)  -> ssm_data.txt, cnv_data.txt (S columns)
              PHYLOWGS_MULTIEVOLVE / MULTIEVOLVEGO + WRITERESULTS(GO)   (existing modules, meta = patient)
 fan out:     per (patient, tumor i, engine): PHYLOWGS_SELECTVIEW (index i) -> NEOANTIGENUTILS_NEOANTIGENINPUT
@@ -93,9 +102,9 @@ per pair:    NEOEDIT_PAIR (new local module): (primary view, later view i) -> ti
   one MAF is imputed by the script (alt = 0 at imputed depth); accepted for the pilot, logged per patient
   (count of imputed sites).
 - **MULTIEVOLVE(GO)/WRITERESULTS(GO)**: unchanged modules, keyed by patient. Same chain count, seeds per patient
-  (go-native branch's per-sample seed rule applied to the patient), no `-chain-timeout` (project rule). Walltime /
-  memory from `multievolve_walltime.config`; joint runs are bigger (union SSMs, S× likelihood), so set
-  `time = 2 × Python estimate` for the pilot.
+  (go-native branch's per-sample seed rule applied to the patient), no `-chain-timeout` (project rule). walltime /
+  memory (as built, `conf/modules.config`): Python joint `time = 168.h` flat at every attempt (2 x 120.h would exceed
+  the 7-day limit); Go joint `time = min(144.h * attempt, 168.h)`, `memory = 80.GB * attempt`.
 - **NEOANTIGENINPUT per tumor view**: `generate_input.py` (neoantigen-utils 1.6.1) reads clone frequencies only
   from `summ.json` (`trees[*].populations[*].cellular_prevalence[0]`, in `compute_purity` and
   `_assign_frequencies`); the tree directory holds only mutation assignments. So a small new step
@@ -104,7 +113,25 @@ per pair:    NEOEDIT_PAIR (new local module): (primary view, later view i) -> ti
   release needed (a `--sample_index` flag there is a later cleanup). Purity stays "sum of the root's children's
   cellular_prevalence" (identical to the authors' own `__init_phylowgs`, which John supplied). Use
   `--top_n_trees 5`; tree choice is by joint `llh`, so all views of a patient get the same 5 trees in the same
-  order. Inputs per view: that tumor's MAF, HLA, netMHC TSVs; the view's summ; the patient's shared muts/mutass.
+  order. Inputs per view (updated 2026-12-16; **supersedes** "that tumor's MAF ... netMHC TSVs"): the patient's UNION MAF
+  (bare chromosome names, `PATIENT_UNION_MAF`) and the patient's union netMHC TSVs, not per-tumor ones; the view's
+  summ; the patient's shared muts/mutass. Wiring of these inputs into the workflow is task N5 (**planned**, not
+  committed as of this update); until then multisample mode still feeds per-tumor MAFs, which drop SSMs by design.
+  - **Union MAF**: one row per variant key (chr/`chr` prefix and `M`/`MT` unified); annotation conflicts between
+    tumors are errors (same VEP run assumed); metrics (`n_variants_union`, private/duplicate/conflict counts) written
+    per patient.
+  - **HLA check** (`HLA_CHECK`), runs BEFORE netMHC because netMHC runs once per patient on one HLA set: a
+    string-set (per-locus multiset) difference between a patient's tumors fails that patient; a difference only in the
+    raw POLYSOLVER files warns; a mismatch aborts the whole run (`errorStrategy finish`; John may revisit).
+  - **Chromosome normalisation**: PhyloWGS's `create_phylowgs_inputs.py` accepts only bare `1`-`22`,`X`,`Y` on the
+    MAF path, so a `chr`-prefixed row is silently DROPPED and tree ssm names are bare. Each per-tumor MAF is
+    normalised (`MAF_NORMALISE_CHROM`) before `CREATEINPUT_MULTI`, and the union MAF writes bare names, so
+    `generate_input`'s chrom/pos keys match the tree. Sample-level path is not changed (pre-existing risk for
+    chr-prefixed production MAFs, reported to John).
+  - **netMHC stage, patient level** (opt-in, default off): optional collision-safe peptide IDs (`V<idx36>_<M|W>` +
+    sidecar, a non-empty collision report FAILS the run), chunk scatter/merge, peptide dedupe. The neoSV FASTA is
+    concatenated into the same netMHCpan run, so with renaming on N5 must route/rename SV records (see §7). Multi-
+    transcript mode (`*.altMUT.fa`, `transcript_map.tsv`) is in progress and not wired: merge refuses when present.
 - **NEOANTIGEN_EDITING**: unchanged (per view). Produces `Effective_N`, `F_I`, `F_P` per clone.
 - **NEOEDIT_PAIR** (new local module, Python, container with numpy/scipy/pandas — the `neoantigen-editing:1.1`
   image if it has scipy; else a small new image): one task per (patient, later tumor i, engine):
@@ -131,8 +158,18 @@ per pair:    NEOEDIT_PAIR (new local module): (primary view, later view i) -> ti
   `n_empty_clones_*` (`TMB == 0`) columns of 2026-12-15, which were wrong: `generate_input` does not write TMB
   per clone, and TMB-style logic cannot see a clone that lost its own mutations while its parent kept theirs.
   `<view>.ssm_metrics.tsv` is also published under `outdir/<patient>/neoedit/`. `params.multisample_fail_on_drop`
-  (default false for now; will default to true once patient-level inputs use the union MAF, because per-tumor MAFs
+  (committed default **false**; planned to flip to **true** when N5 lands the union inputs, because per-tumor MAFs
   still drop by design) adds `--fail-on-drop`, which fails a view with `n_ssm_dropped > 0`.
+  `neoedit_step4.tsv` has 23 columns as built: `patient`, `later`, `engine`, the 8 step-4 columns above, then
+  `primary_*` (6) and `later_*` (6) metric columns (checked by `tests/multisample.nf.test`).
+- **Per-tumor tables, Option B (John, 2026-12-16; implementation N6, in flight, not committed as of this update).**
+  With union inputs `neoantigens[]` and `mutations[]` are patient-union quantities, so a patient-level
+  `neoantigens.tsv` would no longer be a per-tumor report. Instead (post-step `called_in_tumor`, computed from the
+  union artifacts plus each tumor's own MAF, using the pinned `generate_input`'s own ID rules): a per-tumor
+  `neoantigens.tsv` holding only neoantigens CALLED in that tumor; `neoantigen_presence.tsv` (which tumors carry
+  each neoantigen); `per_tumor_counts.tsv` (one row per patient, tumor, engine: variants union/called/private,
+  neoantigens union/called/eligible, ...); and `_called` columns in `tree_nodes` (descriptive only, never fed back
+  into `TMB`/`F_I`/`F_P`; clone fitness stays clone-intrinsic). Column-level detail: the 2026-12-16 dual-mode note.
 - `<patient>__<later>__<engine>.step3_clones.tsv`: clone, X_prim, X_rec, X_pred, fitness, obs ratio, model ratio.
 - The per-view annotated JSONs (as today, with `tilde_x` added).
 - Pilot only: `engine_compare.tsv` (see §8).
@@ -155,19 +192,61 @@ Reverse-engineered from the authors' published patient data and reproduced **exa
 1. **ALIGNTOIEDB fails on the Go path** ("align_neoantigens_to_IEDB.py: command not found", 4/4 samples,
    2026-11-10), though both paths use `neoantigen-editing:1.1`. Cause unknown. Must be reproduced and fixed before
    the pilot; first build task.
-2. **Go write-results is untested for S>1** (cellular_prevalence length, muts.json layout). Pilot check.
+2. ~~**Go write-results is untested for S>1** (cellular_prevalence length, muts.json layout).~~ Verified at S=2 on a synthetic fixture, see risk 11; S>=3 and the pilot check remain.
 3. **Imputed absent variants** (alt = 0 at imputed depth) bias private clones; accepted for pilot, counted.
 4. **CN-heavy samples** show unexplained single-chain LLH jumps; keep them out of the main pilot set.
 5. **Order is naming-convention only**; no collection dates. The `order` column makes it explicit and replaceable.
-6. **A private mutation's neoantigens** exist only in its own tumor's netMHC output; `generate_input` must tolerate
-   tree mutations absent from the view's MAF (verify; add a test).
+6. ~~**A private mutation's neoantigens** exist only in its own tumor's netMHC output; `generate_input` must tolerate
+   tree mutations absent from the view's MAF.~~ **Retired 2026-12-16 once union inputs land (N5, planned):** with
+   the union MAF and union netMHC TSVs every view resolves every tree mutation. Until N5 is committed the risk is
+   live: `generate_input` drops unresolvable SSMs (log line `dropped N of M`), and the dropped-SSM metric (§5.3)
+   makes it visible per view. Measured cost of dropping (synthetic fixture): an emptied clone keeps its full X,
+   inherits its parent's fitness, and `Effective_N` inflated 2.04x.
 7. Cluster: Iris `cmobic_cpu`, 7-day limit; reach Iris only via `hpcgate`; no IDs in commits, docs or logs.
+8. **Legacy peptide-ID collisions.** The legacy `generateMutFasta` name (`<chr>_<pos>_..._MT_M`) can map two distinct
+   variants to one name (e.g. two SNPs ~100 kb apart), and netMHCpan truncates names to 15 characters, so
+   `chr`-prefixed names collide/truncate. Decision (option B): pipeline-side rename to `V<idx36>_<M|W>` with a
+   sidecar and restore to the legacy identity before `generate_input`; a non-empty collision report FAILS the run.
+   N1 is built (module `PEPTIDE_RENAME_IDS`/`RESTORE`); it refuses bare-integer (multi-transcript) headers and mixed
+   `_M`/`_W` files, and duplicate-variant rows with different windows FAIL (fail vs warn open for John). The real fix
+   (`generateMutFasta` indexed IDs) goes through an upstream release, out of scope. Expected consequence: chr-prefixed
+   indels will show extra neoantigens vs the legacy path in the value comparison; intended.
+9. **chr-prefixed MAFs are dropped by PhyloWGS** (see §5.2); mitigated in patient-level mode only.
+10. **Effective_N** is raw `neff` in the authors' code and ours (`norm` is dead code), so it is comparable with the
+   published values and does not depend on the number of tumors. It needs >= 2 trees (variance across trees): with
+   one tree `Effective_N = inf` and `delta_ll = -inf`; `top_n_trees` is hard-coded to 5 in `conf/modules.config`
+   (not a param); guard the `inf` case. The in-container normalisation was read from source and its output
+   observed on a fixture; a real-data check by John is still open (UNVERIFIED on real data).
+11. **Go write-results at S=2: verified** on a synthetic two-tumor fixture (Iris run, image
+    `phylowgs-go:go-native-3b381c0`): `cellular_prevalence` has length 2 in every population, summ/muts/mutass
+    shape identical to Python's, `select_sample_view` works on it. Not yet verified: S>=3, real data, the full
+    `generate_input` on a Go view (netMHC and annotation inputs not run). Replaces the "untested" status of
+    risk 2. Go sampler quality at S=2 is the §8 pilot question, not settled by this check.
+12. **Joint-fit resources**: Python 168 h flat; Go 144 h * attempt capped at 168 h, 80 GB * attempt (§5.2). Joint
+    PhyloWGS dominates patient-level wall time, so the 6 h target (§8) cannot apply to it.
+13. **neoSV FASTA** is concatenated into the same netMHCpan run; with renaming on, SV records must be routed or
+    renamed in a disjoint namespace (`S<idx36>_...`), otherwise restore fails loudly on SV ids (N5, planned).
+14. **Unverified, no real container run yet**: the full pipeline has not run end to end in containers on real data;
+    the pipeline-level `tests/default.nf.test` snapshot has not been re-run (and it excludes `*_input.json`,
+    `*_annotated.json`, `*_neoantigens.tsv` and netMHC outputs from content comparison, so it is a layout gate only);
+    `ALIGNTOIEDB` on the Go path is diagnosed (likely stale local `:1.1` image) but unfixed/unverified.
 
 ## 8. Pilot and success criteria
 
 Selection: 3–5 patients with exactly one P and one M tumor, both with NeoQual annotated JSON and FACETS, each tumor
 200–1000 SSMs, union ≤ ~1500, lower-middle FGA; spread across that size range. Selection runs as a submitted
 read-only job (login-node query exceeds hpcgate's 55 s cap). Engine `both`, same inputs and seeds per patient.
+
+Status (2026-12-16): `select_pilot.py` and `engine_compare.py` (with tests) are built in the `neoantigen_reporun`
+repo (commits f5c8269, 0797d29: NaN/blank inputs rejected, chain definitions pinned, >= 3 patients required);
+the Iris pilot itself has NOT been run.
+
+Runtime target (John, 2026-12-16): whole pipeline under 6 h, driven by netMHCpan and PhyloWGS. This applies to the
+sample-level path; at patient level joint PhyloWGS (up to 168 h) dominates and the target is not expected to hold.
+netMHC levers (all default off; `nextflow.config` / `nextflow_schema.json`): `netmhc_scatter` (bool) and
+`netmhc_chunk_size` (enumerated peptides per job, default 10000) are **in flight (N3, uncommitted)**;
+`netmhc_dedupe` (`off`|`wt`|`all`, WT first) is **planned (N4)**. Dedupe and scatter must reproduce the plain run's
+values (N0 comparison), not its bytes.
 
 Pass:
 1. Python joint run completes for every pilot patient; NEOEDIT_PAIR contract checks pass; step 4 and step 3
@@ -185,6 +264,11 @@ Pass:
 - How `both` duplicates the downstream (meta.engine tag is the suggested route).
 
 ## 10. Builder-check answers (Claude's calls, 2026-12-15; John to review)
+
+Status 2026-12-16: 1 stands. 2 done (synthetic fixtures in `tests/fixtures/multisample`). 3 done (NEOEDIT_PAIR
+tests). 4 closed: `neoantigen-editing:1.1` has scipy 1.11.4 / pandas 2.1.4 / numpy 1.26.4. 5 changed: diagnosed only
+(config identical under both engines; likely a stale local image; John to re-pull, see the aligntoiedb note), no
+code fix. 6 done (`meta.engine`). 7 pending (pilot not run).
 
 John asked Claude to settle the builder's open questions itself. Each is a call, not a decision of John's.
 
@@ -206,3 +290,19 @@ John asked Claude to settle the builder's open questions itself. Each is a call,
    Single-sample mode keeps today's `both` behaviour (Python downstream only).
 7. **Pilot patient selection** runs as a submitted read-only job on Iris reading NeoQual MASTER_RESULTS and
    per-pair SSM counts; it writes only counts and an ID-bearing selection file on Iris (never copied to Mac/git).
+
+## 11. Changes since 2026-12-15
+
+- 2026-12-15 (final review): joint walltime/memory set inside the 7-day limit; `n_empty_clones_*` (TMB-based) found
+  wrong and replaced by the artifact-based dropped-SSM metric (§5.3); Effective_N confirmed raw `neff`;
+  Go write-results S=2 verified (risk 11).
+- 2026-12-16 (John): union-MAF design: patient-level views get the union MAF and union netMHC TSVs (§5.2); same VEP
+  run assumed, conflicts are errors; HLA mismatch FAILS (check before netMHC).
+- 2026-12-16 (John): byte-identity is NOT required, value equivalence is; sample-level path stays unchanged.
+- 2026-12-16 (John): peptide dedupe matters for runtime (target < 6 h); chunk size is a param, default 10000;
+  scatter/dedupe are opt-in params; option B for peptide IDs (sidecar), `chr` prefixes accommodated, collisions
+  fail the run; multi-transcript mode not wired.
+- 2026-12-16 (John): per-tumor tables Option B (§5.3).
+- 2026-12-16: bare chromosome names end to end in patient-level mode (N2b).
+- Planned/in flight at the time of writing: N3 scatter (`netmhc_scatter`, `netmhc_chunk_size`), N4 dedupe
+  (`netmhc_dedupe`), N5 wiring (and the `multisample_fail_on_drop` default flip to true), N6 per-tumor tables.
