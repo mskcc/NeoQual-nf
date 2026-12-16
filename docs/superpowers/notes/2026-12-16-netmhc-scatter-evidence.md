@@ -100,3 +100,99 @@ Real formatted TSV md5s: mixed `86c1c9c866e660d6b9a670d23229c4ba`, odd `ad169f03
   - Short records print the `No peptides derived` line.
   - On `mixed.fa` and `odd.fa`, the multiset of (pos, MHC, peptide, Identity) per row is identical between the real binary and the fake. On `shortonly.fa`, the non-comment skeleton is identical.
 - **Tests run without Docker.** The real-binary checks live in pytest against the committed fixtures: `test_x_residue_record_matches_real_binary_counts`, `test_record_exactly_9_and_10_aa`, `test_short_record_only_chunk`, and `test_merge_real_short_only_chunk_output`.
+
+---
+
+# Peptide-list mode (`-p -inptype 1`): real-binary probe (N4b Step 1)
+
+Date: 2026-12-16, same image (`netmhctools:1.1.1`, amd64 under qemu) and same pinned formatter
+(`neoantigen-utils-base:1.6.1`). All sequences synthetic. Question the N4 review left open: does
+peptide-list mode accept and score peptides containing `X` exactly as FASTA mode does?
+**Answer: yes, bit for bit on every value column.**
+
+## Commands
+
+```bash
+N=/usr/local/bin/netMHCpan-4.1/netMHCpan
+export TMPDIR=/w/tmp/; mkdir -p /w/tmp
+# exactly the upstream module's flags, but peptide-list mode and no -f FASTA:
+$N -s 0 -BA 1 -p -f <list>.pep -a HLA-A02:01,HLA-B07:02 -inptype 1 -xls -xlsfile <x>.xls \
+   > <x>.netmhcpan.output
+```
+
+`mixed.pep` is the 66 DISTINCT peptides of the FASTA-mode probe `real_probe/mixed.fa`, taken from
+the `peptide` column of `real_probe/mixed_netmhcpan.output.MUT.tsv` (so 38 of the 66 contain `X`,
+32 are 10-mers and 34 are 9-mers):
+
+```bash
+awk -F'\t' 'NR>1{print $3}' tests/fixtures/netmhc/real_probe/mixed_netmhcpan.output.MUT.tsv \
+  | sort -u > mixed.pep
+```
+
+## Findings
+
+| probe | input | result |
+|---|---|---|
+| P1 | `mixed.pep`, no `-l` | exit 0, 66 rows per allele, 132 total |
+| P2 | `mixed.pep`, `-l 9,10` | data rows **identical** to P1; `.xls` md5 identical (`6ef4cad5…`) |
+| P3 | `mixed.pep`, `-l 9` | data rows **identical** to P1 — the 10-mers are still scored |
+| P4 | `dups.pep` (4 peptides, one repeated, one blank line) | exit 0, "Number of peptides 5": the duplicate line is scored TWICE, the blank line is skipped |
+| P5 | list with NO trailing newline | exit 0, both peptides scored (the last line is read) |
+| P6 | CRLF line endings | exit 0, same 2 peptides scored |
+| P7 | leading/trailing spaces on a line | exit 0, same 2 peptides scored |
+| P8 | `len.pep` = one 8-mer, one 11-mer, one 12-mer | exit 0, **all three scored** |
+| P9 | empty file, and a file of only blank lines | `Error. No Peptide entries  read from <f>`, exit 0, no data rows; the formatted TSV is header-only (md5 `a50e6cc2081a0b40b8b8e961e7144041`, the same header-only file `shortonly` produced in FASTA mode) |
+
+**`-l` is ignored in peptide-list mode** (P2/P3/P8): the length of each LINE decides, and lengths
+outside 9/10 — even a 12-mer — are scored. So the peptide list handed to this mode must already
+contain exactly the k-mers the FASTA run would have enumerated (`bin/dedupe_peptides.py` does that),
+and `NETMHCPANPEP` deliberately does NOT pass `-l`.
+
+**Duplicate lines are scored twice** (P4), which is why `expand_netmhc.py` refuses a duplicated
+`(allele, peptide)` result row and `unique.pep` is written deduplicated.
+
+**Layout and columns** (`p1.netmhcpan.output`): allele-outer, exactly as FASTA mode, but with ONE
+block per allele instead of one per record (`Protein PEPLIST. Allele HLA-A*02:01. … Number of
+peptides 66`). In every row `pos` is `1` and `Identity` is `PEPLIST`. The allele column is printed
+`HLA-A*02:01` — the `*`/`:` spelling, not the `-a` spelling `HLA-A02:01` — so
+`expand_netmhc.canonical_allele` must keep normalising both.
+
+## X peptides: FASTA mode vs peptide-list mode (the Step 1 gate)
+
+Formatted `mixed.pep` run vs the committed FASTA-mode `real_probe/mixed_netmhcpan.output.MUT.tsv`,
+joined on `(MHC, peptide)`:
+
+```
+pep rows 132  unique keys 132  fasta rows 140
+pos values in pep mode: ['1']   Identity: ['PEPLIST']
+alleles pep: ['HLA-A*02:01','HLA-B*07:02']  fasta: identical
+missing keys: 0 | column mismatches: 0   (core OF Gp Gl Ip Il icore score_el rank_el score_ba rank_ba affinity)
+X-containing fasta rows: 76   all present in pep run: True   X rows with any column mismatch: 0
+```
+
+(140 vs 132 because 4 of the 70 FASTA-mode windows per allele are duplicate sequences across
+records — exactly what dedupe removes.) **Peptide-list mode neither rejects nor skips `X`, and its
+numbers for an `X` peptide are identical to FASTA mode's.** The dedupe route therefore needs no
+X-peptide exclusion and no FASTA-mode fallback.
+
+## Committed fixtures (`tests/fixtures/netmhc/real_probe_pep/`)
+
+| file | md5 |
+|---|---|
+| `mixed.pep` | `2e24e9c781068420dddaa271031ca9e1` |
+| `mixed_pep_netmhcpan.output.MUT.tsv` | `c52c8fa886198cef16349744eaf57907` |
+| `dups.pep` | `4e6a05198ac9cd4156f2664088a346ce` |
+| `dups_pep_netmhcpan.output.MUT.tsv` | `34de931976e3a23ea304283e0eaba75b` |
+| `len.pep` | `1ddc2bd57b853d31b99352047da64256` |
+| `len_pep_netmhcpan.output.MUT.tsv` | `469071556dfd317234c284c6c2391d8d` |
+| `empty_pep_netmhcpan.output.MUT.tsv` | `a50e6cc2081a0b40b8b8e961e7144041` |
+
+## One environment oddity, recorded
+
+In the first probe batch the LAST netMHCpan call of the container (`nonl.pep`) left a **0-byte**
+`.netmhcpan.output` although it exited 0 and its `-xlsfile` held both peptides; re-run on its own
+(P5 above) it produced the full 5 264-byte output. The redirection target is a bind-mounted host
+path and the container exited immediately after the write, so this looks like a flush/visibility
+artifact of the qemu + bind-mount setup, not a netMHCpan behaviour. It is also the reason the merge
+asserts row counts against the manifest instead of trusting that each chunk's output exists and is
+non-empty: a silently truncated chunk output must fail the run.
