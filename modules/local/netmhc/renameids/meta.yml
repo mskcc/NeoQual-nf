@@ -1,0 +1,75 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "peptide_rename_ids"
+description: >
+  Rename generateMutFasta peptide FASTA headers (legacy `<identifier_key>_M|_W`) to
+  collision-safe `V<idx36>_<M|W>` ids (9 chars, under netMHCpan's 15-char name limit) and write a
+  sidecar mapping each new id to its legacy id and, joined through the MAF, its variant. A legacy
+  id shared by more than one distinct (Chromosome, Start_Position, Reference_Allele,
+  Tumor_Seq_Allele2) in the MAF, or by records with different sequences, is a collision; a
+  non-empty collision report fails the task. Bare-integer (multi-transcript) headers are refused.
+  bin/rename_peptide_ids.py, stdlib-only python3. See
+  docs/superpowers/notes/2026-12-16-netmhc-id-encoding.md (option B).
+keywords:
+  - netmhcpan
+  - fasta
+  - peptide
+  - collision
+tools:
+  - "rename_peptide_ids":
+      description: "collision-safe peptide FASTA ids (bin/rename_peptide_ids.py)"
+      homepage: "https://github.com/mskcc-omics-workflows/neoantigen-nf"
+      identifier: ""
+input:
+  - - meta:
+        type: map
+        description: Groovy Map, e.g. `[ id:'sample' ]`; passed through unchanged
+    - fasta:
+        type: file
+        description: one generateMutFasta primary FASTA (MUT or WT, not both, not altMUT/altWT); staged as legacy/
+        pattern: "*.sequences.fa"
+    - maf:
+        type: file
+        description: the MAF generateMutFasta was run on; staged as maf/
+        pattern: "*.maf"
+output:
+  - fasta:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "${fasta.name}":
+          type: file
+          description: renamed FASTA, same file name and record order as the input, sequences unchanged
+          pattern: "*.fa"
+  - sidecar:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.peptide_ids.tsv":
+          type: file
+          description: |
+            One row per record: new_id, legacy_id, wt_or_mut, window_len, record_index,
+            variant_match (positional|unique_key|ambiguous), collision, mutation_key
+            (generate_input's canonical id), chromosome, start_position, reference_allele,
+            tumor_seq_allele2, variant_classification, variant_type, hugo_symbol, transcript_id,
+            hgvsp_short, maf_row_index
+          pattern: "*.peptide_ids.tsv"
+  - collisions:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.peptide_id_collisions.tsv":
+          type: file
+          description: |
+            One row per colliding legacy id (header only when clean): legacy_id, reason
+            (distinct_variants|distinct_sequences), n_variants, n_records, new_ids, mutation_keys,
+            hugo_symbols, maf_row_indices
+          pattern: "*.peptide_id_collisions.tsv"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"

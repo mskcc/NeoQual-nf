@@ -1,0 +1,4 @@
+#version 2.4
+Hugo_Symbol	Chromosome	Start_Position	Variant_Classification	Variant_Type	Reference_Allele	Tumor_Seq_Allele2	Transcript_ID	HGVSp_Short
+GENEX	1	1000000	Missense_Mutation	SNP	C	T	ENST10000001	p.A100V
+GENEY	1	1099800	Missense_Mutation	SNP	C	T	ENST10000002	p.A101V

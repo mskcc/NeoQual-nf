@@ -1,0 +1,4 @@
+new_id	legacy_id	wt_or_mut	window_len	record_index	variant_match	collision	mutation_key	chromosome	start_position	reference_allele	tumor_seq_allele2	variant_classification	variant_type	hugo_symbol	transcript_id	hgvsp_short	maf_row_index
+V000001_M	1KAA_MT_M	M	12	0	positional	False	1_1000000_C_T	1	1000000	C	T	Missense_Mutation	SNP	GENEA	ENST00000000001	p.A100V	0
+V000002_M	2MAR_MG_M	M	13	1	positional	False	2_5000017_C_G	2	5000017	C	G	Missense_Mutation	SNP	GENEB	ENST00000000002	p.P20R	1
+V000003_M	XNFN_IdACG_M	M	15	2	positional	False	X_55555_ACGTA_D	X	55555	ACGTA	-	In_Frame_Del	DEL	GENEC	ENST00000000003	p.K5del	2

@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "peptide_restore_ids"
+description: >
+  Rewrite the Identity column of a formatted netMHCpan/netMHCstabpan TSV from the
+  PEPTIDE_RENAME_IDS ids back to the legacy generateMutFasta ids, so generate_input runs
+  unchanged. Every other byte of each row is kept; any Identity absent from the sidecar fails the
+  task. bin/restore_peptide_ids.py, stdlib-only python3.
+keywords:
+  - netmhcpan
+  - peptide
+  - restore
+tools:
+  - "restore_peptide_ids":
+      description: "map renamed netMHC Identity values back to legacy ids (bin/restore_peptide_ids.py)"
+      homepage: "https://github.com/mskcc-omics-workflows/neoantigen-nf"
+      identifier: ""
+input:
+  - - meta:
+        type: map
+        description: Groovy Map, e.g. `[ id:'sample', typeMut:true, fromStab:false ]`; passed through unchanged
+    - tsv:
+        type: file
+        description: one formatted netMHC TSV with an Identity column; staged as renamed/
+        pattern: "*.tsv"
+    - sidecar:
+        type: file
+        description: the matching (same MUT/WT side) *.peptide_ids.tsv from PEPTIDE_RENAME_IDS; staged as sidecar/
+        pattern: "*.peptide_ids.tsv"
+output:
+  - tsv:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "${tsv.name}":
+          type: file
+          description: TSV with legacy Identity values, same file name as the input
+          pattern: "*.tsv"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"

@@ -1,0 +1,88 @@
+nextflow_process {
+
+    name "Test Process PEPTIDE_RESTORE_IDS"
+    script "../main.nf"
+    process "PEPTIDE_RESTORE_IDS"
+
+    tag "modules"
+    tag "modules_local"
+    tag "netmhc"
+    tag "netmhc/restoreids"
+
+    // Fixtures: tests/fixtures/netmhc/ids (synthetic). legacy/ and renamed/ hold the formatted
+    // TSVs (pinned format_netmhcpan_output.py) of a deterministic fake netMHCpan run on
+    // ids.MUT.sequences.fa and on its renamed copy; the expectation is the legacy TSV, which
+    // was produced without the code under test.
+
+    test("restore_equals_legacy_tsv") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/ids"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'s1', typeMut:true, fromStab:false ],
+                             file('${fx}/renamed/ids_netmhcpan.output.MUT.tsv', checkIfExists: true),
+                             file('${fx}/ids.MUT.peptide_ids.tsv', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert process.out.tsv[0][0].typeMut == true },
+                { assert process.out.tsv[0][1].toString().endsWith('/ids_netmhcpan.output.MUT.tsv') },
+                { assert path(process.out.tsv[0][1]).readLines().size() == 30 },
+                { assert path(process.out.tsv[0][1]).text == new File("${fx}/legacy/ids_netmhcpan.output.MUT.tsv").text }
+            )
+        }
+    }
+
+    test("id absent from sidecar fails") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/ids"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'s1', typeMut:true, fromStab:false ],
+                             file('${fx}/legacy/ids_netmhcpan.output.MUT.tsv', checkIfExists: true),
+                             file('${fx}/ids.MUT.peptide_ids.tsv', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('ids not in the sidecar') },
+                { assert process.errorReport.contains('1KAA_MT_M') }
+            )
+        }
+    }
+
+    test("restore - stub") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/ids"
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'s1', typeMut:true, fromStab:false ],
+                             file('${fx}/renamed/ids_netmhcpan.output.MUT.tsv', checkIfExists: true),
+                             file('${fx}/ids.MUT.peptide_ids.tsv', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert process.out.tsv[0][1].toString().endsWith('/ids_netmhcpan.output.MUT.tsv') }
+            )
+        }
+    }
+}
