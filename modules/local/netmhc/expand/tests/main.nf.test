@@ -1,0 +1,125 @@
+nextflow_process {
+
+    name "Test Process PEPTIDE_EXPAND"
+    script "../main.nf"
+    process "PEPTIDE_EXPAND"
+
+    tag "modules"
+    tag "modules_local"
+    tag "netmhc"
+    tag "netmhc/expand"
+
+    // Fixtures: tests/fixtures/netmhc/dedupe (synthetic). ded.peplist.tsv is a deterministic fake
+    // peptide-list run over ded.unique.pep (scores are a pure function of (peptide, allele), the
+    // property that makes dedupe sound) and ded.plain.tsv is the SAME fake run in FASTA mode over
+    // ded.WT.sequences.fa. The equivalence assertion is on row VALUES, not bytes.
+
+    test("expand_restores_plain_run_values") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/dedupe"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'s1' ],
+                             file('${fx}/ded.peplist.tsv', checkIfExists: true),
+                             file('${fx}/ded.expansion.tsv', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            def plain = new File("${fx}/ded.plain.tsv").readLines().findAll { it }
+            def exp = new File("${fx}/ded.expansion.tsv").readLines().findAll { it }
+            def out = path(process.out.tsv[0][1]).readLines().findAll { it }
+
+            assertAll(
+                { assert process.success },
+                { assert process.out.tsv[0][0].id == 's1' },
+                { assert process.out.tsv[0][1].toString().endsWith('/ded.peplist.tsv') },
+                { assert out[0] == plain[0] },
+                // closed form: 2 alleles x expansion rows
+                { assert out.size() - 1 == 2 * (exp.size() - 1) },
+                { assert out.size() == plain.size() },
+                // same rows, every column (order inside printed-score ties is not guaranteed)
+                { assert out.drop(1).sort(false) == plain.drop(1).sort(false) },
+                { assert out.drop(1).every { !it.contains('PEPLIST') } }
+            )
+        }
+    }
+
+    test("unmatched sequence fails") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/dedupe"
+        def d = java.nio.file.Files.createTempDirectory('exp')
+        def trimmed = d.resolve('ded.peplist.tsv')
+        def lines = new File("${fx}/ded.peplist.tsv").readLines().findAll { it }
+        def dropped = lines[1].split('\t', -1)[2]
+        java.nio.file.Files.write(trimmed, (lines.findAll { it == lines[0] || it.split('\t', -1)[2] != dropped }.join('\n') + '\n').getBytes('UTF-8'))
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'s1' ],
+                             file('${trimmed}'),
+                             file('${fx}/ded.expansion.tsv', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('missing from the results') },
+                { assert process.errorReport.contains(dropped) }
+            )
+        }
+    }
+
+    test("fasta-mode results refused") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/dedupe"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'s1' ],
+                             file('${fx}/ded.plain.tsv', checkIfExists: true),
+                             file('${fx}/ded.expansion.tsv', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('is not a peptide-list') }
+            )
+        }
+    }
+
+    test("expand - stub") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/dedupe"
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'s1' ],
+                             file('${fx}/ded.peplist.tsv', checkIfExists: true),
+                             file('${fx}/ded.expansion.tsv', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert process.out.tsv[0][1].toString().endsWith('/ded.peplist.tsv') },
+                { assert path(process.out.tsv[0][1]).readLines()[0].startsWith('pos\tMHC\tpeptide') }
+            )
+        }
+    }
+}

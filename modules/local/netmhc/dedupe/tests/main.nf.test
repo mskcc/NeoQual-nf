@@ -1,0 +1,106 @@
+nextflow_process {
+
+    name "Test Process PEPTIDE_DEDUPE"
+    script "../main.nf"
+    process "PEPTIDE_DEDUPE"
+
+    tag "modules"
+    tag "modules_local"
+    tag "netmhc"
+    tag "netmhc/dedupe"
+
+    // Fixtures: tests/fixtures/netmhc/dedupe (synthetic; ded.WT.sequences.fa holds two
+    // overlapping 30-aa windows of one synthetic gene plus one unrelated 25-aa record, so the
+    // dedupe has something to remove). Expectations are computed here from the INPUT FASTA.
+
+    test("dedupe_wt") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/dedupe"
+        def readFa = { String f ->
+            def recs = []
+            new File(f).readLines().each { l -> if (l.startsWith('>')) { recs << [l.substring(1), ''] } else if (l) { recs[-1][1] += l } }
+            recs
+        }
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'s1' ],
+                             file('${fx}/ded.WT.sequences.fa', checkIfExists: true),
+                             file('${fx}/ded.peptide_ids.tsv', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            def inp = readFa("${fx}/ded.WT.sequences.fa")
+            def expected = []
+            inp.each { r -> [9, 10].each { k -> (0..(r[1].length() - k)).each { i -> expected << [r[0], i + 1, k, r[1].substring(i, i + k)] } } }
+            def peps = path(process.out.pep[0][1]).readLines().findAll { it }
+            def exp = path(process.out.expansion[0][1]).readLines().findAll { it }
+
+            assertAll(
+                { assert process.success },
+                { assert process.out.pep[0][0].id == 's1' },
+                { assert process.out.pep[0][1].toString().endsWith('ded.WT.sequences.unique.pep') },
+                { assert process.out.expansion[0][1].toString().endsWith('ded.WT.sequences.expansion.tsv') },
+                { assert exp[0] == 'new_id\tpos\tk\tseq' },
+                { assert exp.size() - 1 == expected.size() },
+                { assert exp.drop(1).collect { it.split('\t', -1) as List } == expected.collect { it.collect { v -> v.toString() } } },
+                { assert peps == (expected.collect { it[3] } as Set).sort() },
+                { assert peps.size() < expected.size() },
+                { assert peps == peps.sort(false) }
+            )
+        }
+    }
+
+    test("sidecar mismatch fails") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/dedupe"
+        def d = java.nio.file.Files.createTempDirectory('ded')
+        def side = d.resolve('other.peptide_ids.tsv')
+        java.nio.file.Files.write(side, "new_id\tlegacy_id\nV000099_W\t1KZA_MT_W\n".getBytes('UTF-8'))
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'s1' ],
+                             file('${fx}/ded.WT.sequences.fa', checkIfExists: true),
+                             file('${side}') ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('is not in the sidecar') }
+            )
+        }
+    }
+
+    test("dedupe_wt - stub") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/dedupe"
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'s1' ],
+                             file('${fx}/ded.WT.sequences.fa', checkIfExists: true),
+                             file('${fx}/ded.peptide_ids.tsv', checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert process.out.pep[0][1].toString().endsWith('ded.WT.sequences.unique.pep') },
+                { assert path(process.out.expansion[0][1]).readLines()[0] == 'new_id\tpos\tk\tseq' }
+            )
+        }
+    }
+}

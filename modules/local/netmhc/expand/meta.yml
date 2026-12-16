@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "peptide_expand"
+description: >
+  Re-expand a netMHCpan peptide-list run (`-p -inptype 1`, formatted by
+  NEOANTIGENUTILS_FORMATNETMHCPAN) into the FASTA-mode row layout generate_input reads: allele
+  outer, records in expansion order, each record's peptides sorted by score_el descending, with
+  `pos` and `Identity` restored from the PEPTIDE_DEDUPE expansion table and every other column
+  copied verbatim. Measured against the real binary: all 16 formatted columns agree for every
+  (allele, peptide), but row order inside printed-score ties is NOT reproducible, so equivalence
+  with a plain run is by values, not bytes. Fails loudly (never drops, never pads) on a requested
+  (allele, sequence) missing from the results, a result row no record asked for, a duplicated
+  result row, or results that are not a peptide-list run; asserts
+  `rows_out == n_alleles * expansion_rows`. bin/expand_netmhc.py, stdlib-only python3.
+keywords:
+  - netmhcpan
+  - peptide
+  - deduplication
+  - tsv
+tools:
+  - "expand_netmhc":
+      description: "peptide-list to FASTA-mode row expansion (bin/expand_netmhc.py)"
+      homepage: "https://github.com/mskcc-omics-workflows/neoantigen-nf"
+      identifier: ""
+input:
+  - - meta:
+        type: map
+        description: Groovy Map, e.g. `[ id:'sample' ]`; passed through unchanged
+    - results:
+        type: file
+        description: |
+          formatted TSV of the peptide-list run (Identity PEPLIST, pos 1 in every row), after
+          FORMATNETMHCPAN and, when scattered, after the chunk merge; staged as results/
+        pattern: "*.tsv"
+    - expansion:
+        type: file
+        description: the expansion.tsv PEPTIDE_DEDUPE wrote for the same run; staged as expansion/
+        pattern: "*.expansion.tsv"
+output:
+  - tsv:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "${results.name}":
+          type: file
+          description: |
+            expanded TSV with the SAME file name as the results input (the name generate_input
+            consumes), same 16 columns, pos and Identity restored
+          pattern: "*.tsv"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"

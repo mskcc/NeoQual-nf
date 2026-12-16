@@ -113,6 +113,14 @@
                     "fa_icon": "fas fa-cut",
                     "description": "netMHCpan scatter: maximum enumerated 9/10-mer peptides per chunk (a FASTA record is never split; a larger record is its own chunk). Used only with netmhc_scatter."
                 },
+                "netmhc_dedupe": {
+                    "type": "string",
+                    "default": "off",
+                    "enum": ["off", "wt", "all"],
+                    "fa_icon": "fas fa-compress",
+                    "description": "Score only unique 9/10-mers: off (default, FASTA mode as before), wt (deduplicate the WT run only), all (MUT as well).",
+                    "help_text": "A deduplicated run scores unique peptides in netMHCpan peptide-list mode (-p -inptype 1) and re-expands them (modules/local/netmhc/dedupe and expand). Measured against the real binary: all 16 formatted columns agree for every (allele, peptide), but row order inside printed-score ties is not reproducible, so a deduplicated run matches a plain one by values, not bytes - hence opt-in. Essentially all of the gain is in the WT run (8-71% fewer predictions; MUT 0-0.8%)."
+                },
                 "run_phylowgs": {
                     "type": "boolean",
                     "default": true,

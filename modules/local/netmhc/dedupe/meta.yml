@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "peptide_dedupe"
+description: >
+  Enumerate the 9/10-mers of a renamed peptide FASTA exactly as netMHCpan does in FASTA mode
+  (`-l 9,10`, length-outer, 1-based position-inner) and emit the sorted, deduplicated peptide list
+  for a peptide-list run (`-p -inptype 1`) plus the expansion table that PEPTIDE_EXPAND joins back
+  on. netMHCpan's per-peptide numbers are a pure function of (peptide, allele, tool version), so
+  unique sequences can be scored once; the gain is concentrated in the WT run (8-71 % fewer
+  predictions measured, 0-0.8 % for MUT). bin/dedupe_peptides.py, stdlib-only python3. See
+  docs/superpowers/notes/2026-12-16-netmhc-id-encoding.md section 5 and params.netmhc_dedupe
+  (off|wt|all, default off, nextflow.config).
+keywords:
+  - netmhcpan
+  - peptide
+  - deduplication
+  - fasta
+tools:
+  - "dedupe_peptides":
+      description: "peptide-sequence dedupe for netMHCpan (bin/dedupe_peptides.py)"
+      homepage: "https://github.com/mskcc-omics-workflows/neoantigen-nf"
+      identifier: ""
+input:
+  - - meta:
+        type: map
+        description: Groovy Map, e.g. `[ id:'sample' ]`; passed through unchanged
+    - fasta:
+        type: file
+        description: one renamed peptide FASTA (PEPTIDE_RENAME_IDS output); staged as renamed/
+        pattern: "*.fa"
+    - sidecar:
+        type: file
+        description: |
+          optional peptide_ids.tsv of the same rename; used only to check that every record id is
+          known (a FASTA/sidecar mix-up fails here instead of in the expansion). Staged as sidecar/
+        pattern: "*.peptide_ids.tsv"
+output:
+  - pep:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.unique.pep":
+          type: file
+          description: sorted, deduplicated peptide list, one per line (a netMHCpan `-p` input)
+          pattern: "*.unique.pep"
+  - expansion:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.expansion.tsv":
+          type: file
+          description: |
+            One row per (record, length, position) - exactly the rows a FASTA-mode run would have
+            produced: new_id, pos (1-based), k, seq
+          pattern: "*.expansion.tsv"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"

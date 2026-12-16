@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Deduplicate netMHCpan work by peptide SEQUENCE: FASTA records -> unique peptide list. stdlib only.
+
+netMHCpan's per-peptide numbers are a pure function of (peptide, allele, tool version), so the
+9/10-mers of a peptide FASTA can be scored once in peptide-list mode (``-p -inptype 1``) and
+re-expanded afterwards (bin/expand_netmhc.py). Measured: peptide-list mode reproduces all 16
+formatted columns per (allele, peptide) exactly; only ``pos`` and ``Identity`` are lost, and those
+are precisely what the expansion table restores. Gain is concentrated in the WT run (overlapping
+WT windows of several variants in one gene): 0-0.8 % MUT, 8-71 % WT. See
+docs/superpowers/notes/2026-12-16-netmhc-id-encoding.md §5.
+
+Enumeration is pinned to what netMHCpan does in FASTA mode with ``-l 9,10`` (the lengths both
+NETMHCPAN4 and NETMHCSTABPAN pass): for each record, every window of each length in ``--lengths``
+order, length-outer and 1-based position-inner, skipping lengths longer than the record. Verified
+against the real binary's own per-record peptide set on the note's fixtures.
+
+Inputs are RENAMED FASTAs (``V<idx36>_<M|W>``, bin/rename_peptide_ids.py): the record id is the
+identity the expansion restores, so ids must be unique across all inputs of one run. The optional
+sidecar is used only to check that every record id is known (a FASTA/sidecar mix-up fails here
+rather than in the expansion). MUT/WT pairing happens downstream through ``legacy_id``; this
+script never pairs them.
+
+Outputs: ``unique.pep`` (one peptide per line, sorted, deduplicated - a netMHCpan ``-p`` input) and
+``expansion.tsv`` (new_id, pos, k, seq: one row per (record, length, position), i.e. exactly the
+rows a FASTA-mode run would have produced).
+"""
+import argparse
+import os
+import sys
+
+LENGTHS = (9, 10)
+EXPANSION_COLS = ("new_id", "pos", "k", "seq")
+MODES = ("off", "wt", "all")
+DEFAULT_MODE = "off"
+
+
+def dedupe_applies(mode, wt_or_mut):
+    """Whether the ``netmhc_dedupe`` mode covers a MUT (``M``) or WT (``W``) run."""
+    if mode not in MODES:
+        raise ValueError(f"unknown netmhc_dedupe mode {mode!r}, expected one of {list(MODES)}")
+    side = str(wt_or_mut).upper()[:1]
+    if side not in ("M", "W"):
+        raise ValueError(f"expected M or W, got {wt_or_mut!r}")
+    if mode == "off":
+        return False
+    if mode == "wt":
+        return side == "W"
+    return True
+
+
+def read_fasta(path):
+    """[(id, sequence)] in file order; the id is the first whitespace-delimited header token."""
+    records = []
+    with open(path) as fh:
+        for n, line in enumerate(fh, start=1):
+            line = line.strip()
+            if line.startswith(">"):
+                name = line[1:].split()[0] if line[1:].split() else ""
+                if not name:
+                    raise ValueError(f"{path} line {n}: empty FASTA header")
+                records.append([name, ""])
+            elif line:
+                if not records:
+                    raise ValueError(f"{path} line {n}: sequence before the first header")
+                records[-1][1] += line
+    return [(n, s) for n, s in records]
+
+
+def load_sidecar_ids(path):
+    with open(path) as fh:
+        head = fh.readline().rstrip("\r\n").split("\t")
+        if "new_id" not in head:
+            raise ValueError(f"sidecar {path} lacks a new_id column: {head}")
+        i = head.index("new_id")
+        return {ln.rstrip("\r\n").split("\t")[i] for ln in fh if ln.strip()}
+
+
+def enumerate_unique(fastas, lengths=LENGTHS, sidecar=None):
+    """Return (unique_peptides sorted, expansion rows) for one or more renamed peptide FASTAs.
+
+    Raises on a duplicate record id across the inputs (the expansion join keys on it), on a record
+    shorter than every requested length (netMHCpan would score nothing: a silent empty block), and
+    on an id absent from ``sidecar`` when one is given.
+    """
+    if isinstance(fastas, (str, bytes, os.PathLike)):
+        fastas = [fastas]
+    lengths = tuple(int(k) for k in lengths)
+    if not lengths or any(k < 1 for k in lengths):
+        raise ValueError(f"invalid peptide lengths {lengths}")
+    known = load_sidecar_ids(sidecar) if sidecar else None
+    expansion, seen, unique = [], set(), set()
+    for path in fastas:
+        for name, seq in read_fasta(path):
+            if name in seen:
+                raise ValueError(f"duplicate record id {name} (in {path}): record ids must be "
+                                 "unique across all FASTAs of one dedupe")
+            seen.add(name)
+            if known is not None and name not in known:
+                raise ValueError(f"record id {name} (in {path}) is not in the sidecar: "
+                                 "FASTA and sidecar do not belong to the same rename")
+            if all(len(seq) < k for k in lengths):
+                raise ValueError(f"record {name} (in {path}) is {len(seq)} aa, shorter than every "
+                                 f"requested length {lengths}: netMHCpan would score no peptide")
+            for k in lengths:
+                for i in range(len(seq) - k + 1):
+                    pep = seq[i:i + k]
+                    expansion.append((name, i + 1, k, pep))
+                    unique.add(pep)
+    if not expansion:
+        raise ValueError(f"no peptides enumerated from {list(fastas)} (empty FASTA?)")
+    return sorted(unique), expansion
+
+
+def write_expansion(path, expansion):
+    with open(path, "w") as fh:
+        fh.write("\t".join(EXPANSION_COLS) + "\n")
+        for name, pos, k, seq in expansion:
+            fh.write(f"{name}\t{pos}\t{k}\t{seq}\n")
+
+
+def write_pep(path, peptides):
+    with open(path, "w") as fh:
+        fh.writelines(p + "\n" for p in peptides)
+
+
+def refuse_overwrite(inputs, outputs):
+    """Staged inputs are symlinks: never write an output through one onto its source."""
+    for dst in outputs:
+        for src in inputs:
+            if src and os.path.exists(dst) and os.path.samefile(src, dst):
+                raise ValueError(f"refusing to overwrite input {src} via output path {dst}")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--fasta", required=True, action="append",
+                    help="renamed peptide FASTA (repeatable; ids must be unique across them)")
+    ap.add_argument("--out-pep", required=True, help="unique peptide list (netMHCpan -p input)")
+    ap.add_argument("--expansion", required=True, help="expansion TSV (new_id, pos, k, seq)")
+    ap.add_argument("--sidecar", help="peptide_ids.tsv from rename_peptide_ids.py (id check only)")
+    ap.add_argument("--lengths", default=",".join(str(k) for k in LENGTHS),
+                    help="peptide lengths, as passed to netMHCpan -l (default 9,10)")
+    a = ap.parse_args(argv)
+    try:
+        refuse_overwrite(list(a.fasta) + ([a.sidecar] if a.sidecar else []),
+                         [a.out_pep, a.expansion])
+        unique, expansion = enumerate_unique(a.fasta, lengths=a.lengths.split(","),
+                                             sidecar=a.sidecar)
+        write_pep(a.out_pep, unique)
+        write_expansion(a.expansion, expansion)
+    except (ValueError, OSError) as e:
+        print(f"ERROR: dedupe_peptides: {e}", file=sys.stderr)
+        return 1
+    saved = 100.0 * (1 - len(unique) / len(expansion))
+    print(f"dedupe_peptides: {len(expansion)} enumerated peptides -> {len(unique)} unique "
+          f"({saved:.1f}% fewer predictions)", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
