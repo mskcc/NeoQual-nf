@@ -1,0 +1,93 @@
+nextflow_process {
+
+    name "Test Process NEOEDIT_PRESENCEMATRIX"
+    script "../main.nf"
+    process "NEOEDIT_PRESENCEMATRIX"
+
+    tag "modules"
+    tag "modules_local"
+    tag "neoedit"
+    tag "neoedit/presencematrix"
+
+    // Fixtures as in neoedit/pertumorcounts: 27 union neoantigens over 2 tumors, 3 private each,
+    // so 21 are shared. Real runs (stdlib python3 from bin/ on PATH).
+
+    test("27 rows, a column per tumor, n_tumors in {1,2}") {
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat' ],
+                    [ 't1', 't2' ],
+                    [ file("\${projectDir}/tests/python/fixtures/per_tumor/t1.maf"),
+                      file("\${projectDir}/tests/python/fixtures/per_tumor/t2.maf") ],
+                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_neoantigens.tsv") ]
+                """
+            }
+        }
+
+        then {
+            def lines = path(process.out.presence[0][1]).readLines()
+            def rows = lines[1..-1].collect { it.split('\t').toList() }
+            assertAll(
+                { assert process.success },
+                { assert path(process.out.presence[0][1]).fileName.toString() == 'pat.neoantigen_presence.tsv' },
+                { assert lines[0] == 'id\tmutation_id\tGene\tHLA_gene_id\tsequence\tt1\tt2\tn_tumors' },
+                { assert rows.size() == 27 },
+                { assert rows.count { it[7] == '2' } == 21 },
+                { assert rows.count { it[7] == '1' } == 6 },
+                { assert rows.every { it[7].toInteger() == [it[5], it[6]].count { f -> f == 'TRUE' } } }
+            )
+        }
+    }
+
+    test("a header-only tumor MAF fails the task") {
+
+        setup {
+            """
+            mkdir -p ${outputDir}/empty
+            head -2 ${projectDir}/tests/python/fixtures/per_tumor/t2.maf > ${outputDir}/empty/t2.maf
+            """
+        }
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat' ],
+                    [ 't1', 't2' ],
+                    [ file("\${projectDir}/tests/python/fixtures/per_tumor/t1.maf"),
+                      file("\${outputDir}/empty/t2.maf") ],
+                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_neoantigens.tsv") ]
+                """
+            }
+        }
+
+        then {
+            assert process.failed
+        }
+    }
+
+    test("stub writes the real header") {
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat' ],
+                    [ 't1', 't2' ],
+                    [ file("\${projectDir}/tests/python/fixtures/per_tumor/t1.maf"),
+                      file("\${projectDir}/tests/python/fixtures/per_tumor/t2.maf") ],
+                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_neoantigens.tsv") ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert path(process.out.presence[0][1]).readLines()[0] == 'id\tmutation_id\tGene\tHLA_gene_id\tsequence\tt1\tt2\tn_tumors' }
+            )
+        }
+    }
+}

@@ -1,0 +1,92 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "neoedit_pertumorcounts"
+description: >
+  Per-tumor neoantigen outputs for one view of a patient-level (joint-tree) run, Option B
+  (bin/per_tumor_counts.py). In patient-level mode generate_input runs on the patient's union
+  MAF, so a view's neoantigens[] is the patient union. This writes each tumor the file it would
+  get in a sample-level run -- the convertannotjson columns, in the same order, holding only the
+  neoantigens whose variant that tumor CALLED (the variant is a row in that tumor's own MAF) --
+  plus a one-row counts table and a tree_nodes table whose `neoantigen_load_called` and
+  `NA_Mut_called` columns are APPENDED LAST, leaving `neoantigen_load`/`NA_Mut` with their name,
+  position and clone-intrinsic meaning. `called_in_tumor` appears only in the patient-level
+  presence matrix (NEOEDIT_PRESENCEMATRIX), never in the per-tumor files.
+  It raises, never reports 0, on a header-only MAF, a tumor key absent from the supplied MAFs, a
+  neoantigen whose mutation id is in no tumor's MAF, an unresolvable or duplicated id, and when
+  the *_input.json and the *_annotated.json are not one view's pair.
+keywords:
+  - neoantigen
+  - multisample
+  - counts
+tools:
+  - "per_tumor_counts":
+      description: "per-tumor neoantigen outputs (pipeline bin/per_tumor_counts.py)"
+      homepage: "https://github.com/mskcc-omics-workflows/neoantigen-nf"
+      identifier: ""
+input:
+  - - meta:
+        type: map
+        description: >
+          Groovy Map of the view, `[ id:'<patient>__<tumor>__<engine>', sample_id:'<tumor>', ... ]`.
+          `meta.sample_id` names the tumor counted for and must be one of `tumor_ids`.
+    - tumor_ids:
+        type: list
+        description: every tumor key of the patient, parallel to `tumor_mafs`
+    - tumor_mafs:
+        type: file
+        description: those tumors' own MAFs, after MAF_NORMALISECHROM (staged into maf<k>/)
+        pattern: "*.maf"
+    - neoantigens_tsv:
+        type: file
+        description: the view's union neoantigen table from NEOANTIGENUTILS_CONVERTANNOTJSON
+        pattern: "*_neoantigens.tsv"
+    - view_input:
+        type: file
+        description: >
+          the view's *_input.json from NEOANTIGENUTILS_NEOANTIGENINPUT; required because
+          compute_fitness deletes clone_mutations
+        pattern: "*_input.json"
+    - annotated_json:
+        type: file
+        description: the SAME view's *_annotated.json from NEOANTIGEN_EDITING
+        pattern: "*_annotated.json"
+output:
+  - neoantigens:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.neoantigens.tsv":
+          type: file
+          description: Option B per-tumor table; convertannotjson columns only, filtered rows
+          pattern: "*.neoantigens.tsv"
+  - counts:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.per_tumor_counts.tsv":
+          type: file
+          description: >
+            one header line and one row: view, tumor, n_variants_union,
+            n_variants_called_in_tumor, n_variants_private_to_tumor, n_neoantigens_union,
+            n_neoantigens_called_in_tumor, n_mut_with_neoantigen_called_in_tumor
+          pattern: "*.per_tumor_counts.tsv"
+  - tree_nodes:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.tree_nodes.tsv":
+          type: file
+          description: >
+            one row per (tree, clone): sample_id tree_idx clone_id parent X x TMB
+            neoantigen_load NA_Mut F_I F_P, then neoantigen_load_called NA_Mut_called. `x` is the
+            upstream per-clone field, NOT the exclusive prevalence the cBioPortal flattener
+            recomputes from X.
+          pattern: "*.tree_nodes.tsv"
+  - versions:
+      - "versions.yml":
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"

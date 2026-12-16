@@ -1,0 +1,773 @@
+{
+ "id": "C_v1_union",
+ "sample_trees": [
+  {
+   "topology": {
+    "clone_id": 0,
+    "children": [
+     {
+      "clone_id": 1,
+      "children": [
+       {
+        "clone_id": 2,
+        "children": [],
+        "X": 0.625,
+        "x": 0.625,
+        "new_x": 0.0,
+        "TMB": 24,
+        "F_P": 0,
+        "neoantigen_load": 24,
+        "NA_Mut": 24,
+        "F_I": -1.0
+       },
+       {
+        "clone_id": 3,
+        "children": [],
+        "X": 0.27499999999999997,
+        "x": 0.27499999999999997,
+        "new_x": 0.0,
+        "TMB": 13,
+        "F_P": 0,
+        "neoantigen_load": 13,
+        "NA_Mut": 13,
+        "F_I": -1.0
+       }
+      ],
+      "X": 1.0,
+      "x": 0.10000000000000009,
+      "new_x": 0.0,
+      "TMB": 10,
+      "F_P": 0,
+      "neoantigen_load": 10,
+      "NA_Mut": 10,
+      "F_I": -1.0
+     }
+    ],
+    "X": 1.0,
+    "x": 0.0,
+    "new_x": 0.0,
+    "TMB": 0,
+    "F_P": 0,
+    "neoantigen_load": 0,
+    "NA_Mut": 0,
+    "F_I": -0.0
+   },
+   "score": -1500.0
+  },
+  {
+   "topology": {
+    "clone_id": 0,
+    "children": [
+     {
+      "clone_id": 1,
+      "children": [
+       {
+        "clone_id": 2,
+        "children": [],
+        "X": 0.5897435897435898,
+        "x": 0.5897435897435898,
+        "new_x": 0.0,
+        "TMB": 24,
+        "F_P": 0,
+        "neoantigen_load": 24,
+        "NA_Mut": 24,
+        "F_I": -1.0
+       },
+       {
+        "clone_id": 3,
+        "children": [],
+        "X": 0.3333333333333333,
+        "x": 0.3333333333333333,
+        "new_x": 0.0,
+        "TMB": 13,
+        "F_P": 0,
+        "neoantigen_load": 13,
+        "NA_Mut": 13,
+        "F_I": -1.0
+       }
+      ],
+      "X": 1.0,
+      "x": 0.07692307692307687,
+      "new_x": 0.0,
+      "TMB": 10,
+      "F_P": 0,
+      "neoantigen_load": 10,
+      "NA_Mut": 10,
+      "F_I": -1.0
+     }
+    ],
+    "X": 1.0,
+    "x": 0.0,
+    "new_x": 0.0,
+    "TMB": 0,
+    "F_P": 0,
+    "neoantigen_load": 0,
+    "NA_Mut": 0,
+    "F_I": -0.0
+   },
+   "score": -1502.5
+  },
+  {
+   "topology": {
+    "clone_id": 0,
+    "children": [
+     {
+      "clone_id": 1,
+      "children": [
+       {
+        "clone_id": 2,
+        "children": [],
+        "X": 0.6707317073170732,
+        "x": 0.6707317073170732,
+        "new_x": 0.0,
+        "TMB": 24,
+        "F_P": 0,
+        "neoantigen_load": 24,
+        "NA_Mut": 24,
+        "F_I": -1.0
+       },
+       {
+        "clone_id": 3,
+        "children": [],
+        "X": 0.21951219512195122,
+        "x": 0.21951219512195122,
+        "new_x": 0.0,
+        "TMB": 13,
+        "F_P": 0,
+        "neoantigen_load": 13,
+        "NA_Mut": 13,
+        "F_I": -1.0
+       }
+      ],
+      "X": 1.0,
+      "x": 0.1097560975609756,
+      "new_x": 0.0,
+      "TMB": 10,
+      "F_P": 0,
+      "neoantigen_load": 10,
+      "NA_Mut": 10,
+      "F_I": -1.0
+     }
+    ],
+    "X": 1.0,
+    "x": 0.0,
+    "new_x": 0.0,
+    "TMB": 0,
+    "F_P": 0,
+    "neoantigen_load": 0,
+    "NA_Mut": 0,
+    "F_I": -0.0
+   },
+   "score": -1505.0
+  }
+ ],
+ "mutations": [
+  {
+   "id": "1_1000000_C_T",
+   "gene": "GENEA",
+   "missense": 1
+  },
+  {
+   "id": "1_1000137_C_T",
+   "gene": "GENEB",
+   "missense": 1
+  },
+  {
+   "id": "1_1000274_C_T",
+   "gene": "GENEC",
+   "missense": 1
+  },
+  {
+   "id": "1_1000411_C_T",
+   "gene": "GENED",
+   "missense": 1
+  },
+  {
+   "id": "1_1000548_C_T",
+   "gene": "GENEE",
+   "missense": 1
+  },
+  {
+   "id": "1_1000685_C_T",
+   "gene": "GENEF",
+   "missense": 1
+  },
+  {
+   "id": "1_1000822_C_T",
+   "gene": "GENEG",
+   "missense": 1
+  },
+  {
+   "id": "1_1000959_C_T",
+   "gene": "GENEA",
+   "missense": 1
+  },
+  {
+   "id": "1_1001096_C_T",
+   "gene": "GENEB",
+   "missense": 1
+  },
+  {
+   "id": "1_1001233_C_T",
+   "gene": "GENEC",
+   "missense": 1
+  },
+  {
+   "id": "1_1001370_C_T",
+   "gene": "GENED",
+   "missense": 1
+  },
+  {
+   "id": "1_1001507_C_T",
+   "gene": "GENEE",
+   "missense": 1
+  },
+  {
+   "id": "1_1001644_C_T",
+   "gene": "GENEF",
+   "missense": 1
+  },
+  {
+   "id": "1_1001781_C_T",
+   "gene": "GENEG",
+   "missense": 1
+  },
+  {
+   "id": "1_1001918_C_T",
+   "gene": "GENEA",
+   "missense": 1
+  },
+  {
+   "id": "1_1002055_C_T",
+   "gene": "GENEB",
+   "missense": 1
+  },
+  {
+   "id": "1_1002192_C_T",
+   "gene": "GENEC",
+   "missense": 1
+  },
+  {
+   "id": "1_1002329_C_T",
+   "gene": "GENED",
+   "missense": 1
+  },
+  {
+   "id": "1_1002466_C_T",
+   "gene": "GENEE",
+   "missense": 1
+  },
+  {
+   "id": "1_1002603_C_T",
+   "gene": "GENEF",
+   "missense": 1
+  },
+  {
+   "id": "1_1002740_C_T",
+   "gene": "GENEG",
+   "missense": 1
+  },
+  {
+   "id": "1_1002877_C_T",
+   "gene": "GENEA",
+   "missense": 1
+  },
+  {
+   "id": "1_1003014_C_T",
+   "gene": "GENEB",
+   "missense": 1
+  },
+  {
+   "id": "1_1003151_C_T",
+   "gene": "GENEC",
+   "missense": 1
+  },
+  {
+   "id": "1_1003288_C_T",
+   "gene": "GENED",
+   "missense": 1
+  },
+  {
+   "id": "1_1003425_C_T",
+   "gene": "GENEE",
+   "missense": 1
+  },
+  {
+   "id": "1_1003562_C_T",
+   "gene": "GENEF",
+   "missense": 1
+  }
+ ],
+ "HLA_genes": [
+  "A*02:01",
+  "A*02:01",
+  "B*07:02",
+  "B*07:02"
+ ],
+ "status": 0,
+ "OS": 0,
+ "PFS": 0,
+ "patient": "SYNTH",
+ "cohort": "SYNTH",
+ "neoantigens": [
+  {
+   "id": "1KAA_MT_M_9_0_A0201",
+   "mutation_id": "1_1000000_C_T",
+   "Gene": "GENEA",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -0.1,
+   "logA": 0.2,
+   "quality": 1.0,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KBJ_MT_M_9_0_A0201",
+   "mutation_id": "1_1000137_C_T",
+   "Gene": "GENEB",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -0.2,
+   "logA": 0.4,
+   "quality": 0.5,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KCS_MT_M_9_0_A0201",
+   "mutation_id": "1_1000274_C_T",
+   "Gene": "GENEC",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -0.3,
+   "logA": 0.6,
+   "quality": 0.333333,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KEL_MT_M_9_0_A0201",
+   "mutation_id": "1_1000411_C_T",
+   "Gene": "GENED",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -0.4,
+   "logA": 0.8,
+   "quality": 0.25,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KFM_MT_M_9_0_A0201",
+   "mutation_id": "1_1000548_C_T",
+   "Gene": "GENEE",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -0.5,
+   "logA": 1.0,
+   "quality": 0.2,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KGV_MT_M_9_0_A0201",
+   "mutation_id": "1_1000685_C_T",
+   "Gene": "GENEF",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -0.6,
+   "logA": 1.2,
+   "quality": 0.166667,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KIW_MT_M_9_0_A0201",
+   "mutation_id": "1_1000822_C_T",
+   "Gene": "GENEG",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -0.7,
+   "logA": 1.4,
+   "quality": 0.142857,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KJO_MT_M_9_0_A0201",
+   "mutation_id": "1_1000959_C_T",
+   "Gene": "GENEA",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -0.8,
+   "logA": 1.6,
+   "quality": 0.125,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KBY_MT_M_9_0_A0201",
+   "mutation_id": "1_1001096_C_T",
+   "Gene": "GENEB",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -0.9,
+   "logA": 1.8,
+   "quality": 0.111111,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KDI_MT_M_9_0_A0201",
+   "mutation_id": "1_1001233_C_T",
+   "Gene": "GENEC",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -1.0,
+   "logA": 2.0,
+   "quality": 0.1,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KER_MT_M_9_0_A0201",
+   "mutation_id": "1_1001370_C_T",
+   "Gene": "GENED",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -1.1,
+   "logA": 2.2,
+   "quality": 0.090909,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KGH_MT_M_9_0_A0201",
+   "mutation_id": "1_1001507_C_T",
+   "Gene": "GENEE",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -1.2,
+   "logA": 2.4,
+   "quality": 0.083333,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KHL_MT_M_9_0_A0201",
+   "mutation_id": "1_1001644_C_T",
+   "Gene": "GENEF",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -1.3,
+   "logA": 2.6,
+   "quality": 0.076923,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KIU_MT_M_9_0_A0201",
+   "mutation_id": "1_1001781_C_T",
+   "Gene": "GENEG",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -1.4,
+   "logA": 2.8,
+   "quality": 0.071429,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KKS_MT_M_9_0_A0201",
+   "mutation_id": "1_1001918_C_T",
+   "Gene": "GENEA",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -1.5,
+   "logA": 3.0,
+   "quality": 0.066667,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KCN_MT_M_9_0_A0201",
+   "mutation_id": "1_1002055_C_T",
+   "Gene": "GENEB",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -1.6,
+   "logA": 3.2,
+   "quality": 0.0625,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KDX_MT_M_9_0_A0201",
+   "mutation_id": "1_1002192_C_T",
+   "Gene": "GENEC",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -1.7,
+   "logA": 3.4,
+   "quality": 0.058824,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KFH_MT_M_9_0_A0201",
+   "mutation_id": "1_1002329_C_T",
+   "Gene": "GENED",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -1.8,
+   "logA": 3.6,
+   "quality": 0.055556,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KGQ_MT_M_9_0_A0201",
+   "mutation_id": "1_1002466_C_T",
+   "Gene": "GENEE",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -1.9,
+   "logA": 3.8,
+   "quality": 0.052632,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KID_MT_M_9_0_A0201",
+   "mutation_id": "1_1002603_C_T",
+   "Gene": "GENEF",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -2.0,
+   "logA": 4.0,
+   "quality": 0.05,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KJK_MT_M_9_0_A0201",
+   "mutation_id": "1_1002740_C_T",
+   "Gene": "GENEG",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -2.1,
+   "logA": 4.2,
+   "quality": 0.047619,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KKT_MT_M_9_0_A0201",
+   "mutation_id": "1_1002877_C_T",
+   "Gene": "GENEA",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -2.2,
+   "logA": 4.4,
+   "quality": 0.045455,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KDO_MT_M_9_0_A0201",
+   "mutation_id": "1_1003014_C_T",
+   "Gene": "GENEB",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -2.3,
+   "logA": 4.6,
+   "quality": 0.043478,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KEM_MT_M_9_0_A0201",
+   "mutation_id": "1_1003151_C_T",
+   "Gene": "GENEC",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -2.4,
+   "logA": 4.8,
+   "quality": 0.041667,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KFW_MT_M_9_0_A0201",
+   "mutation_id": "1_1003288_C_T",
+   "Gene": "GENED",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -2.5,
+   "logA": 5.0,
+   "quality": 0.04,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KHZ_MT_M_9_0_A0201",
+   "mutation_id": "1_1003425_C_T",
+   "Gene": "GENEE",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -2.6,
+   "logA": 5.2,
+   "quality": 0.038462,
+   "is_eligible_fitness": true
+  },
+  {
+   "id": "1KIP_MT_M_9_0_A0201",
+   "mutation_id": "1_1003562_C_T",
+   "Gene": "GENEF",
+   "HLA_gene_id": "HLA-A*02:01",
+   "sequence": "AVAAAAAAA",
+   "WT_sequence": "AAAAAAAAA",
+   "mutated_position": 2,
+   "Kd": 100.0,
+   "KdWT": 2000.0,
+   "NMD": "False",
+   "R": 1.0,
+   "logC": -2.7,
+   "logA": 5.4,
+   "quality": 0.037037,
+   "is_eligible_fitness": true
+  }
+ ]
+}

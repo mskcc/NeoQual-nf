@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "neoedit_presencematrix"
+description: >
+  Patient-level neoantigen presence matrix (bin/presence_matrix.py): one row per neoantigen of
+  the patient's union, a TRUE/FALSE column per tumor (the neoantigen's variant is a row in that
+  tumor's own MAF) and `n_tumors`. Under Option B the per-tumor `neoantigens.tsv` files hold
+  only a tumor's own rows, so this matrix is where the shared-vs-private view lives. One task per
+  patient (per engine), not per view. Raises on a header-only MAF, a duplicate id and a
+  neoantigen whose variant is in no tumor's MAF.
+keywords:
+  - neoantigen
+  - multisample
+  - presence
+tools:
+  - "presence_matrix":
+      description: "patient-level neoantigen presence matrix (pipeline bin/presence_matrix.py)"
+      homepage: "https://github.com/mskcc-omics-workflows/neoantigen-nf"
+      identifier: ""
+input:
+  - - pmeta:
+        type: map
+        description: Groovy Map of the patient, `[ id:'<patient>', ... ]` (plus engine, if both run)
+    - tumor_ids:
+        type: list
+        description: every tumor key of the patient, parallel to `tumor_mafs`
+    - tumor_mafs:
+        type: file
+        description: those tumors' own MAFs, after MAF_NORMALISECHROM (staged into maf<k>/)
+        pattern: "*.maf"
+    - neoantigens_tsv:
+        type: file
+        description: >
+          one view's union neoantigen table from NEOANTIGENUTILS_CONVERTANNOTJSON; every view of
+          a patient/engine carries the same neoantigens[], so pick one deterministically
+        pattern: "*_neoantigens.tsv"
+output:
+  - presence:
+      - pmeta:
+          type: map
+          description: Groovy Map as in input
+      - "*.neoantigen_presence.tsv":
+          type: file
+          description: >
+            id, mutation_id, Gene, HLA_gene_id, sequence, one TRUE/FALSE column per tumor
+            (sorted by tumor key), n_tumors
+          pattern: "*.neoantigen_presence.tsv"
+  - versions:
+      - "versions.yml":
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"
