@@ -12,9 +12,10 @@ process PEPTIDE_DEDUPE {
     tuple val(meta), path(fasta, stageAs: 'renamed/*'), path(sidecar, stageAs: 'sidecar/*')
 
     output:
-    tuple val(meta), path("*.unique.pep")    , emit: pep
-    tuple val(meta), path("*.expansion.tsv") , emit: expansion
-    path "versions.yml"                      , emit: versions
+    tuple val(meta), path("*.unique.pep")         , emit: pep
+    tuple val(meta), path("*.expansion.tsv")      , emit: expansion
+    tuple val(meta), path("*.dedupe_metrics.tsv") , emit: metrics
+    path "versions.yml"                           , emit: versions
 
     when:
     task.ext.when == null || task.ext.when
@@ -37,6 +38,7 @@ process PEPTIDE_DEDUPE {
         ${side_arg} \\
         --out-pep ${base}.unique.pep \\
         --expansion ${base}.expansion.tsv \\
+        --metrics ${base}.dedupe_metrics.tsv \\
         ${args}
 
     cat <<-END_VERSIONS > versions.yml
@@ -50,6 +52,7 @@ process PEPTIDE_DEDUPE {
     """
     touch ${base}.unique.pep
     printf 'new_id\\tpos\\tk\\tseq\\n' > ${base}.expansion.tsv
+    printf 'n_records\\tn_short_records\\tn_records_with_nonstandard\\tn_nonstandard_residues\\tn_expansion_rows\\tn_unique_peptides\\n0\\t0\\t0\\t0\\t0\\t0\\n' > ${base}.dedupe_metrics.tsv
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":

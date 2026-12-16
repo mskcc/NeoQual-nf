@@ -10,7 +10,14 @@ description: >
   with a plain run is by values, not bytes. Fails loudly (never drops, never pads) on a requested
   (allele, sequence) missing from the results, a result row no record asked for, a duplicated
   result row, or results that are not a peptide-list run; asserts
-  `rows_out == n_alleles * expansion_rows`. bin/expand_netmhc.py, stdlib-only python3.
+  `rows_out == n_alleles * expansion_rows`. The canonical order inside a block is score_el
+  descending then generation order (k, pos), chosen by measurement: it reproduces 518/606 real rows
+  in place, and over the three real-binary fixtures (42 (record, length, allele) keys) no candidate
+  rule changed the WT affinity generate_input keeps for a key (pinned generate_input.py line 576
+  keeps the FIRST row's affinity per `Identity[:-2]_length_allele`); the residual is not provably
+  zero for every input, so the invariant is tested, not assumed. The dedupe route is netMHCpan-4
+  only: netMHCstabpan and netMHC-3 peptide-list behaviour has not been measured.
+  bin/expand_netmhc.py, stdlib-only python3.
 keywords:
   - netmhcpan
   - peptide
@@ -35,6 +42,12 @@ input:
         type: file
         description: the expansion.tsv PEPTIDE_DEDUPE wrote for the same run; staged as expansion/
         pattern: "*.expansion.tsv"
+    - hlaString:
+        type: string
+        description: |
+          the alleles the netMHCpan task was given (comma separated, `HLA-A02:01` or `HLA-A*02:01`
+          spelling): the results must carry exactly these, so a results file missing a whole
+          allele block raises instead of yielding a short but self-consistent TSV
 output:
   - tsv:
       - meta:

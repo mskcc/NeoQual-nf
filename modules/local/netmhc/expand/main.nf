@@ -6,11 +6,14 @@ process PEPTIDE_EXPAND {
     // INTERFACE CONTRACT: results is the FORMATTED TSV of a netMHCpan peptide-list run
     // (-p -inptype 1, after NEOANTIGENUTILS_FORMATNETMHCPAN and, when scattered, after the chunk
     // merge: Identity is PEPLIST and pos is 1 in every row); expansion is the PEPTIDE_DEDUPE table
-    // of the same run. The emitted TSV keeps the results file NAME (what generate_input consumes)
-    // with pos and Identity restored; inputs are staged into subdirectories so the output never
-    // resolves to an input symlink. Any missing or unused (allele, sequence) fails the task.
+    // of the same run. hlaString is the SAME value the netMHCpan task was given (either spelling):
+    // the results must carry exactly those alleles, so a merge that lost a whole allele block
+    // fails here instead of producing a short, self-consistent TSV. The emitted TSV keeps the
+    // results file NAME (what generate_input consumes) with pos and Identity restored; inputs are
+    // staged into subdirectories so the output never resolves to an input symlink. Any missing or
+    // unused (allele, sequence) fails the task.
     input:
-    tuple val(meta), path(results, stageAs: 'results/*'), path(expansion, stageAs: 'expansion/*')
+    tuple val(meta), path(results, stageAs: 'results/*'), path(expansion, stageAs: 'expansion/*'), val(hlaString)
 
     output:
     tuple val(meta), path("${results.name.tokenize('/')[-1]}") , emit: tsv
@@ -27,10 +30,15 @@ process PEPTIDE_EXPAND {
         error "PEPTIDE_EXPAND (${meta.id}): expected one results TSV and one expansion TSV, got results=${res_list.size()} expansion=${exp_list.size()}"
     }
     def out_name = results.name.tokenize('/')[-1]
+    def hla = hlaString.toString().trim()
+    if (!hla) {
+        error "PEPTIDE_EXPAND (${meta.id}): the HLA string is empty; the expected alleles are required"
+    }
     """
     expand_netmhc.py \\
         --results ${results} \\
         --expansion ${expansion} \\
+        --alleles '${hla}' \\
         --out ${out_name} \\
         ${args}
 

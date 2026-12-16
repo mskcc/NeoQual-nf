@@ -12,7 +12,21 @@ docs/superpowers/notes/2026-12-16-netmhc-id-encoding.md §5.
 Enumeration is pinned to what netMHCpan does in FASTA mode with ``-l 9,10`` (the lengths both
 NETMHCPAN4 and NETMHCSTABPAN pass): for each record, every window of each length in ``--lengths``
 order, length-outer and 1-based position-inner, skipping lengths longer than the record. Verified
-against the real binary's own per-record peptide set on the note's fixtures.
+against the real binary's own per-record peptide set on the note's fixtures AND on the real-binary
+probes in tests/fixtures/netmhc/real_probe.
+
+Two behaviours come straight from those probes (netmhctools:1.1.1, netMHCpan 4.1b):
+
+* **Non-standard residues are mapped to ``X``, not skipped.** ``...SALD*AGRI...`` prints
+  ``MSFVRSALDX`` and ``...LSEUBZJOQQ...`` prints ``LSEXXXXXQ``: ``*`` and ``U B Z J O`` (anything
+  outside the 20 standard amino acids) become ``X`` and the record keeps its full raw length in the
+  row count. The peptide list must therefore carry the SAME substitution, otherwise the expansion
+  join misses every window that covers such a residue. (``bin/split_peptides.py`` documents the
+  same rule for its count, but only counts and never emits sequences, so there is nothing to share
+  yet; if it ever needs the substitution, factor ``normalise_residues`` into a shared module.)
+* **A record shorter than every requested length contributes nothing and is not an error**
+  (netMHCpan prints "No peptides derived ... Skipped" and exits 0; an all-short FASTA gives a valid
+  zero-row output). Such records are skipped and counted, never raised on.
 
 Inputs are RENAMED FASTAs (``V<idx36>_<M|W>``, bin/rename_peptide_ids.py): the record id is the
 identity the expansion restores, so ids must be unique across all inputs of one run. The optional
@@ -32,6 +46,26 @@ LENGTHS = (9, 10)
 EXPANSION_COLS = ("new_id", "pos", "k", "seq")
 MODES = ("off", "wt", "all")
 DEFAULT_MODE = "off"
+STANDARD_AA = frozenset("ACDEFGHIKLMNPQRSTVWY")
+METRIC_COLS = ("n_records", "n_short_records", "n_records_with_nonstandard",
+               "n_nonstandard_residues", "n_expansion_rows", "n_unique_peptides")
+
+
+def normalise_residues(seq):
+    """Map every residue outside the 20 standard amino acids to ``X`` (what netMHCpan prints).
+
+    Measured on tests/fixtures/netmhc/real_probe: ``*`` -> ``X`` (STAR_M) and ``U B Z J O`` -> ``X``
+    (ODD_M), with the record's row count unchanged. Returns (sequence, n_substituted); an ``X``
+    already in the input is standard output for netMHCpan and is not counted as a substitution.
+    """
+    out, n = [], 0
+    for c in seq.upper():
+        if c in STANDARD_AA or c == "X":
+            out.append(c)
+        else:
+            out.append("X")
+            n += 1
+    return "".join(out), n
 
 
 def dedupe_applies(mode, wt_or_mut):
@@ -75,12 +109,16 @@ def load_sidecar_ids(path):
         return {ln.rstrip("\r\n").split("\t")[i] for ln in fh if ln.strip()}
 
 
-def enumerate_unique(fastas, lengths=LENGTHS, sidecar=None):
+def enumerate_unique(fastas, lengths=LENGTHS, sidecar=None, metrics=None):
     """Return (unique_peptides sorted, expansion rows) for one or more renamed peptide FASTAs.
 
-    Raises on a duplicate record id across the inputs (the expansion join keys on it), on a record
-    shorter than every requested length (netMHCpan would score nothing: a silent empty block), and
-    on an id absent from ``sidecar`` when one is given.
+    Residues outside the 20 standard amino acids become ``X`` (``normalise_residues``) and records
+    shorter than every requested length are skipped, both as the real binary does; counts land in
+    ``metrics`` when a dict is passed (keys ``METRIC_COLS``). An all-short or empty input gives
+    ([], []) - a valid zero-row run, not an error.
+
+    Raises on a duplicate record id across the inputs (the expansion join keys on it) and on an id
+    absent from ``sidecar`` when one is given.
     """
     if isinstance(fastas, (str, bytes, os.PathLike)):
         fastas = [fastas]
@@ -89,8 +127,9 @@ def enumerate_unique(fastas, lengths=LENGTHS, sidecar=None):
         raise ValueError(f"invalid peptide lengths {lengths}")
     known = load_sidecar_ids(sidecar) if sidecar else None
     expansion, seen, unique = [], set(), set()
+    counts = dict.fromkeys(METRIC_COLS, 0)
     for path in fastas:
-        for name, seq in read_fasta(path):
+        for name, raw in read_fasta(path):
             if name in seen:
                 raise ValueError(f"duplicate record id {name} (in {path}): record ids must be "
                                  "unique across all FASTAs of one dedupe")
@@ -98,16 +137,22 @@ def enumerate_unique(fastas, lengths=LENGTHS, sidecar=None):
             if known is not None and name not in known:
                 raise ValueError(f"record id {name} (in {path}) is not in the sidecar: "
                                  "FASTA and sidecar do not belong to the same rename")
+            counts["n_records"] += 1
+            seq, n_sub = normalise_residues(raw)
+            counts["n_nonstandard_residues"] += n_sub
+            counts["n_records_with_nonstandard"] += 1 if n_sub else 0
             if all(len(seq) < k for k in lengths):
-                raise ValueError(f"record {name} (in {path}) is {len(seq)} aa, shorter than every "
-                                 f"requested length {lengths}: netMHCpan would score no peptide")
+                counts["n_short_records"] += 1       # netMHCpan: "No peptides derived ... Skipped"
+                continue
             for k in lengths:
                 for i in range(len(seq) - k + 1):
                     pep = seq[i:i + k]
                     expansion.append((name, i + 1, k, pep))
                     unique.add(pep)
-    if not expansion:
-        raise ValueError(f"no peptides enumerated from {list(fastas)} (empty FASTA?)")
+    counts["n_expansion_rows"] = len(expansion)
+    counts["n_unique_peptides"] = len(unique)
+    if metrics is not None:
+        metrics.update(counts)
     return sorted(unique), expansion
 
 
@@ -140,20 +185,30 @@ def main(argv=None):
     ap.add_argument("--sidecar", help="peptide_ids.tsv from rename_peptide_ids.py (id check only)")
     ap.add_argument("--lengths", default=",".join(str(k) for k in LENGTHS),
                     help="peptide lengths, as passed to netMHCpan -l (default 9,10)")
+    ap.add_argument("--metrics", help="optional TSV of the counted metrics")
     a = ap.parse_args(argv)
+    metrics = {}
     try:
         refuse_overwrite(list(a.fasta) + ([a.sidecar] if a.sidecar else []),
-                         [a.out_pep, a.expansion])
+                         [a.out_pep, a.expansion] + ([a.metrics] if a.metrics else []))
         unique, expansion = enumerate_unique(a.fasta, lengths=a.lengths.split(","),
-                                             sidecar=a.sidecar)
+                                             sidecar=a.sidecar, metrics=metrics)
         write_pep(a.out_pep, unique)
         write_expansion(a.expansion, expansion)
+        if a.metrics:
+            with open(a.metrics, "w") as fh:
+                fh.write("\t".join(METRIC_COLS) + "\n")
+                fh.write("\t".join(str(metrics[c]) for c in METRIC_COLS) + "\n")
     except (ValueError, OSError) as e:
         print(f"ERROR: dedupe_peptides: {e}", file=sys.stderr)
         return 1
-    saved = 100.0 * (1 - len(unique) / len(expansion))
+    saved = 100.0 * (1 - len(unique) / len(expansion)) if expansion else 0.0
     print(f"dedupe_peptides: {len(expansion)} enumerated peptides -> {len(unique)} unique "
-          f"({saved:.1f}% fewer predictions)", file=sys.stderr)
+          f"({saved:.1f}% fewer predictions); " +
+          ", ".join(f"{c}={metrics[c]}" for c in METRIC_COLS), file=sys.stderr)
+    if not expansion:
+        print("WARNING: dedupe_peptides: no peptide is long enough to score; the netMHCpan run "
+              "would produce zero rows", file=sys.stderr)
     return 0
 
 

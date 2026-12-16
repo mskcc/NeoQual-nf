@@ -23,7 +23,8 @@ nextflow_process {
                 """
                 input[0] = [ [ id:'s1' ],
                              file('${fx}/ded.peplist.tsv', checkIfExists: true),
-                             file('${fx}/ded.expansion.tsv', checkIfExists: true) ]
+                             file('${fx}/ded.expansion.tsv', checkIfExists: true),
+                             'HLA-A02:01,HLA-B07:02' ]
                 """
             }
         }
@@ -62,7 +63,8 @@ nextflow_process {
                 """
                 input[0] = [ [ id:'s1' ],
                              file('${trimmed}'),
-                             file('${fx}/ded.expansion.tsv', checkIfExists: true) ]
+                             file('${fx}/ded.expansion.tsv', checkIfExists: true),
+                             'HLA-A02:01,HLA-B07:02' ]
                 """
             }
         }
@@ -76,6 +78,33 @@ nextflow_process {
         }
     }
 
+    test("results missing an allele block fails") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/dedupe"
+        def d = java.nio.file.Files.createTempDirectory('exp')
+        def one = d.resolve('ded.peplist.tsv')
+        def lines = new File("${fx}/ded.peplist.tsv").readLines().findAll { it }
+        java.nio.file.Files.write(one, (([lines[0]] + lines.drop(1).findAll { it.split('\t', -1)[1] == 'HLA-A*02:01' }).join('\n') + '\n').getBytes('UTF-8'))
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'s1' ],
+                             file('${one}'),
+                             file('${fx}/ded.expansion.tsv', checkIfExists: true),
+                             'HLA-A02:01,HLA-B07:02' ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains("missing ['HLA-B0702']") }
+            )
+        }
+    }
+
     test("fasta-mode results refused") {
 
         def fx = "${projectDir}/tests/fixtures/netmhc/dedupe"
@@ -85,7 +114,8 @@ nextflow_process {
                 """
                 input[0] = [ [ id:'s1' ],
                              file('${fx}/ded.plain.tsv', checkIfExists: true),
-                             file('${fx}/ded.expansion.tsv', checkIfExists: true) ]
+                             file('${fx}/ded.expansion.tsv', checkIfExists: true),
+                             'HLA-A02:01,HLA-B07:02' ]
                 """
             }
         }
@@ -109,7 +139,8 @@ nextflow_process {
                 """
                 input[0] = [ [ id:'s1' ],
                              file('${fx}/ded.peplist.tsv', checkIfExists: true),
-                             file('${fx}/ded.expansion.tsv', checkIfExists: true) ]
+                             file('${fx}/ded.expansion.tsv', checkIfExists: true),
+                             'HLA-A02:01,HLA-B07:02' ]
                 """
             }
         }

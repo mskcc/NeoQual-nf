@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
 name: "peptide_dedupe"
-description: >
+description: |
   Enumerate the 9/10-mers of a renamed peptide FASTA exactly as netMHCpan does in FASTA mode
   (`-l 9,10`, length-outer, 1-based position-inner) and emit the sorted, deduplicated peptide list
   for a peptide-list run (`-p -inptype 1`) plus the expansion table that PEPTIDE_EXPAND joins back
@@ -9,6 +9,19 @@ description: >
   predictions measured, 0-0.8 % for MUT). bin/dedupe_peptides.py, stdlib-only python3. See
   docs/superpowers/notes/2026-12-16-netmhc-id-encoding.md section 5 and params.netmhc_dedupe
   (off|wt|all, default off, nextflow.config).
+  Residues outside the 20 standard amino acids are mapped to `X` and records shorter than every
+  requested length are skipped and counted, both measured against the real binary
+  (tests/fixtures/netmhc/real_probe). The dedupe route is netMHCpan-4 only: netMHCstabpan's and
+  netMHC-3's peptide-list behaviour has not been measured.
+  Policy table for `netmhc_dedupe` (mode | side | dedupe applies), authoritative for the Step 3
+  subworkflow: it must equal `dedupe_applies(mode, side)` in bin/dedupe_peptides.py and is pinned
+  by tests/python/test_dedupe_peptides.py::test_mode_policy_matches_the_documented_table.
+  | off | M | no |
+  | off | W | no |
+  | wt | M | no |
+  | wt | W | yes |
+  | all | M | yes |
+  | all | W | yes |
 keywords:
   - netmhcpan
   - peptide
@@ -52,6 +65,17 @@ output:
             One row per (record, length, position) - exactly the rows a FASTA-mode run would have
             produced: new_id, pos (1-based), k, seq
           pattern: "*.expansion.tsv"
+  - metrics:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.dedupe_metrics.tsv":
+          type: file
+          description: |
+            One row: n_records, n_short_records (shorter than every length: netMHCpan scores none),
+            n_records_with_nonstandard, n_nonstandard_residues (mapped to X), n_expansion_rows,
+            n_unique_peptides
+          pattern: "*.dedupe_metrics.tsv"
   - versions:
       - versions.yml:
           type: file

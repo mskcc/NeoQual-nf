@@ -49,7 +49,65 @@ nextflow_process {
                 { assert exp.drop(1).collect { it.split('\t', -1) as List } == expected.collect { it.collect { v -> v.toString() } } },
                 { assert peps == (expected.collect { it[3] } as Set).sort() },
                 { assert peps.size() < expected.size() },
-                { assert peps == peps.sort(false) }
+                { assert peps == peps.sort(false) },
+                { assert path(process.out.metrics[0][1]).readLines()[0].startsWith('n_records\tn_short_records') }
+            )
+        }
+    }
+
+    test("real probe: short record skipped, `*` mapped to X") {
+
+        // tests/fixtures/netmhc/real_probe is N3's committed real-binary probe set: mixed.fa holds
+        // SH8_M (8 aa -> the binary scored 0 rows) and STAR_M (`...SALD*AGRI...` -> `MSFVRSALDX`).
+        def fx = "${projectDir}/tests/fixtures/netmhc/real_probe"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'probe' ], file('${fx}/mixed.fa', checkIfExists: true), [] ]
+                """
+            }
+        }
+
+        then {
+            def real = new File("${fx}/mixed_netmhcpan.output.MUT.tsv").readLines().findAll { it }
+            def wanted = real.drop(1).collect { def f = it.split('\t', -1); [f[10], f[0], f[2]] } as Set
+            def exp = path(process.out.expansion[0][1]).readLines().findAll { it }
+            def got = exp.drop(1).collect { def f = it.split('\t', -1); [f[0], f[1], f[3]] } as Set
+            def m = path(process.out.metrics[0][1]).readLines()
+            def mh = m[0].split('\t', -1) as List
+            def mv = [mh, m[1].split('\t', -1) as List].transpose().collectEntries { a, b -> [(a): b] }
+
+            assertAll(
+                { assert process.success },
+                { assert got == wanted },                       // the real binary's own peptide set
+                { assert got.any { it[2].contains('X') } },
+                { assert mv['n_records'] == '5' },
+                { assert mv['n_short_records'] == '1' },
+                { assert mv['n_nonstandard_residues'] == '1' },
+                { assert !exp.drop(1).any { it.split('\t', -1)[0] == 'SH8_M' } }
+            )
+        }
+    }
+
+    test("all-short FASTA is a valid empty run") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/real_probe"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'short' ], file('${fx}/shortonly.fa', checkIfExists: true), [] ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert path(process.out.pep[0][1]).readLines().findAll { it }.size() == 0 },
+                { assert path(process.out.expansion[0][1]).readLines().findAll { it }.size() == 1 },
+                { assert new File("${fx}/shortonly_netmhcpan.output.MUT.tsv").readLines().findAll { it }.size() == 1 }
             )
         }
     }
