@@ -7,6 +7,11 @@ include { NEOEDIT_PAIR                    } from '../../../modules/local/neoedit
 include { MAF_NORMALISE_CHROM            } from '../../../modules/local/maf/normalisechrom/main'
 include { HLA_CHECK                       } from '../../../modules/local/hla/check/main'
 include { NEOEDIT_VIEWMETRICS             } from '../../../modules/local/neoedit/viewmetrics/main'
+include { PATIENT_UNION_MAF               } from '../../../modules/local/maf/union/main'
+include { MULTISAMPLE_PEPTIDES            } from '../multisample_peptides/main'
+include { NEOANTIGENUTILS_CONVERTANNOTJSON } from '../../../modules/msk/neoantigenutils/convertannotjson/main'
+include { NEOEDIT_PERTUMORCOUNTS          } from '../../../modules/local/neoedit/pertumorcounts/main'
+include { NEOEDIT_PRESENCEMATRIX          } from '../../../modules/local/neoedit/presencematrix/main'
 
 // Columns of neoedit_step4.tsv after (patient, later, engine): the keys fit_step4 writes
 // into <prefix>.step4.json (bin/neoedit_pair.py), spec section 5.3. A key the JSON does not
@@ -40,18 +45,23 @@ def readViewMetrics(java.nio.file.Path tsv) {
 }
 
 /*
- * MULTISAMPLE_NEOEDIT: per-patient joint PhyloWGS fit -> per-tumor summ.json view ->
- * NeoantigenEditing per view -> one NEOEDIT_PAIR per (patient, later tumor, engine).
+ * MULTISAMPLE_NEOEDIT: HLA check -> per-patient union MAF -> ONE peptide/netMHC run per
+ * patient on that union MAF (MULTISAMPLE_PEPTIDES) -> per-patient joint PhyloWGS fit ->
+ * per-tumor summ.json view -> generate_input per view on the UNION inputs ->
+ * NeoantigenEditing per view -> one NEOEDIT_PAIR per (patient, later tumor, engine), plus
+ * the per-tumor Option B outputs (NEOEDIT_PERTUMORCOUNTS / NEOEDIT_PRESENCEMATRIX).
  *
- * Per-tumor steps that already ran upstream (GENERATE_MUTATED_PEPTIDES, NETMHCSTABANDPAN)
- * are untouched; this subworkflow only consumes their TSVs.
+ * Patient-level mode runs NO per-tumor GENERATE_MUTATED_PEPTIDES / netMHC: peptides and
+ * netMHCpan run once per patient here, on the union MAF, so every view of a patient sees the
+ * same neoantigens (the joint trees carry the union of the tumors' SSMs). The single-sample
+ * path in workflows/neoqual-nf.nf is untouched.
  *
  * take:
  *   ch_tumors_in     [ meta(id, patient, order, idx), maf, facets_hisens_cncf, hla ]  (MULTISAMPLE_INPUT.out.tumors)
  *   ch_patients      [ pmeta(id=patient, n_samples), [tumor metas sorted by order] ]  (MULTISAMPLE_INPUT.out.patients)
- *   ch_hla_string    [ meta(id=tumor), HLA string ]  (GENERATE_MUTATED_PEPTIDES.out.hla_string; the alleles netMHC ran with)
- *   ch_netmhc_mut    [ meta(id=tumor), netMHC MUT tsv ]
- *   ch_netmhc_wt     [ meta(id=tumor), netMHC WT tsv ]
+ *   ch_hla_string    [ meta(id=tumor), HLA string ]  (NEOANTIGENUTILS_GENERATEHLASTRING per tumor; the alleles netMHC runs with)
+ *   ch_reference_fasta  value: reference genome FASTA   (GENERATE_MUTATED_PEPTIDES)
+ *   ch_reference_gff3   value: reference GFF3           (GENERATE_MUTATED_PEPTIDES)
  *   ch_gtf_and_cdna  value: [ gtf, cdna ]
  *   iedbfasta        file
  */
@@ -61,8 +71,8 @@ workflow MULTISAMPLE_NEOEDIT {
     ch_tumors_in
     ch_patients
     ch_hla_string
-    ch_netmhc_mut
-    ch_netmhc_wt
+    ch_reference_fasta
+    ch_reference_gff3
     ch_gtf_and_cdna
     iedbfasta
 
@@ -153,6 +163,39 @@ workflow MULTISAMPLE_NEOEDIT {
             [pmeta, ranked.collect { it[1] }, ranked.collect { it[2] }, ranked.collect { it[3] }]
         }
 
+    //
+    // Per patient: the union MAF, and the peptide/netMHC stage on it. Both read the SAME
+    // rank-sorted stream the joint input uses (primary first), so no join can reorder or swap
+    // a tumor between PhyloWGS, the union MAF and the per-tumor post-step below.
+    //
+    ch_patient_mafs = ch_joint_in.map { pmeta, ids, mafs, _cnvs -> [pmeta, ids, mafs] }
+
+    PATIENT_UNION_MAF(ch_patient_mafs)
+    ch_versions = ch_versions.mix(PATIENT_UNION_MAF.out.versions.first())
+
+    // The patient's HLA is the PRIMARY tumor's (idx == 0), released only after HLA_CHECK
+    // passed, so netMHC runs with alleles every tumor of the patient shares. generate_input
+    // gets that same file for every view, i.e. exactly the alleles netMHC was run with.
+    // (plain join: ch_tumors is the gated side, so a tumor of a patient whose HLA_CHECK failed
+    // is dropped here on purpose -- that run is already failing.)
+    ch_primary_hla = ch_tumors
+        .map { meta, _maf, _facets, hla -> [meta.id, meta, hla] }
+        .join(ch_hla_string.map { meta, hla_str -> [meta.id, hla_str.toString().trim()] })
+        .filter { _id, meta, _hla_file, _hla_str -> meta.idx == 0 }
+        .map { _id, meta, hla_file, hla_str -> [meta.patient, hla_file, hla_str] }
+
+    MULTISAMPLE_PEPTIDES(
+        PATIENT_UNION_MAF.out.maf
+            .map { pmeta, maf -> [pmeta.id, pmeta, maf] }
+            .join(ch_primary_hla, failOnMismatch: true, failOnDuplicate: true)
+            .map { _patient, pmeta, maf, hla_file, hla_str -> [pmeta, maf, hla_file, hla_str] },
+        ch_reference_fasta,
+        ch_reference_gff3,
+        ch_gtf_and_cdna.map { gtf, _cdna -> gtf },
+        ch_gtf_and_cdna.map { _gtf, cdna -> cdna }
+    )
+    ch_versions = ch_versions.mix(MULTISAMPLE_PEPTIDES.out.versions)
+
     PHYLOWGS_JOINT(ch_joint_in)
     ch_versions = ch_versions.mix(PHYLOWGS_JOINT.out.versions)
 
@@ -183,19 +226,32 @@ workflow MULTISAMPLE_NEOEDIT {
     ch_versions = ch_versions.mix(PHYLOWGS_SELECTVIEW.out.versions.first())
 
     //
-    // Per view: generate_input.py inputs = that tumor's maf/hla/netMHC TSVs, the view's
-    // summ, the patient's shared muts/mutass (passed through unchanged, so every view of a
-    // patient sees the same joint mutation assignments). A joint tree therefore carries
-    // mutations private to another tumor, absent from this view's MAF and netMHC output
-    // (spec risk 6): generate_input.py must tolerate that. The fixture exercises it
-    // structurally (s2/s3 drop ~10% of s1's variants); the real check needs the container.
+    // Per view: generate_input.py inputs are the PATIENT's union inputs -- the union MAF, the
+    // patient's netMHC MUT/WT TSVs (restored to legacy ids) and the primary's HLA file -- plus
+    // the view's own summ and the patient's shared muts/mutass. Union inputs are why no joint
+    // SSM can be dropped from a view any more (a tree mutation private to another tumor is in
+    // the union MAF and in the union netMHC output), which is what lets
+    // params.multisample_fail_on_drop default to true.
     //
+    ch_patient_inputs = PATIENT_UNION_MAF.out.maf
+        .map { pmeta, maf -> [pmeta.id, maf] }
+        .join(ch_primary_hla.map { patient, hla_file, _hla_str -> [patient, hla_file] },
+              failOnMismatch: true, failOnDuplicate: true)
+        .join(MULTISAMPLE_PEPTIDES.out.mut_tsv.map { meta, tsv -> [meta.id, tsv] },
+              failOnMismatch: true, failOnDuplicate: true)
+        .join(MULTISAMPLE_PEPTIDES.out.wt_tsv.map { meta, tsv -> [meta.id, tsv] },
+              failOnMismatch: true, failOnDuplicate: true)
+
     ch_input_assembled = PHYLOWGS_SELECTVIEW.out.summ
-        .map { vmeta, view -> [vmeta.sample_id, vmeta, view] }
-        .combine(ch_tumors.map { meta, maf, _facets, hla -> [meta.id, maf, hla] }, by: 0)
-        .combine(ch_netmhc_mut.map { meta, tsv -> [meta.id, tsv] }, by: 0)
-        .combine(ch_netmhc_wt.map { meta, tsv -> [meta.id, tsv] }, by: 0)
-        .map { _sid, vmeta, view, maf, hla, mut_tsv, wt_tsv ->
+        .map { vmeta, view -> [vmeta.patient, vmeta, view] }
+        .combine(ch_patient_inputs, by: 0)
+        .map { _patient, vmeta, view, maf, hla, mut_tsv, wt_tsv ->
+            // A view fed its own tumor's MAF is exactly the defect this task removed (the view
+            // would drop every joint SSM private to another tumor), and it would otherwise only
+            // show up as a dropped-SSM count after generate_input had run.
+            if (maf.name != "${vmeta.patient}.union.maf") {
+                error "MULTISAMPLE_NEOEDIT (${vmeta.id}): generate_input must be given the patient's union MAF (${vmeta.patient}.union.maf), got ${maf.name}"
+            }
             ["${vmeta.patient}::${vmeta.engine}".toString(), vmeta, view, maf, hla, mut_tsv, wt_tsv]
         }
         .combine(ch_joint.map { patient, engine, _summ, muts, mutass -> ["${patient}::${engine}".toString(), muts, mutass] }, by: 0)
@@ -293,6 +349,60 @@ workflow MULTISAMPLE_NEOEDIT {
             sort: true
         )
 
+    //
+    // Per-tumor (Option B) outputs. The view's neoantigens are the PATIENT's union set, so a
+    // per-tumor view of them is built here: NEOANTIGENUTILS_CONVERTANNOTJSON turns the view's
+    // annotated JSON into the union table (not published in patient-level mode -- the
+    // per-tumor <prefix>_neoantigens.tsv replaces it), and NEOEDIT_PERTUMORCOUNTS filters it,
+    // the *_input.json and the annotated JSON of the SAME view down to the variants that tumor
+    // itself called. The cBioPortal manifest row for a tumor must use those per-tumor
+    // <prefix>.annotated.json / <prefix>.input.json, never the union files.
+    //
+    NEOANTIGENUTILS_CONVERTANNOTJSON(ch_annotated)
+    ch_versions = ch_versions.mix(NEOANTIGENUTILS_CONVERTANNOTJSON.out.versions.first())
+
+    // ONE join on the view id for the three view artifacts (the module cross-checks the
+    // input/annotated pair and fails if they are not the same view).
+    ch_pertumor_in = NEOANTIGENUTILS_CONVERTANNOTJSON.out.neoantigenTSV
+        .map { vmeta, tsv -> [vmeta.id, vmeta, tsv] }
+        .join(NEOANTIGENUTILS_NEOANTIGENINPUT.out.json.map { vmeta, json -> [vmeta.id, json] },
+              failOnMismatch: true, failOnDuplicate: true)
+        .join(ch_annotated.map { vmeta, json -> [vmeta.id, json] },
+              failOnMismatch: true, failOnDuplicate: true)
+        .map { _id, vmeta, tsv, view_input, annotated -> [vmeta.patient, vmeta, tsv, view_input, annotated] }
+        .combine(ch_patient_mafs.map { pmeta, ids, mafs -> [pmeta.id, ids, mafs] }, by: 0)
+        .map { _patient, vmeta, tsv, view_input, annotated, ids, mafs ->
+            [vmeta, ids, mafs, tsv, view_input, annotated]
+        }
+
+    NEOEDIT_PERTUMORCOUNTS(ch_pertumor_in)
+    ch_versions = ch_versions.mix(NEOEDIT_PERTUMORCOUNTS.out.versions.first())
+
+    // One presence matrix per (patient, engine), from the PRIMARY view's union table: every
+    // view of a patient/engine carries the same neoantigens, and picking the primary keeps the
+    // task hash stable.
+    ch_presence_in = NEOANTIGENUTILS_CONVERTANNOTJSON.out.neoantigenTSV
+        .filter { vmeta, _tsv -> vmeta.idx == 0 }
+        .map { vmeta, tsv -> [vmeta.patient, vmeta.engine, tsv] }
+        .combine(ch_patient_mafs.map { pmeta, ids, mafs -> [pmeta.id, pmeta, ids, mafs] }, by: 0)
+        .map { patient, engine, tsv, pmeta, ids, mafs ->
+            [pmeta + [id: "${patient}__${engine}".toString(), patient: patient, engine: engine], ids, mafs, tsv]
+        }
+
+    NEOEDIT_PRESENCEMATRIX(ch_presence_in)
+    ch_versions = ch_versions.mix(NEOEDIT_PRESENCEMATRIX.out.versions.first())
+
+    // One row per view (= per patient x tumor x engine), next to neoedit_step4.tsv.
+    ch_per_tumor_counts_tsv = NEOEDIT_PERTUMORCOUNTS.out.counts
+        .map { _meta, tsv -> tsv }
+        .collectFile(
+            name: 'neoedit_per_tumor_counts.tsv',
+            storeDir: "${params.outdir}",
+            keepHeader: true,
+            skip: 1,
+            sort: true
+        )
+
     emit:
     annotated = ch_annotated                 // channel: [ val(vmeta), annotated json ]  (one per patient x tumor x engine)
     step4     = NEOEDIT_PAIR.out.step4       // channel: [ val(meta), step4.json ]
@@ -300,6 +410,12 @@ workflow MULTISAMPLE_NEOEDIT {
     tilde     = NEOEDIT_PAIR.out.annotated   // channel: [ val(meta), [ *.tilde.json ] ]
     step4_tsv = ch_step4_tsv                 // channel: neoedit_step4.tsv
     pairs_tsv = ch_pairs_tsv                 // channel: neoedit_pairs.tsv
+    per_tumor_counts_tsv = ch_per_tumor_counts_tsv            // channel: neoedit_per_tumor_counts.tsv
+    per_tumor_neoantigens = NEOEDIT_PERTUMORCOUNTS.out.neoantigens      // channel: [ val(vmeta), <prefix>_neoantigens.tsv ]
+    per_tumor_annotated   = NEOEDIT_PERTUMORCOUNTS.out.annotated_json   // channel: [ val(vmeta), <prefix>.annotated.json ]
+    per_tumor_tree_json   = NEOEDIT_PERTUMORCOUNTS.out.tree_json        // channel: [ val(vmeta), <prefix>.input.json ]
+    presence  = NEOEDIT_PRESENCEMATRIX.out.presence  // channel: [ val(pmeta), <patient>__<engine>.neoantigen_presence.tsv ]
+    union_maf = PATIENT_UNION_MAF.out.maf    // channel: [ val(pmeta), <patient>.union.maf ]
     versions  = ch_versions                  // channel: [ versions.yml ]
 }
 

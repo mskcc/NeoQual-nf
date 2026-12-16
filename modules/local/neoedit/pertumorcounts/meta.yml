@@ -17,6 +17,18 @@ description: >
   neoantigen whose mutation id is in no tumor's MAF (naming the 1.6.1 vs >=1.6.2 DEL spelling when
   that is the cause), a TSV whose ids differ from the annotated JSON's, duplicated ids, and an
   *_input.json / *_annotated.json pair that is not one view's.
+
+  CAVEAT (cBioPortal export, union scope). The per-tumor JSONs make the exporter's per-tumor
+  entities right (NEOANTIGEN, MUTATION, TOTAL_NEOANTIGEN_LOAD), but every value it derives from a
+  clone's intrinsic neoantigen_load / TMB stays UNION-SCOPED: CCF_WEIGHTED_NEOANTIGEN_LOAD,
+  CCF_WEIGHTED_TMB, TRUNCAL_NEOANTIGEN_LOAD, DOMINANT_CLONE_NEOANTIGEN_LOAD and the
+  clone_neoantigen_load_t* / clone_tmb_t* profiles count every neoantigen on that clone in the
+  patient's union (only x differs per tumor). SUBCLONAL_NEOANTIGEN_LOAD = TOTAL (per-tumor) -
+  TRUNCAL (clone-intrinsic) - UNASSIGNED mixes the two scopes, so a tumor that did not call a
+  truncal-clone variant gets a subclonal count that is too low and can go negative. The fix is a
+  neoantigen-utils change (cbioportal_summarize.py, use neoantigen_load_called); John decides
+  whether to make it. This module deliberately does not work around it: the clone-level numbers it
+  passes through are the ones the trees were fitted with.
 keywords:
   - neoantigen
   - multisample

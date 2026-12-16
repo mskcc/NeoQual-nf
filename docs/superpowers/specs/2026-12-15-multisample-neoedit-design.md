@@ -86,8 +86,9 @@ recurrences two different trees. Consequence: patients with 3+ tumors exercise G
 ```
 per tumor:   PHYLOWGS_PARSECNVS                       (existing, unchanged)
              MAF_NORMALISE_CHROM                      (bare chromosome names; before PhyloWGS)
-per patient: HLA_CHECK (BEFORE netMHC), PATIENT_UNION_MAF, GENERATE_MUTATED_PEPTIDES + NETMHCSTABANDPAN on the
-             UNION MAF (planned wiring, N5; optional rename/scatter/dedupe, see below)
+per patient: HLA_CHECK (BEFORE netMHC), PATIENT_UNION_MAF, GENERATE_MUTATED_PEPTIDES + PEPTIDE_RENAME_IDS +
+             NETMHCSTABANDPAN (or NETMHC_SCATTER) + PEPTIDE_RESTORE_IDS on the UNION MAF
+             (as built, N5: subworkflows/local/multisample_peptides; no per-tumor peptide/netMHC task runs)
 per patient: PHYLOWGS_CREATEINPUT_MULTI  (new local module)  -> ssm_data.txt, cnv_data.txt (S columns)
              PHYLOWGS_MULTIEVOLVE / MULTIEVOLVEGO + WRITERESULTS(GO)   (existing modules, meta = patient)
 fan out:     per (patient, tumor i, engine): PHYLOWGS_SELECTVIEW (index i) -> NEOANTIGENUTILS_NEOANTIGENINPUT
@@ -115,8 +116,8 @@ per pair:    NEOEDIT_PAIR (new local module): (primary view, later view i) -> ti
   `--top_n_trees 5`; tree choice is by joint `llh`, so all views of a patient get the same 5 trees in the same
   order. Inputs per view (updated 2026-12-16; **supersedes** "that tumor's MAF ... netMHC TSVs"): the patient's UNION MAF
   (bare chromosome names, `PATIENT_UNION_MAF`) and the patient's union netMHC TSVs, not per-tumor ones; the view's
-  summ; the patient's shared muts/mutass. Wiring of these inputs into the workflow is task N5 (**planned**, not
-  committed as of this update); until then multisample mode still feeds per-tumor MAFs, which drop SSMs by design.
+  summ; the patient's shared muts/mutass; and the PRIMARY tumor's HLA file (the alleles netMHC ran with --
+  HLA_CHECK has already proved every tumor of the patient carries them). Wired as built (N5).
   - **Union MAF**: one row per variant key (chr/`chr` prefix and `M`/`MT` unified); annotation conflicts between
     tumors are errors (same VEP run assumed); metrics (`n_variants_union`, private/duplicate/conflict counts) written
     per patient.
@@ -128,10 +129,18 @@ per pair:    NEOEDIT_PAIR (new local module): (primary view, later view i) -> ti
     normalised (`MAF_NORMALISE_CHROM`) before `CREATEINPUT_MULTI`, and the union MAF writes bare names, so
     `generate_input`'s chrom/pos keys match the tree. Sample-level path is not changed (pre-existing risk for
     chr-prefixed production MAFs, reported to John).
-  - **netMHC stage, patient level** (opt-in, default off): optional collision-safe peptide IDs (`V<idx36>_<M|W>` +
-    sidecar, a non-empty collision report FAILS the run), chunk scatter/merge, peptide dedupe. The neoSV FASTA is
-    concatenated into the same netMHCpan run, so with renaming on N5 must route/rename SV records (see §7). Multi-
-    transcript mode (`*.altMUT.fa`, `transcript_map.tsv`) is in progress and not wired: merge refuses when present.
+  - **netMHC stage, patient level** (as built, N5): peptides and netMHCpan run ONCE per patient on the union MAF,
+    with collision-safe peptide IDs ALWAYS on in this mode (`V<idx36>_<M|W>` + sidecar, built from the same union
+    MAF `generateMutFasta` read; a non-empty collision report FAILS the run) and every formatted TSV restored to the
+    legacy IDs before `generate_input`. Per-tumor HLA strings for the check come from a per-tumor
+    `NEOANTIGENUTILS_GENERATEHLASTRING` called in `workflows/neoqual-nf.nf` (in single-sample mode that module runs
+    inside `GENERATE_MUTATED_PEPTIDES` instead). Chunk scatter / peptide dedupe stay opt-in
+    (`params.netmhc_scatter`, `params.netmhc_dedupe`): with either on, netMHCpan is routed through
+    `subworkflows/local/netmhc_scatter` and netMHCstabpan is NOT run (nothing downstream reads its TSVs). The neoSV
+    FASTA would be concatenated into the same netMHCpan run with IDs that are not in the sidecar, so patient-level
+    mode REFUSES a non-empty SV FASTA with an explanatory error (`checkNoSvFasta`); the samplesheet has no SV column
+    today, so this is a safety net. Multi-transcript mode (`*.altMUT.fa`, `transcript_map.tsv`) is in progress and
+    not wired: merge refuses when present.
 - **NEOANTIGEN_EDITING**: unchanged (per view). Produces `Effective_N`, `F_I`, `F_P` per clone.
 - **NEOEDIT_PAIR** (new local module, Python, container with numpy/scipy/pandas — the `neoantigen-editing:1.1`
   image if it has scipy; else a small new image): one task per (patient, later tumor i, engine):
@@ -158,11 +167,20 @@ per pair:    NEOEDIT_PAIR (new local module): (primary view, later view i) -> ti
   `n_empty_clones_*` (`TMB == 0`) columns of 2026-12-15, which were wrong: `generate_input` does not write TMB
   per clone, and TMB-style logic cannot see a clone that lost its own mutations while its parent kept theirs.
   `<view>.ssm_metrics.tsv` is also published under `outdir/<patient>/neoedit/`. `params.multisample_fail_on_drop`
-  (committed default **false**; planned to flip to **true** when N5 lands the union inputs, because per-tumor MAFs
-  still drop by design) adds `--fail-on-drop`, which fails a view with `n_ssm_dropped > 0`.
+  (committed default **true** since N5: with the union MAF and union netMHC TSVs behind every view, a dropped joint
+  SSM is a real defect, not a by-design consequence of a per-tumor MAF) adds `--fail-on-drop`, which fails a view
+  with `n_ssm_dropped > 0`.
   `neoedit_step4.tsv` has 23 columns as built: `patient`, `later`, `engine`, the 8 step-4 columns above, then
   `primary_*` (6) and `later_*` (6) metric columns (checked by `tests/multisample.nf.test`).
-- **Per-tumor tables, Option B (John, 2026-12-16; implementation N6, in flight, not committed as of this update).**
+- **Per-tumor tables, Option B (John, 2026-12-16; N6 as built, wired by N5).** Published under
+  `outdir/<patient>/<tumor>/`, one set per view: `<view>_neoantigens.tsv`, `<view>.annotated.json` and
+  `<view>.input.json` (the pair a cBioPortal manifest row must name for that tumor -- never the union files),
+  `<view>.per_tumor_counts.tsv` and `<view>.clone_called_counts.tsv` (which REPLACED the planned `_called` columns
+  in `tree_nodes`); `<patient>__<engine>.neoantigen_presence.tsv` per patient under `.../neoedit/`; and
+  `neoedit_per_tumor_counts.tsv` next to `neoedit_step4.tsv`. The view's union neoantigen table
+  (`NEOANTIGENUTILS_CONVERTANNOTJSON`) is an intermediate in this mode and is not published. Clone-level values
+  (`CCF_WEIGHTED_*`, `TRUNCAL_*`, `DOMINANT_CLONE_*`, `clone_*` profiles, and so `SUBCLONAL_NEOANTIGEN_LOAD`) remain
+  UNION-scoped in the cBioPortal export; changing that needs a neoantigen-utils change (John decides).
   With union inputs `neoantigens[]` and `mutations[]` are patient-union quantities, so a patient-level
   `neoantigens.tsv` would no longer be a per-tumor report. Instead (post-step `called_in_tumor`, computed from the
   union artifacts plus each tumor's own MAF, using the pinned `generate_input`'s own ID rules): a per-tumor
@@ -304,5 +322,7 @@ John asked Claude to settle the builder's open questions itself. Each is a call,
   fail the run; multi-transcript mode not wired.
 - 2026-12-16 (John): per-tumor tables Option B (§5.3).
 - 2026-12-16: bare chromosome names end to end in patient-level mode (N2b).
-- Planned/in flight at the time of writing: N3 scatter (`netmhc_scatter`, `netmhc_chunk_size`), N4 dedupe
-  (`netmhc_dedupe`), N5 wiring (and the `multisample_fail_on_drop` default flip to true), N6 per-tumor tables.
+- Committed since: N3 scatter (`netmhc_scatter`, `netmhc_chunk_size`), N4 dedupe (`netmhc_dedupe`), N6 per-tumor
+  tables, and N5 (patient-level wiring: union inputs per view, HLA check before netMHC, per-patient peptides and
+  netMHC, per-tumor outputs, `multisample_fail_on_drop` default true). In flight: N4b (peptide-list dedupe route
+  inside the scatter subworkflow). Not run in a real container end to end (see the README's limits).

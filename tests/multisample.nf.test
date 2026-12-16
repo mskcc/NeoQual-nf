@@ -37,15 +37,45 @@ nextflow_pipeline {
             def b_python  = pairs.findAll { it[0] == 'patientB' && it[2] == 'python' }
 
             // HLA_CHECK runs exactly once per patient (A and B), before anything HLA-dependent
-            def hla_checks = workflow.trace.tasks().findAll { it.name.contains(':MULTISAMPLE_NEOEDIT:HLA_CHECK') }
+            def tasks = workflow.trace.tasks()
+            def hla_checks = tasks.findAll { it.name.contains(':MULTISAMPLE_NEOEDIT:HLA_CHECK') }
 
             // one bare-chromosome normalisation per tumor (5 tumors), feeding PhyloWGS and generate_input
-            def norm_tasks = workflow.trace.tasks().findAll { it.name.contains(':MULTISAMPLE_NEOEDIT:MAF_NORMALISE_CHROM') }
+            def norm_tasks = tasks.findAll { it.name.contains(':MULTISAMPLE_NEOEDIT:MAF_NORMALISE_CHROM') }
+
+            // patient-level peptides/netMHC: one union MAF, one peptide step and one netMHCpan
+            // run per PATIENT (2), not per tumor (5); ids renamed per (patient, MUT/WT side)
+            // and restored on every formatted TSV (MUT/WT x pan/stab = 4 per patient).
+            def union_tasks   = tasks.findAll { it.name.contains(':MULTISAMPLE_NEOEDIT:PATIENT_UNION_MAF') }
+            def mutfasta      = tasks.findAll { it.name.contains('GENERATEMUTFASTA') }
+            def rename_tasks  = tasks.findAll { it.name.contains('PEPTIDE_RENAME_IDS') }
+            def restore_tasks = tasks.findAll { it.name.contains('PEPTIDE_RESTORE_IDS') }
+            def pan_tasks     = tasks.findAll { it.name.contains(':NETMHCPAN4') }
+            def pertumor      = tasks.findAll { it.name.contains('NEOEDIT_PERTUMORCOUNTS') }
+            def presence      = tasks.findAll { it.name.contains('NEOEDIT_PRESENCEMATRIX') }
+            def counts_lines  = file("${params.outdir}/neoedit_per_tumor_counts.tsv").readLines()
+            def published     = all_files.collect { it.toString() }
 
             assertAll(
                 { assert workflow.success },
                 { assert norm_tasks.size() == 5 },
                 { assert hla_checks.size() == 2 },
+                // --- patient-level peptide / netMHC stage: once per patient, on the union MAF ---
+                { assert union_tasks.size() == 2 },
+                { assert mutfasta.size() == 2 },
+                { assert mutfasta.collect { it.name.replaceAll(/.*\((.*)\)$/, '$1') }.toSet() == ['patientA', 'patientB'] as Set },
+                { assert rename_tasks.size() == 4 },
+                { assert pan_tasks.size() == 4 },
+                { assert restore_tasks.size() == 8 },
+                { assert published.findAll { it ==~ /^patient[AB]\/neoedit\/patient[AB]\.union\.maf$/ }.size() == 2 },
+                // --- per-tumor (Option B) outputs, published under <patient>/<tumor>/ ---
+                { assert pertumor.size() == 10 },
+                { assert presence.size() == 4 },
+                { assert counts_lines.size() == 11 },
+                { assert counts_lines[0].split('\t')[0] == 'view' },
+                { assert published.findAll { it ==~ /^patient[AB]\/t[AB][123]\/patient[AB]__t[AB][123]__(python|go)_neoantigens\.tsv$/ }.size() == 10 },
+                { assert published.findAll { it ==~ /^patient[AB]\/t[AB][123]\/patient[AB]__t[AB][123]__(python|go)\.(annotated|input)\.json$/ }.size() == 20 },
+                { assert published.findAll { it ==~ /^patient[AB]\/neoedit\/patient[AB]__(python|go)\.neoantigen_presence\.tsv$/ }.size() == 4 },
                 { assert hla_checks.collect { it.name.replaceAll(/.*\((.*)\)$/, '$1') }.toSet() == ['patientA', 'patientB'] as Set },
                 // 1 pair (patient A) + 2 pairs (patient B) = 3, x 2 engines = 6
                 { assert step4.size() == 6 },
@@ -68,6 +98,64 @@ nextflow_pipeline {
                 { assert b_python.collect { it[1] }.toSet() == ['tB2', 'tB3'] as Set },
                 { assert b_python.collect { it[3] }.toSet().size() == 1 },
                 { assert b_python.every { it[3] != it[4] } }
+            )
+        }
+    }
+
+    test("multisample_stub_chr_prefixed_maf") {
+
+        // Review Focus 2 of the netMHC plan, at the DAG level: one tumor's MAF carries
+        // `chr`-prefixed chromosomes, so MAF_NORMALISE_CHROM -> PATIENT_UNION_MAF ->
+        // GENERATE_MUTATED_PEPTIDES -> netMHC -> every view's generate_input must run clean and
+        // still be ONE peptide/netMHC run per patient on the union MAF.
+        // The CONTENT proof (normalised, bare, PhyloWGS-shaped ids reach the peptide step and
+        // generate_input identically) is tests/python/test_multisample_union_chain.py:
+        // the union and generate_input stubs write empty files, so no stub run can show it.
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                phylowgs_engine = 'python'
+                input = new File("${outputDir}/../samplesheet_stub_chr.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    def fx = "${projectDir}/tests/fixtures/multisample"
+                    // s1.maf with every Chromosome cell prefixed `chr` (built here: a 330 kB
+                    // second copy of the fixture is not worth committing).
+                    def chr_maf = new File("${outputDir}/../s1_chr.maf")
+                    def lines = new File("${fx}/s1.maf").readLines()
+                    def head = lines[0].split('\t').toList()
+                    def ci = head.indexOf('Chromosome')
+                    assert ci >= 0
+                    chr_maf.text = ([lines[0]] + lines.drop(1).collect { ln ->
+                        def cells = ln.split('\t', -1).toList()
+                        cells[ci] = 'chr' + cells[ci]
+                        cells.join('\t')
+                    }).join('\n') + '\n'
+                    f.text = "sample,maf,facets_hisens_cncf,hla_file,patient,order\n" +
+                             "tA1,${chr_maf.getCanonicalPath()},${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientA,1\n" +
+                             "tA2,${fx}/s2.maf,${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientA,2\n"
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            def tasks = workflow.trace.tasks()
+            def published = getAllFilesFromDir(params.outdir, relative: true, includeDir: false).collect { it.toString() }
+
+            assertAll(
+                { assert workflow.success },
+                { assert tasks.findAll { it.name.contains('MAF_NORMALISE_CHROM') }.size() == 2 },
+                { assert tasks.findAll { it.name.contains('PATIENT_UNION_MAF') }.size() == 1 },
+                // one peptide step and one netMHCpan MUT/WT pair for the patient, not per tumor
+                { assert tasks.findAll { it.name.contains('GENERATEMUTFASTA') }.size() == 1 },
+                { assert tasks.findAll { it.name.contains(':NETMHCPAN4') }.size() == 2 },
+                { assert tasks.findAll { it.name.contains('PEPTIDE_RENAME_IDS') }.size() == 2 },
+                // both views' generate_input ran (one engine only here)
+                { assert tasks.findAll { it.name.contains('NEOANTIGENUTILS_NEOANTIGENINPUT') }.size() == 2 },
+                { assert published.findAll { it ==~ /^patientA\/t[A][12]\/patientA__tA[12]__python_neoantigens\.tsv$/ }.size() == 2 }
             )
         }
     }
@@ -100,6 +188,10 @@ nextflow_pipeline {
             assertAll(
                 { assert workflow.success },
                 { assert processes.every { !(it ==~ /.*(MULTISAMPLE|SELECTVIEW|CREATEINPUTMULTI|NEOEDIT_PAIR).*/) } },
+                // nothing from the patient-level peptide/netMHC stage or the per-tumor post-step
+                { assert processes.every { !(it ==~ /.*(PATIENT_UNION_MAF|PEPTIDE_RENAME_IDS|PEPTIDE_RESTORE_IDS|NETMHC_SCATTER|NEOEDIT_PERTUMORCOUNTS|NEOEDIT_PRESENCEMATRIX|MAF_NORMALISE_CHROM|HLA_CHECK).*/) } },
+                // the HLA string still comes from inside GENERATE_MUTATED_PEPTIDES, not top level
+                { assert processes.findAll { it.contains('GENERATEHLASTRING') }.every { it.contains('GENERATE_MUTATED_PEPTIDES:') } },
                 { assert processes.any { it.contains('PHYLOWGS:PHYLOWGS_CREATEINPUT') } },
                 { assert processes.any { it.contains('NEOANTIGENUTILS_CONVERTANNOTJSON') } },
                 { assert all_files.every { !it.contains('neoedit') } },

@@ -1,0 +1,58 @@
+nextflow_function {
+
+    name "Test functions of MULTISAMPLE_PEPTIDES"
+    script "../main.nf"
+
+    tag "subworkflows"
+    tag "multisample_peptides"
+
+    // neoSV handling (N1 amendment, simplest safe option): patient-level mode passes no bedpe,
+    // so every SV FASTA on this path must be empty. A non-empty one would be concatenated into
+    // the renamed netMHCpan run by NETMHCPAN4 (`cat fasta sv_fasta`) with ids that are not in
+    // the rename sidecar, and PEPTIDE_RESTORE_IDS would fail on them later; this guard fails
+    // first, naming the reason.
+    test("empty SV FASTA lists pass") {
+
+        function "checkNoSvFasta"
+
+        when {
+            function {
+                """
+                input[0] = 'patX'
+                input[1] = [[], []]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result == [] }
+            )
+        }
+    }
+
+    test("a non-empty SV FASTA fails with the reason") {
+
+        function "checkNoSvFasta"
+
+        when {
+            function {
+                """
+                input[0] = 'patX'
+                input[1] = [file("\${projectDir}/tests/fixtures/multisample/placeholder.maf"), []]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.failed },
+                { assert function.stdout.any { it.contains('structural-variant FASTAs are not supported') } ||
+                         function.errorReport.contains('structural-variant FASTAs are not supported') },
+                { assert function.stdout.any { it.contains('patX') } ||
+                         function.errorReport.contains('patX') }
+            )
+        }
+    }
+}

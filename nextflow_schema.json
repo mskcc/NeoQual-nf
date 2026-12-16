@@ -58,10 +58,10 @@
                 },
                 "multisample_fail_on_drop": {
                     "type": "boolean",
-                    "default": false,
+                    "default": true,
                     "fa_icon": "fas fa-ban",
-                    "description": "Multisample mode: fail a view (and so the run) when generate_input.py dropped any joint SSM from it (NEOEDIT_VIEWMETRICS --fail-on-drop). Will default to true once patient-level inputs use the union MAF.",
-                    "help_text": "Per-tumor MAFs still drop SSMs by design, because a joint tree carries mutations private to other tumors, so the default is false for now. The dropped-SSM metric is always reported in neoedit_step4.tsv."
+                    "description": "Multisample mode: fail a view (and so the run) when generate_input.py dropped any joint SSM from it (NEOEDIT_VIEWMETRICS --fail-on-drop).",
+                    "help_text": "Every view is fed the patient's union MAF and the patient's union netMHC output, so a joint SSM can no longer be missing from a view's inputs by design: a dropped SSM means a real mismatch (chromosome spelling, an id scheme change, a mis-wired join) and fails the run. The dropped-SSM metric is always reported in neoedit_step4.tsv; set this to false only to inspect such a run."
                 },
                 "kd_cutoff": {
                     "type": "number",

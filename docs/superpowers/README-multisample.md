@@ -5,9 +5,17 @@ Default behaviour is unchanged: with `--multisample` off the pipeline is the sam
 
 ## What it does
 
-For each patient with a primary tumor and one or more later tumors: one joint PhyloWGS fit over all tumors, then
-per-tumor views, neoantigen input and fitness, then NeoantigenEditing step 4 (fitness-vs-neutral log-likelihood) and
-step 3 (clone-composition table) per (primary, later tumor) pair.
+For each patient with a primary tumor and one or more later tumors: an HLA equality check over the patient's tumors,
+a per-patient **union MAF**, **one** peptide (`generateMutFasta`) and netMHCpan run per patient on that union MAF,
+one joint PhyloWGS fit over all tumors, then per-tumor views, neoantigen input and fitness on the union inputs, then
+NeoantigenEditing step 4 (fitness-vs-neutral log-likelihood) and step 3 (clone-composition table) per
+(primary, later tumor) pair, plus per-tumor (Option B) neoantigen tables.
+
+Patient-level mode runs **no** per-tumor `GENERATE_MUTATED_PEPTIDES` / `NETMHCSTABANDPAN`: peptides and netMHCpan run
+once per patient, on the union MAF, so every view of a patient sees the same neoantigens (the joint trees carry the
+union of the tumors' SSMs) and the netMHC cost is one run per patient instead of one per tumor. Peptide FASTA headers
+are renamed to collision-safe ids (`V<idx36>_<M|W>`) with a sidecar before netMHC and restored to the legacy ids
+afterwards; a non-empty collision report fails the run.
 
 ## Samplesheet
 
@@ -23,16 +31,16 @@ Each patient needs exactly one `order == 1` and at least 2 tumors; others are re
 
 ## Parameters
 
-Verified against `nextflow.config` / `nextflow_schema.json` at HEAD (1e689b2) unless marked.
+Verified against `nextflow.config` / `nextflow_schema.json` at HEAD unless marked.
 
 | Param | Default | Status |
 |---|---|---|
 | `multisample` | `false` | committed |
-| `multisample_fail_on_drop` | `false` | committed; planned to default to `true` when N5 (union inputs) lands |
+| `multisample_fail_on_drop` | `true` | committed; every view gets the union MAF and union netMHC TSVs, so a dropped joint SSM is a real defect and fails the run |
 | `phylowgs_engine` | `python` | committed; `python`, `go` or `both` (`both` runs the downstream per engine) |
-| `netmhc_scatter` | `false` | planned (N3 in flight, uncommitted) |
-| `netmhc_chunk_size` | `10000` (enumerated peptides per job) | planned (N3 in flight, uncommitted) |
-| `netmhc_dedupe` | `off` (`off`, `wt`, `all`) | planned (N4, not yet written) |
+| `netmhc_scatter` | `false` | committed; routes netMHCpan through `subworkflows/local/netmhc_scatter` (chunk scatter + merge) |
+| `netmhc_chunk_size` | `10000` (enumerated peptides per job) | committed; used only by the scatter route |
+| `netmhc_dedupe` | `off` (`off`, `wt`, `all`) | committed; a non-`off` value also takes the scatter route (peptide-list mode) |
 
 `top_n_trees` is not a pipeline param: it is fixed at 5 in `conf/modules.config` (`--top_n_trees 5`). Step 4 needs
 at least 2 trees (see limits).
@@ -43,19 +51,47 @@ Under `<outdir>/<patient>/neoedit/`:
 - `<patient>__<later>__<engine>.step4.json` (Sigma_I, Sigma_P, KL, N_eff, delta_ll, n_trees, n_clones_new)
 - `<patient>__<later>__<engine>.step3_clones.tsv`
 - `<view>.ssm_metrics.tsv` (SSMs dropped per view) and the per-view annotated JSONs (with `tilde_x`)
+- `<patient>.union.maf` and `<patient>.union_metrics.tsv` (the per-patient union inputs)
+- `<patient>__<engine>.neoantigen_presence.tsv` (which tumor called each neoantigen)
+
+Under `<outdir>/<patient>/<tumor>/` (per-tumor, Option B -- only what that tumor itself called):
+- `<view>_neoantigens.tsv` (the `convertannotjson` columns, this tumor's rows only)
+- `<view>.annotated.json` and `<view>.input.json` -- **these** are what a cBioPortal export manifest must name for
+  that tumor (`<tumor>,<patient>,<view>.annotated.json,<view>.input.json`), **never** the union
+  `*_annotated.json` / `*_input.json`: the union files would give the tumor values for neoantigens and mutations it
+  never called (verified against neoantigen-utils' `cbioportal_export`).
+- `<view>.per_tumor_counts.tsv`, `<view>.clone_called_counts.tsv`
 
 Under `<outdir>`: `neoedit_step4.tsv` (one row per pair, 23 columns: keys, step-4 values, then `primary_*` and
-`later_*` dropped-SSM metrics) and `neoedit_pairs.tsv`.
+`later_*` dropped-SSM metrics), `neoedit_pairs.tsv` and `neoedit_per_tumor_counts.tsv` (one row per view).
 
-Planned (N6, per-tumor tables, Option B; not committed yet): per-tumor `neoantigens.tsv` with only the neoantigens
-called in that tumor, `neoantigen_presence.tsv`, `per_tumor_counts.tsv`, and `_called` columns in `tree_nodes`.
+Under `<outdir>/<patient>/peptide_ids/`: the rename sidecar and collision report of the patient's peptide run.
+
+### cBioPortal caveat (union-scoped clone metrics)
+
+The per-tumor `.annotated.json` / `.input.json` make the exporter's per-tumor entities (NEOANTIGEN, MUTATION,
+`TOTAL_NEOANTIGEN_LOAD`) correct. The **clone-level** values it reads from the annotated JSON are still
+**union-scoped**: `CCF_WEIGHTED_NEOANTIGEN_LOAD`, `CCF_WEIGHTED_TMB`, `TRUNCAL_NEOANTIGEN_LOAD`,
+`DOMINANT_CLONE_NEOANTIGEN_LOAD` and the `clone_neoantigen_load_t*` / `clone_tmb_t*` profiles use each clone's
+intrinsic `neoantigen_load` / `TMB`, which count every neoantigen on that clone in the patient's union (only `x`
+differs per tumor). `SUBCLONAL_NEOANTIGEN_LOAD = TOTAL (per-tumor) - TRUNCAL (clone-intrinsic) - UNASSIGNED` mixes
+the two scopes, so a tumor that did not call a truncal-clone variant gets a subclonal count that is too low and can
+go negative. Fixing that needs a change in neoantigen-utils (`cbioportal_summarize.py`, use
+`neoantigen_load_called`): **John decides**; the pipeline does not work around it.
 
 ## Known limits and unverified items
 
 - No real full-pipeline container run has happened. Pieces were run with stubs, synthetic fixtures and individual
   containers; `tests/default.nf.test` snapshot has not been re-run, and it ignores `*_input.json`, `*_annotated.json`
   and netMHC contents (layout gate only).
-- Until N5 is committed, patient-level views still use per-tumor MAFs and drop SSMs (see the dropped-SSM columns).
+- Patient-level views use the per-patient union MAF and union netMHC TSVs (N5). The peptide/netMHC stage has been
+  exercised end to end with stubs and with the real scripts of the union/rename/restore chain, **not** in a real
+  container run (`generateMutFasta` and netMHCpan were not re-run for the patient-level wiring).
+- Structural variants (neoSV) are refused in patient-level mode: the collision-safe ids cover the union MAF only, so
+  an SV FASTA would reach netMHCpan with ids that cannot be mapped back. The samplesheet has no SV column today, so
+  the guard is a safety net, not a restriction in practice.
+- With `netmhc_scatter` / `netmhc_dedupe` on, patient-level mode runs netMHCpan only; netMHCstabpan is skipped
+  (nothing downstream reads its TSVs).
 - `Effective_N` is raw `neff` (comparable to the authors'); needs >= 2 trees, else `inf` and `delta_ll = -inf`.
   Real-data check by John pending.
 - Go engine: write-results verified at S=2 on a synthetic fixture only; sampler quality is the pilot question.

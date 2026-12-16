@@ -3,14 +3,24 @@ nextflow_workflow {
     name "Test Subworkflow MULTISAMPLE_NEOEDIT (HLA gate)"
     script "../main.nf"
     workflow "MULTISAMPLE_NEOEDIT"
+    // the multisample test profile + the containerless stub env (module stubs reference the
+    // container images' *_TAG variables)
+    config "../../../../tests/config/multisample_stub.config"
 
     tag "subworkflows"
     tag "multisample_neoedit"
 
     // Only the HLA gate is exercised: tumor B of one patient carries a different allele, so
-    // HLA_CHECK fails and nothing downstream (PHYLOWGS_PARSECNVS first) may start. The
-    // downstream inputs are empty channels; they are never reached.
+    // HLA_CHECK fails and nothing downstream may start -- neither PHYLOWGS_PARSECNVS nor, and
+    // this is why the check moved ahead of it (U5 carry-forward), any peptide or netMHC task:
+    // netMHC runs once per patient and needs ONE HLA string, so it must never start for a
+    // patient whose tumors disagree. The reference inputs are placeholders, never read.
     test("hla_mismatch_fails_and_gates_downstream") {
+
+        // -stub: every other module is stubbed, but HLA_CHECK's stub deliberately runs the real
+        // check (stdlib python), so the gate is exercised for real while the rest of the graph
+        // can run on placeholder references.
+        options "-stub"
 
         when {
             workflow {
@@ -24,8 +34,8 @@ nextflow_workflow {
                 )
                 input[1] = channel.of([[id: 'patA', n_samples: 2], [mA, mB]])
                 input[2] = channel.of([mA, 'HLA-A*02:01,HLA-A*24:02'], [mB, 'HLA-A*02:01,HLA-A*24:01'])
-                input[3] = channel.empty()
-                input[4] = channel.empty()
+                input[3] = channel.value(file("\${fx}/placeholder.maf"))
+                input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
                 input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
@@ -37,12 +47,20 @@ nextflow_workflow {
             assertAll(
                 { assert workflow.failed },
                 { assert names.any { it.contains('HLA_CHECK (patA)') } },
-                { assert !names.any { it.contains('PHYLOWGS_PARSECNVS') } }
+                { assert !names.any { it.contains('PHYLOWGS_PARSECNVS') } },
+                // no netMHC work at all for a mismatched patient
+                { assert !names.any { it.contains('GENERATEMUTFASTA') } },
+                { assert !names.any { it.contains('NETMHCPAN4') } },
+                { assert !names.any { it.contains('NETMHCSTABPAN') } },
+                { assert !names.any { it.contains('PEPTIDE_RENAME_IDS') } },
+                { assert !names.any { it.contains('PATIENT_UNION_MAF') } }
             )
         }
     }
 
     test("hla_equal_releases_tumors") {
+
+        options "-stub"
 
         when {
             workflow {
@@ -56,8 +74,8 @@ nextflow_workflow {
                 )
                 input[1] = channel.of([[id: 'patA', n_samples: 2], [mA, mB]])
                 input[2] = channel.of([mA, 'HLA-A*02:01,HLA-A*24:02'], [mB, 'HLA-A*24:02,HLA-A*02:01'])
-                input[3] = channel.empty()
-                input[4] = channel.empty()
+                input[3] = channel.value(file("\${fx}/placeholder.maf"))
+                input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
                 input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
@@ -65,12 +83,62 @@ nextflow_workflow {
         }
 
         then {
-            // equal HLA: the gate lets the tumors through, so downstream starts (PARSECNVS is
-            // attempted; whether it later fails on the placeholder CNCF is not this test's concern)
+            // equal HLA: the gate lets the tumors through, so the whole patient-level chain runs
+            // -- CNVs, the union MAF, and ONE peptide/netMHC stage for the patient.
+            def names = workflow.trace.tasks().collect { it.name }
+            assertAll(
+                { assert workflow.success },
+                { assert names.any { it.contains('HLA_CHECK (patA)') } },
+                { assert names.any { it.contains('PHYLOWGS_PARSECNVS') } },
+                { assert names.findAll { it.contains('PATIENT_UNION_MAF') }.size() == 1 },
+                { assert names.findAll { it.contains('GENERATEMUTFASTA') }.size() == 1 },
+                { assert names.findAll { it.contains('PEPTIDE_RENAME_IDS') }.size() == 2 },
+                { assert names.findAll { it.contains('PEPTIDE_RESTORE_IDS') }.size() == 4 }
+            )
+        }
+    }
+
+    // The channel GATE on its own: with HLA_CHECK's failure made non-fatal (errorStrategy
+    // ignore), the only thing that can keep the patient's peptide/netMHC work from starting is
+    // that ch_tumors is released from HLA_CHECK.out.ok. Under the default 'finish' strategy a
+    // failing check already stops new submissions, so that run cannot tell a gated wiring from
+    // an ungated one -- this one can.
+    test("hla_mismatch_starts_no_netmhc_even_when_not_fatal") {
+
+        options "-stub"
+        config "../../../../tests/config/multisample_hla_gate.config"
+
+        when {
+            workflow {
+                """
+                def fx = "${projectDir}/tests/fixtures/multisample"
+                def mA = [id: 'tA', patient: 'patA', order: 1, idx: 0]
+                def mB = [id: 'tB', patient: 'patA', order: 2, idx: 1]
+                input[0] = channel.of(
+                    [mA, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")],
+                    [mB, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")]
+                )
+                input[1] = channel.of([[id: 'patA', n_samples: 2], [mA, mB]])
+                input[2] = channel.of([mA, 'HLA-A*02:01,HLA-A*24:02'], [mB, 'HLA-A*02:01,HLA-A*24:01'])
+                input[3] = channel.value(file("\${fx}/placeholder.maf"))
+                input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[6] = file("\${fx}/placeholder_cncf.txt")
+                """
+            }
+        }
+
+        then {
             def names = workflow.trace.tasks().collect { it.name }
             assertAll(
                 { assert names.any { it.contains('HLA_CHECK (patA)') } },
-                { assert names.any { it.contains('PHYLOWGS_PARSECNVS') } }
+                { assert workflow.trace.failed().collect { it.name }.any { it.contains('HLA_CHECK (patA)') } },
+                { assert !names.any { it.contains('PATIENT_UNION_MAF') } },
+                { assert !names.any { it.contains('GENERATEMUTFASTA') } },
+                { assert !names.any { it.contains('PEPTIDE_RENAME_IDS') } },
+                { assert !names.any { it.contains('NETMHCPAN4') } },
+                { assert !names.any { it.contains('NETMHCSTABPAN') } },
+                { assert !names.any { it.contains('PHYLOWGS_PARSECNVS') } }
             )
         }
     }
