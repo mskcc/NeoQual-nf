@@ -60,11 +60,15 @@ checkout, which the earlier note confirmed byte-identical (md5 `764377a7…`) to
    those six CPUs are allocated and idle. A **per-allele scatter** behind an optional flag is
    the clean win. Proposal in §2.7; by code reading only, since netMHCpan/netMHCstabpan are
    licensed and vendored inside `netmhctools:1.1.1`, with no local run possible.
-7. **The existing nf-test snapshot is not a content gate for the JSONs.** `tests/.nftignore`
+7. **The *pipeline-level* nf-test snapshot is not a content gate for the JSONs.** `tests/.nftignore`
    excludes `**/*_input.json`, `**/*_annotated.json`, `**/*_neoantigens.tsv` and every netMHC
    output from the content comparison, so `default.nf.test.snap` pins their **paths and names
    only**. The golden-file strategy therefore needs a separate deterministic pytest on the
-   synthetic fixture; the nf-test snapshot stays the *layout* gate (§3.3).
+   synthetic fixture; the pipeline snapshot stays the *layout* gate (§3.3). At the **module**
+   level the netMHC path is better served: four **real** nf-tests with content snapshots exist
+   for `netmhcpan4`, `netmhcstabpan`, `formatnetmhcpan` and the `netmhcstabandpan` subworkflow,
+   and the last of those already pins the formatted TSVs end to end — it is the oracle a scatter
+   implementation must reproduce (§2.9).
 
 ---
 
@@ -249,7 +253,25 @@ not comparable across modes by construction.*
 `/usr/local/bin/netMHCpan-4.1/` and `/usr/local/bin/netMHCstabpan-1.0/` inside
 `ghcr.io/mskcc-omics-workflows/netmhctools:1.1.1` (DTU Health Tech academic licence). Not
 runnable here; everything in §2.6–2.7 is by code reading. `tests/.nftignore` already declares
-`**/*.netmhcpan.output`, `**/*.netmhcstabpan.output` and `**/*.xls` as "vary across platforms".
+`**/*.netmhcpan.output`, `**/*.netmhcstabpan.output` and `**/*.xls` as "vary across platforms" —
+at the **pipeline** level. At the **module** level the picture is better (§2.9).
+
+### 2.9 Existing nf-tests on this path — the gate V9 needs already exists
+
+| File | Tests |
+|---|---|
+| `modules/msk/netmhcpan4/tests/main.nf.test` (+ `.snap`) | 4 **real** tests (MUT/WT × ±SV) + 1 stub |
+| `modules/msk/netmhcstabpan/tests/main.nf.test` (+ `.snap`) | real + stub |
+| `modules/msk/neoantigenutils/formatnetmhcpan/tests/main.nf.test` (+ `.snap`) | pins the formatter's TSV output |
+| `subworkflows/msk/netmhcstabandpan/tests/main.nf.test` (+ `.snap`) | 4 **real** end-to-end tests (`fa,hla_str → tsv`, ±SV, ±netmhc3) + 3 stub |
+
+The `netmhcstabandpan` real snapshot therefore already pins the **formatted TSV content** for
+the whole peptide→TSV path. That is exactly the oracle V9's scatter needs: a scattered run must
+reproduce it. These tests need the licensed `netmhctools:1.1.1` image, so they run wherever that
+image is available (Iris/CI), not here. Because V9 wraps the **unmodified** modules in a new
+local subworkflow and leaves the upstream one untouched, all four snapshots above stay valid and
+must remain green — a scatter implementation that required editing `modules/msk/netmhcpan4` or
+`subworkflows/msk/netmhcstabandpan` would be the wrong design for that reason alone.
 
 ### 2.2 (a) Is the output per (peptide, allele)?
 
@@ -510,7 +532,7 @@ binding modules and every flag they pass; `params.kd_cutoff`, `kd_cutoff_fitness
 | I6 | Cross-view identity per (patient, engine): identical `mutations[]`, `neoantigens[]`, per-tree `clone_mutations` and `score`; **differing** `X` | pytest on the fixture (already demonstrated for runs C vs D, all 3 trees) |
 | I7 | `n_ssm_dropped == 0` for every view | V6 metric, hard-fail |
 | I8 | Per-tumor counts match the sample-level run | V7 test: union view filtered to `called_in_tumor` has the **same neoantigen id set** as a sample-level run on that MAF (demonstrated, §1.5); per-clone counts explicitly **not** compared |
-| I9 | Scatter flag off ⇒ default DAG unchanged; on ⇒ same formatted-TSV data-row set | V9; nf-test stub for the graph, one real Iris run for the content |
+| I9 | Scatter flag off ⇒ default DAG unchanged; on ⇒ same formatted-TSV data-row set | V9; nf-test stub for the graph, plus the **existing real** `subworkflows/msk/netmhcstabandpan` snapshot as the content oracle (§2.9) — it already pins the formatted TSVs end to end and must stay green |
 
 ### 3.4 Order of implementation
 
@@ -549,7 +571,7 @@ Pipeline repo / this worktree unless stated. Every task is **test first**.
 | **V6** | Replace `n_empty_clones_*` with the artifact-based dropped metric (`n_ssm_joint`, `n_ssm_kept`, `n_ssm_dropped`, `frac_ssm_dropped`, `n_clones_emptied`, `n_clones_partial`) and **fail the view when `n_ssm_dropped > 0`**; correct the false docstring at `bin/neoedit_pair.py:260` | pytest on the fixture: A → 3 dropped / 1 partial, B → 3 / 1 emptied, C/D → 0; **kill-check** with a deliberately truncated MAF | new `bin/view_ssm_metrics.py`, `subworkflows/local/multisample_neoedit/main.nf` |
 | **V7** | **NEW — per-tumor counts.** `bin/per_tumor_counts.py` + `modules/local/neoedit/pertumorcounts`: `called_in_tumor` per mutation and per neoantigen, built with the **pinned `generate_input`'s own** `read_maf`/ID rules in the same container (both the `chrom_pos_dict` key and the `["id"]` spelling, for the 1.6.1 DEL off-by-one); writes `<view>_neoantigens.tsv` (convertannotjson columns + `called_in_tumor` **appended last**) and `<view>_per_tumor_counts.tsv`; collected to `neoedit_per_tumor_counts.tsv`. **Raises** on an empty tumor MAF, an unknown tumor key, zero matches against a non-empty MAF, or a tumor variant absent from the union MAF | pytest on the fixture: union view filtered to `called_in_tumor` has the **same neoantigen id set** as the sample-level run (24 == 24, set equality — §1.5); **kill-checks** K1 (cross-tumor filter differs by exactly the private count), K2 (truncated MAF drops exactly N), K3 (header-only MAF **raises**, not 0), K4 (unknown key **raises**, not 0) | new `bin/`, new module, `subworkflows/local/multisample_neoedit/main.nf` |
 | **V8** | *(optional, default off)* `--reuse_netmhc <dir>`: merge published per-tumor TSVs with **full-row dedup** instead of re-running netMHC. Verify a provenance manifest (container digest, netMHC version + flags, HLA string, `neoantigen-utils` version, `netmhc3`); **refuse** when any `*.altMUT.fa` / `*.transcript_map.tsv` is present; emit `n_rows_per_tumor`, `n_rows_union`, `n_rows_duplicate` | pytest: dedup merge of two tumors' TSVs equals the genuine union TSV byte-for-byte (demonstrated, §2.3); **naive `cat` is rejected**, and if forced yields 48 records for 27 ids; mismatched manifest **raises**; alt-transcript artifact present **raises** | new `bin/merge_netmhc_tsv.py`, new module |
-| **V9** | *(optional, default off)* `params.netmhc_scatter`: per-allele split in a new `subworkflows/local/netmhc_scatter/main.nf` wrapping the **unmodified** upstream modules; merge the raw `.netmhcpan.output` in `-a` order before a single FORMATNETMHCPAN; scattered tasks on `process_single` via a `.*NETMHC_SCATTER:.*` selector | nf-test stub: flag off ⇒ default DAG byte-unchanged (I1); flag on ⇒ n_alleles tasks and one formatter. **One real Iris run** comparing scattered vs unscattered formatted TSVs raw and sorted — a contract change is not validated without it | new local subworkflow, `workflows/neoqual-nf.nf`, `conf/modules.config` |
+| **V9** | *(optional, default off)* `params.netmhc_scatter`: per-allele split in a new `subworkflows/local/netmhc_scatter/main.nf` wrapping the **unmodified** upstream modules; merge the raw `.netmhcpan.output` in `-a` order before a single FORMATNETMHCPAN; scattered tasks on `process_single` via a `.*NETMHC_SCATTER:.*` selector. Consider the plain `NETMHCPAN4 → process_single` resource fix **first**, separately (§2.6) | nf-test stub: flag off ⇒ default DAG byte-unchanged (I1); flag on ⇒ n_alleles tasks and one formatter. Then a **real** run of the new local subworkflow against the existing `subworkflows/msk/netmhcstabandpan` snapshot's inputs, comparing formatted TSVs raw and sorted (§2.9) — the oracle exists, and a contract change is not validated without running against it. The four existing real netMHC snapshots must stay green untouched | new local subworkflow, `workflows/neoqual-nf.nf`, `conf/modules.config` |
 | **V10** | Spec + docs update: §5.2 "that tumor's MAF" → "the patient's union MAF and union netMHC TSVs"; §5.3 column list; §7 risk 6 retired; record the per-tumor-count contract and the `neoantigen_load`/`NA_Mut` dead-field finding | — | `docs/superpowers/specs/2026-12-15-multisample-neoedit-design.md` |
 | **V11** | *(neoantigen-utils, separate PR, not blocking)* module split per companion §2.3 + `--sample_index` (default 0) | the V0 golden test, byte-identical after each move, kill-checked | `neoantigen-utils` |
 | **V12** | *(neoantigen-utils, separate PR)* decide the 1.6.1 → 1.6.3 container bump for the DEL `mutation_id` off-by-one. Note it also affects **V7's** per-tumor neoantigen count, since deletion neoantigens never attach to clones in 1.6.1 | golden test re-baselined deliberately, with the diff reviewed | `modules/msk/neoantigenutils/neoantigeninput/main.nf` (upstream) |
