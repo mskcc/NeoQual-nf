@@ -1,0 +1,88 @@
+nextflow_process {
+
+    name "Test Process MAF_NORMALISE_CHROM"
+    script "../main.nf"
+    process "MAF_NORMALISE_CHROM"
+
+    tag "modules"
+    tag "modules_local"
+    tag "maf"
+    tag "maf/normalisechrom"
+
+    test("chr prefix stripped, other columns untouched") {
+
+        def d = java.nio.file.Files.createTempDirectory('nc')
+        def hdr = ['Hugo_Symbol', 'Chromosome', 'Start_Position', 'Reference_Allele', 'Tumor_Seq_Allele2', 'Variant_Type', 'Other_Col']
+        def rows = [['GA', 'chr1', '100', 'C', 'T', 'SNP', 'x'], ['GB', 'chrM', '5', 'A', 'G', 'SNP', 'y'], ['GC', 'X', '7', 'A', 'G', 'SNP', 'z']]
+        def f = d.resolve('tumor.maf')
+        java.nio.file.Files.write(f, (['#version 2.4', hdr.join('\t')] + rows.collect { it.join('\t') }).join('\n').concat('\n').getBytes('UTF-8'))
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'tumA' ], file('${f}') ]
+                """
+            }
+        }
+
+        then {
+            def out = path(process.out.maf[0][1]).readLines()
+            def ml = path(process.out.metrics[0][1]).readLines().drop(1).collectEntries { def x = it.split('\t'); [(x[0]): x[1]] }
+            assertAll(
+                { assert process.success },
+                { assert process.out.maf[0][0].id == 'tumA' },
+                { assert process.out.maf[0][1].toString().endsWith('tumA.bare_chrom.maf') },
+                { assert out[0] == '#version 2.4' },
+                { assert out[1] == hdr.join('\t') },
+                { assert out.drop(2).collect { it.split('\t')[1] } == ['1', 'MT', 'X'] },
+                // every other column of every row is as in the input
+                { assert out.drop(2).collect { def v = it.split('\t'); v[0] + v.drop(2).join() } == rows.collect { it[0] + it.drop(2).join() } },
+                { assert ml == [n_rows: '3', n_chr_prefixed: '2', n_key_collisions: '0'] }
+            )
+        }
+    }
+
+    test("key collision with different annotation fails") {
+
+        def d = java.nio.file.Files.createTempDirectory('ncc')
+        def f = d.resolve('tumor.maf')
+        java.nio.file.Files.write(f, ("Hugo_Symbol\tChromosome\tStart_Position\tReference_Allele\tTumor_Seq_Allele2\tVariant_Type\n" +
+            "GA\tchr1\t100\tC\tT\tSNP\nGB\t1\t100\tC\tT\tSNP\n").getBytes('UTF-8'))
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'tumA' ], file('${f}') ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('key collision') }
+            )
+        }
+    }
+
+    test("normalise - stub") {
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'tumA' ], file("${projectDir}/tests/fixtures/multisample/s1.maf", checkIfExists: true) ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert process.out.maf[0][1].toString().endsWith('tumA.bare_chrom.maf') },
+                { assert path(process.out.metrics[0][1]).readLines()[0] == 'metric\tvalue' }
+            )
+        }
+    }
+}

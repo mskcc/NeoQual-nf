@@ -39,8 +39,12 @@ nextflow_pipeline {
             // HLA_CHECK runs exactly once per patient (A and B), before anything HLA-dependent
             def hla_checks = workflow.trace.tasks().findAll { it.name.contains(':MULTISAMPLE_NEOEDIT:HLA_CHECK') }
 
+            // one bare-chromosome normalisation per tumor (5 tumors), feeding PhyloWGS and generate_input
+            def norm_tasks = workflow.trace.tasks().findAll { it.name.contains(':MULTISAMPLE_NEOEDIT:MAF_NORMALISE_CHROM') }
+
             assertAll(
                 { assert workflow.success },
+                { assert norm_tasks.size() == 5 },
                 { assert hla_checks.size() == 2 },
                 { assert hla_checks.collect { it.name.replaceAll(/.*\((.*)\)$/, '$1') }.toSet() == ['patientA', 'patientB'] as Set },
                 // 1 pair (patient A) + 2 pairs (patient B) = 3, x 2 engines = 6

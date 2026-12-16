@@ -79,6 +79,8 @@ nextflow_process {
                 { assert orows.size() == union.size() },
                 { assert byKey.size() == union.size() },
                 { assert orows.every { it['Tumor_Sample_Barcode'] == 'pat' } },
+                // output chromosome names are bare (PhyloWGS drops chr-prefixed rows)
+                { assert orows.every { !it['Chromosome'].toLowerCase().startsWith('chr') } },
                 // metrics layout: header + 6 rows in fixed order
                 { assert ml[0] == 'metric\tvalue' },
                 { assert ml.drop(1).collect { it.split('\t')[0] } == ['n_variants_union', 'n_variants_per_tumor', 'n_private_per_tumor', 'n_duplicate_keys_per_tumor', 'n_annotation_conflicts', 'n_chr_prefixed_per_tumor'] },

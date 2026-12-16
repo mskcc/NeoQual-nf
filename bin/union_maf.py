@@ -3,9 +3,11 @@
 
 Variant key: Chromosome, Start_Position, Reference_Allele, Tumor_Seq_Allele2,
 Variant_Type; the Chromosome part is compared without a leading "chr" (and with
-M/MT/chrM unified), while output rows keep the primary tumor's spelling. The primary (first) tumor's row is the representative; annotation
-columns that must agree are compared across tumors and any disagreement is a hard
-failure with a count. Tumor_Sample_Barcode is rewritten to the patient key.
+M/MT/chrM unified). Output rows carry the NORMALISED bare chromosome ("chr1" -> "1",
+M/chrM -> "MT"), because PhyloWGS drops "chr"-prefixed rows and names its ssms bare.
+The primary (first) tumor's row is the representative; annotation columns that must
+agree are compared across tumors and any disagreement is a hard failure with a count.
+Tumor_Sample_Barcode is rewritten to the patient key.
 """
 import argparse
 import csv
@@ -105,7 +107,8 @@ def _union_core(paths, patient):
         per_tumor.append(len(keys))
         dups.append(n_dup)
 
-    out = [dict(r, **{BARCODE: patient}) for r in reps.values()]
+    out = [dict(r, **{BARCODE: patient, "Chromosome": norm_chrom(r["Chromosome"])})
+           for r in reps.values()]
     private = [0] * len(mafs)
     for idxs in seen_in.values():
         if len(idxs) == 1:

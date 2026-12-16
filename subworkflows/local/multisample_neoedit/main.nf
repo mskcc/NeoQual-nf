@@ -4,6 +4,7 @@ include { PHYLOWGS_SELECTVIEW             } from '../../../modules/local/phylowg
 include { NEOANTIGENUTILS_NEOANTIGENINPUT } from '../../../modules/msk/neoantigenutils/neoantigeninput/main'
 include { NEOANTIGEN_EDITING              } from '../../msk/neoantigen_editing/main'
 include { NEOEDIT_PAIR                    } from '../../../modules/local/neoedit/pair/main'
+include { MAF_NORMALISE_CHROM            } from '../../../modules/local/maf/normalisechrom/main'
 include { HLA_CHECK                       } from '../../../modules/local/hla/check/main'
 include { NEOEDIT_VIEWMETRICS             } from '../../../modules/local/neoedit/viewmetrics/main'
 
@@ -103,10 +104,23 @@ workflow MULTISAMPLE_NEOEDIT {
     HLA_CHECK(ch_hla_in)
     ch_versions = ch_versions.mix(HLA_CHECK.out.versions.first())
 
-    ch_tumors = ch_tumors_in
+    ch_tumors_gated = ch_tumors_in
         .map { meta, maf, facets, hla -> [meta.patient, meta, maf, facets, hla] }
         .combine(HLA_CHECK.out.ok.map { pmeta, _ok -> pmeta.id }, by: 0)
         .map { _patient, meta, maf, facets, hla -> [meta, maf, facets, hla] }
+
+    //
+    // Bare chromosome names per tumor MAF: PhyloWGS drops chr-prefixed rows and names its ssms
+    // bare, so every consumer below (joint input AND generate_input's ssm lookup) gets the
+    // normalised MAF. Patient-level mode only; the single-sample path never reaches here.
+    //
+    MAF_NORMALISE_CHROM(ch_tumors_gated.map { meta, maf, _facets, _hla -> [meta, maf] })
+    ch_versions = ch_versions.mix(MAF_NORMALISE_CHROM.out.versions.first())
+
+    ch_tumors = ch_tumors_gated
+        .map { meta, _maf, facets, hla -> [meta.id, meta, facets, hla] }
+        .join(MAF_NORMALISE_CHROM.out.maf.map { meta, maf -> [meta.id, maf] })
+        .map { _id, meta, facets, hla, maf -> [meta, maf, facets, hla] }
 
     //
     // Per tumor: CNVs (unchanged module, unchanged ext.args)

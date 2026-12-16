@@ -232,11 +232,15 @@ def test_union_chr1_and_1_are_same_variant(tmp_path):
     assert m["n_private_per_tumor"] == [0, 0]
 
 
-def test_union_output_keeps_primary_chromosome_spelling(tmp_path):
-    a = write(tmp_path / "a.maf", [row("GA", 100, Chromosome="chr1")])
-    b = write(tmp_path / "b.maf", [row("GA", 100, Chromosome="1")])
-    assert [r["Chromosome"] for r in um.union_mafs([a, b], "PAT")[0]] == ["chr1"]
-    assert [r["Chromosome"] for r in um.union_mafs([b, a], "PAT")[0]] == ["1"]
+def test_union_output_chromosome_is_bare(tmp_path):
+    a = write(tmp_path / "a.maf", [row("GA", 100, Chromosome="chr1"),
+                                   row("GB", 200, Chromosome="chrM"),
+                                   row("GC", 300, Chromosome="CHRX")])
+    b = write(tmp_path / "b.maf", [row("GA", 100, Chromosome="1"),
+                                   row("GD", 400, Chromosome="chr2")])
+    for order in ([a, b], [b, a]):
+        chroms = {r["Hugo_Symbol"]: r["Chromosome"] for r in um.union_mafs(order, "PAT")[0]}
+        assert chroms == {"GA": "1", "GB": "MT", "GC": "X", "GD": "2"}
 
 
 def test_mixed_prefix_counted_in_metrics(tmp_path):

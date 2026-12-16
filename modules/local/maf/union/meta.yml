@@ -3,7 +3,8 @@ name: "patient_union_maf"
 description: >
   Union of one patient's per-tumor MAFs (bin/union_maf.py). Variants are keyed on
   Chromosome, Start_Position, Reference_Allele, Tumor_Seq_Allele2, Variant_Type; the primary
-  (first) tumor's row represents shared variants and Tumor_Sample_Barcode is rewritten to the
+  (first) tumor's row represents shared variants, the Chromosome column is written bare (leading
+  "chr" stripped, M/chrM -> MT; PhyloWGS drops chr-prefixed rows) and Tumor_Sample_Barcode is rewritten to the
   patient id. Annotation disagreement between tumors for the same variant fails the task
   (metrics are still written). The script is stdlib-only python3; python3 availability in the
   neoantigen-utils-base:1.6.1 container was checked locally (see task report) but is otherwise
@@ -37,7 +38,7 @@ output:
           description: Groovy Map as in input
       - "*.union.maf":
           type: file
-          description: union MAF, one row per distinct variant, primary's row as representative
+          description: union MAF, one row per distinct variant, primary's row as representative, bare chromosome names
           pattern: "*.union.maf"
   - metrics:
       - pmeta:

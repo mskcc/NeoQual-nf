@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "maf_normalise_chrom"
+description: >
+  Writes bare chromosome names into one per-tumor MAF (bin/normalise_maf_chrom.py): a leading
+  "chr" is stripped, M/chrM become MT. Comment lines, column order and line endings are kept and
+  an already-bare MAF is written out byte-for-byte. Two rows that collide on the variant key only
+  after normalisation and differ in annotation fail the task. Needed because PhyloWGS drops
+  chr-prefixed MAF rows. Stdlib python3 (neoantigen-utils-base:1.6.1).
+keywords:
+  - maf
+  - multisample
+  - chromosome
+tools:
+  - "normalise_maf_chrom":
+      description: "bare chromosome names for a MAF (bin/normalise_maf_chrom.py)"
+      homepage: "https://github.com/mskcc-omics-workflows/neoantigen-nf"
+      identifier: ""
+input:
+  - - meta:
+        type: map
+        description: Groovy Map with the tumor id, e.g. `[ id:'tumA' ]`
+    - maf:
+        type: file
+        description: per-tumor MAF
+        pattern: "*.maf"
+output:
+  - maf:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.bare_chrom.maf":
+          type: file
+          description: MAF with bare chromosome names
+          pattern: "*.bare_chrom.maf"
+  - metrics:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.chrom_metrics.tsv":
+          type: file
+          description: "`metric<TAB>value`; rows n_rows, n_chr_prefixed, n_key_collisions"
+          pattern: "*.chrom_metrics.tsv"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"
