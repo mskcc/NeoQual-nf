@@ -3,7 +3,11 @@ name: "hla_check"
 description: >
   Fails a patient whose tumors do not all carry the same HLA alleles (bin/check_hla_equal.py).
   Compares the GENERATEHLASTRING strings as sets of alleles (order-insensitive). An empty HLA
-  string is an error. A mismatch (possible contamination or sample mismatch) fails the task.
+  string is an error. A mismatch (possible contamination or sample mismatch) fails the task and
+  so ABORTS THE RUN (errorStrategy finish: in-flight tasks complete, nothing new is submitted
+  for any patient), not only that patient. Raw POLYSOLVER files are compared too, but a
+  raw-only difference (strings equal, e.g. 02_01_01 vs 02_01_02) only warns and is counted in
+  hla_check_metrics.tsv (n_raw_only_differences). Per-locus allele multisets are compared.
 keywords:
   - hla
   - multisample
@@ -22,6 +26,9 @@ input:
     - hla_strings:
         type: list
         description: GENERATEHLASTRING output per tumor in rank order, e.g. `HLA-A*02:01,HLA-A*24:02,...`
+    - raw_hla:
+        type: file
+        description: POLYSOLVER hla_file per tumor in rank order (staged as raw<k>/)
 output:
   - ok:
       - pmeta:
@@ -31,6 +38,14 @@ output:
           type: file
           description: marker written only when all tumors' HLA sets are equal
           pattern: "*.hla_check.txt"
+  - metrics:
+      - pmeta:
+          type: map
+          description: Groovy Map as in input
+      - "*.hla_check_metrics.tsv":
+          type: file
+          description: "`metric<TAB>value`; row n_raw_only_differences"
+          pattern: "*.hla_check_metrics.tsv"
   - versions:
       - versions.yml:
           type: file

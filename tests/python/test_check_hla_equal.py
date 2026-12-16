@@ -33,8 +33,8 @@ def test_order_only_difference_passes(tmp_path):
 def test_one_allele_differs_fails(tmp_path):
     other = A.replace("HLA-C*07:02", "HLA-C*07:01")
     p = [write(tmp_path, "a", A), write(tmp_path, "b", other)]
-    with pytest.raises(ValueError, match=r"HLA mismatch.*tumor index 1.*2 differing"):
-        ch.check_hla_equal(p)
+    with pytest.raises(ValueError, match=r"HLA mismatch.*tumor index 1.*2 differing.*only in primary: HLA-C\*07:02; only in tB: HLA-C\*07:01"):
+        ch.check_hla_equal(p, sample_ids=["tA", "tB"])
 
 
 def test_extra_allele_fails(tmp_path):
@@ -66,3 +66,51 @@ def test_cli_exit_codes(tmp_path):
                          capture_output=True, text=True)
     assert ok.returncode == 0
     assert bad.returncode != 0 and "HLA mismatch" in bad.stderr
+
+
+RAW = "HLA-A\thla_a_02_01_01\thla_a_24_02_01\nHLA-B\thla_b_07_02_01\thla_b_44_02_01\n"
+
+
+def test_homozygous_vs_missing_second_allele_fails(tmp_path):
+    # {x,x} vs {x}: per-locus multisets differ even though flat sets are equal
+    p = [write(tmp_path, "a", "HLA-A*02:01,HLA-A*02:01"), write(tmp_path, "b", "HLA-A*02:01")]
+    with pytest.raises(ValueError, match=r"HLA mismatch.*1 differing"):
+        ch.check_hla_equal(p)
+
+
+def test_raw_identical_no_warning(tmp_path):
+    s = [write(tmp_path, "a", A), write(tmp_path, "b", A)]
+    r = [write(tmp_path, "ra", RAW), write(tmp_path, "rb", RAW)]
+    assert ch.check_hla_equal(s, raw=r) == []
+
+
+def test_synonymous_raw_difference_warns_but_passes(tmp_path):
+    s = [write(tmp_path, "a", A), write(tmp_path, "b", A)]
+    r = [write(tmp_path, "ra", RAW), write(tmp_path, "rb", RAW.replace("b_07_02_01", "b_07_02_02"))]
+    warns = ch.check_hla_equal(s, raw=r, sample_ids=["tA", "tB"])
+    assert len(warns) == 1 and "WARNING" in warns[0] and "tB" in warns[0]
+    assert ch.raw_difference_count(r) == 2
+
+
+def test_string_difference_fails_even_if_raw_also_differs(tmp_path):
+    s = [write(tmp_path, "a", A), write(tmp_path, "b", A.replace("HLA-C*07:02", "HLA-C*07:01"))]
+    r = [write(tmp_path, "ra", RAW), write(tmp_path, "rb", RAW.replace("b_07_02_01", "b_07_02_02"))]
+    with pytest.raises(ValueError, match="HLA mismatch"):
+        ch.check_hla_equal(s, raw=r)
+
+
+def test_raw_empty_raises(tmp_path):
+    s = [write(tmp_path, "a", A), write(tmp_path, "b", A)]
+    r = [write(tmp_path, "ra", RAW), write(tmp_path, "rb", "HLA-A\nHLA-B\n")]
+    with pytest.raises(ValueError, match="empty"):
+        ch.check_hla_equal(s, raw=r)
+
+
+def test_cli_raw_warns_and_writes_metrics(tmp_path):
+    s = [write(tmp_path, "a", A), write(tmp_path, "b", A)]
+    r = [write(tmp_path, "ra", RAW), write(tmp_path, "rb", RAW.replace("b_07_02_01", "b_07_02_02"))]
+    m = tmp_path / "m.tsv"
+    out = subprocess.run([sys.executable, str(BIN / "check_hla_equal.py"), "--hla", *s, "--raw", *r,
+                          "--metrics", str(m), "--sample-ids", "tA", "tB"], capture_output=True, text=True)
+    assert out.returncode == 0 and "WARNING" in out.stderr
+    assert m.read_text() == "metric\tvalue\nn_raw_only_differences\t2\n"

@@ -1,0 +1,77 @@
+nextflow_workflow {
+
+    name "Test Subworkflow MULTISAMPLE_NEOEDIT (HLA gate)"
+    script "../main.nf"
+    workflow "MULTISAMPLE_NEOEDIT"
+
+    tag "subworkflows"
+    tag "multisample_neoedit"
+
+    // Only the HLA gate is exercised: tumor B of one patient carries a different allele, so
+    // HLA_CHECK fails and nothing downstream (PHYLOWGS_PARSECNVS first) may start. The
+    // downstream inputs are empty channels; they are never reached.
+    test("hla_mismatch_fails_and_gates_downstream") {
+
+        when {
+            workflow {
+                """
+                def fx = "${projectDir}/tests/fixtures/multisample"
+                def mA = [id: 'tA', patient: 'patA', order: 1, idx: 0]
+                def mB = [id: 'tB', patient: 'patA', order: 2, idx: 1]
+                input[0] = channel.of(
+                    [mA, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")],
+                    [mB, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")]
+                )
+                input[1] = channel.of([[id: 'patA', n_samples: 2], [mA, mB]])
+                input[2] = channel.of([mA, 'HLA-A*02:01,HLA-A*24:02'], [mB, 'HLA-A*02:01,HLA-A*24:01'])
+                input[3] = channel.empty()
+                input[4] = channel.empty()
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[6] = file("\${fx}/placeholder_cncf.txt")
+                """
+            }
+        }
+
+        then {
+            def names = workflow.trace.tasks().collect { it.name }
+            assertAll(
+                { assert workflow.failed },
+                { assert names.any { it.contains('HLA_CHECK (patA)') } },
+                { assert !names.any { it.contains('PHYLOWGS_PARSECNVS') } }
+            )
+        }
+    }
+
+    test("hla_equal_releases_tumors") {
+
+        when {
+            workflow {
+                """
+                def fx = "${projectDir}/tests/fixtures/multisample"
+                def mA = [id: 'tA', patient: 'patA', order: 1, idx: 0]
+                def mB = [id: 'tB', patient: 'patA', order: 2, idx: 1]
+                input[0] = channel.of(
+                    [mA, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")],
+                    [mB, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")]
+                )
+                input[1] = channel.of([[id: 'patA', n_samples: 2], [mA, mB]])
+                input[2] = channel.of([mA, 'HLA-A*02:01,HLA-A*24:02'], [mB, 'HLA-A*24:02,HLA-A*02:01'])
+                input[3] = channel.empty()
+                input[4] = channel.empty()
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[6] = file("\${fx}/placeholder_cncf.txt")
+                """
+            }
+        }
+
+        then {
+            // equal HLA: the gate lets the tumors through, so downstream starts (PARSECNVS is
+            // attempted; whether it later fails on the placeholder CNCF is not this test's concern)
+            def names = workflow.trace.tasks().collect { it.name }
+            assertAll(
+                { assert names.any { it.contains('HLA_CHECK (patA)') } },
+                { assert names.any { it.contains('PHYLOWGS_PARSECNVS') } }
+            )
+        }
+    }
+}

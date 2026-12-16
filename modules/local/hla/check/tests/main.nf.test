@@ -21,7 +21,7 @@ nextflow_process {
         when {
             process {
                 """
-                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA', 'tumB' ], [ '${hlaA}', '${hlaARev}' ] ]
+                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA', 'tumB' ], [ '${hlaA}', '${hlaARev}' ], [ file('${projectDir}/tests/fixtures/multisample/polysolver_hla.txt'), file('${projectDir}/tests/fixtures/multisample/polysolver_hla.txt') ] ]
                 """
             }
         }
@@ -43,7 +43,7 @@ nextflow_process {
         when {
             process {
                 """
-                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA', 'tumB' ], [ '${hlaA}', '${hlaA.replace("C*07:02", "C*07:01")}' ] ]
+                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA', 'tumB' ], [ '${hlaA}', '${hlaA.replace("C*07:02", "C*07:01")}' ], [ file('${projectDir}/tests/fixtures/multisample/polysolver_hla.txt'), file('${projectDir}/tests/fixtures/multisample/polysolver_hla.txt') ] ]
                 """
             }
         }
@@ -52,7 +52,8 @@ nextflow_process {
             assertAll(
                 { assert process.failed },
                 { assert process.errorReport.contains("patient 'pat'") },
-                { assert process.errorReport.contains('2 differing alleles') }
+                { assert process.errorReport.contains('2 differing alleles') },
+                { assert process.errorReport.contains('only in tumB: HLA-C*07:01') }
             )
         }
     }
@@ -64,7 +65,7 @@ nextflow_process {
         when {
             process {
                 """
-                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA', 'tumB' ], [ '', '' ] ]
+                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA', 'tumB' ], [ '', '' ], [ file('${projectDir}/tests/fixtures/multisample/polysolver_hla.txt'), file('${projectDir}/tests/fixtures/multisample/polysolver_hla.txt') ] ]
                 """
             }
         }
@@ -82,7 +83,7 @@ nextflow_process {
         when {
             process {
                 """
-                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA' ], [ '${hlaA}', '${hlaA}' ] ]
+                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA' ], [ '${hlaA}', '${hlaA}' ], [ file('${projectDir}/tests/fixtures/multisample/polysolver_hla.txt'), file('${projectDir}/tests/fixtures/multisample/polysolver_hla.txt') ] ]
                 """
             }
         }
@@ -100,7 +101,7 @@ nextflow_process {
         when {
             process {
                 """
-                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA', 'tumB' ], [ '${hlaA}', '${hlaARev}' ] ]
+                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA', 'tumB' ], [ '${hlaA}', '${hlaARev}' ], [ file('${projectDir}/tests/fixtures/multisample/polysolver_hla.txt'), file('${projectDir}/tests/fixtures/multisample/polysolver_hla.txt') ] ]
                 """
             }
         }
@@ -109,6 +110,48 @@ nextflow_process {
             assertAll(
                 { assert process.success },
                 { assert path(process.out.ok[0][1]).text.contains('hla_equal=true') }
+            )
+        }
+    }
+
+    test("synonymous raw difference warns but passes - stub") {
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA', 'tumB' ], [ '${hlaA}', '${hlaARev}' ],
+                    [ file('${projectDir}/tests/fixtures/multisample/polysolver_hla.txt'), file('${projectDir}/tests/fixtures/multisample/polysolver_hla_syn.txt') ] ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert path(process.out.metrics[0][1]).readLines() == ['metric\tvalue', 'n_raw_only_differences\t2'] }
+            )
+        }
+    }
+
+    test("empty raw file fails - stub") {
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA', 'tumB' ], [ '${hlaA}', '${hlaA}' ],
+                    [ file('${projectDir}/tests/fixtures/multisample/polysolver_hla.txt'), file('${projectDir}/tests/fixtures/multisample/polysolver_hla_empty.txt') ] ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('raw HLA input') }
             )
         }
     }

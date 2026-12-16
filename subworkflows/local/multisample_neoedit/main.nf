@@ -51,25 +51,34 @@ workflow MULTISAMPLE_NEOEDIT {
     ch_versions = channel.empty()
 
     //
-    // Per patient, before anything else: all tumors must carry the same HLA alleles (as
-    // sets). A mismatch (possible contamination or sample mismatch) fails HLA_CHECK and
+    // Per patient, before anything else: all tumors must carry the same HLA alleles (as per-locus
+    // multisets). A mismatch (possible contamination or sample mismatch) fails HLA_CHECK and
     // so the run, naming the patient; there is no fallback to the primary's HLA. Compared
     // on the GENERATEHLASTRING strings, i.e. exactly what netMHC was run with. ch_tumors
     // is released per patient only after its check passed, so no downstream work starts
     // for a patient with different HLA.
     //
-    ch_hla_in = ch_tumors_in
-        .map { meta, _maf, _facets, _hla -> [meta.id, meta] }
-        .join(ch_hla_string.map { meta, hla -> [meta.id, hla] })
-        .map { _id, meta, hla -> [meta.patient, [meta.idx, meta.id, hla]] }
+    // A mismatch aborts the WHOLE RUN (HLA_CHECK exits 1 -> errorStrategy finish: in-flight
+    // tasks complete, nothing new is submitted for any patient), not only that patient.
+    ch_hla_grouped = ch_tumors_in
+        .map { meta, _maf, _facets, hla -> [meta.id, meta, hla] }
+        .join(ch_hla_string.map { meta, hla_str -> [meta.id, hla_str] })
+        .map { _id, meta, raw, hla_str -> [meta.patient, [meta.idx, meta.id, hla_str, raw]] }
         .groupTuple()
-        .join(ch_patients.map { pmeta, _metas -> [pmeta.id, pmeta] })
-        .map { patient, recs, pmeta ->
+
+    // remainder: a patient present on only one side is an error, never a silent inner-join drop
+    ch_hla_in = ch_patients
+        .map { pmeta, _metas -> [pmeta.id, pmeta] }
+        .join(ch_hla_grouped, remainder: true)
+        .map { patient, pmeta, recs ->
+            if (pmeta == null || recs == null) {
+                error "MULTISAMPLE_NEOEDIT (${patient}): patient has no HLA_CHECK input (in ch_patients: ${pmeta != null}, tumors with an HLA string: ${recs != null})"
+            }
             def ranked = recs.sort(false) { it[0] }
             if (ranked.size() != pmeta.n_samples) {
                 error "MULTISAMPLE_NEOEDIT (${patient}): ${ranked.size()} tumors have an HLA string but MULTISAMPLE_INPUT grouped ${pmeta.n_samples}"
             }
-            [pmeta, ranked.collect { it[1] }, ranked.collect { it[2].toString().trim() }]
+            [pmeta, ranked.collect { it[1] }, ranked.collect { it[2].toString().trim() }, ranked.collect { it[3] }]
         }
 
     HLA_CHECK(ch_hla_in)
