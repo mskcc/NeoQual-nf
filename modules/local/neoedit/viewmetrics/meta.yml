@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "neoedit_viewmetrics"
+description: >
+  Per-view dropped-SSM metric (bin/view_ssm_metrics.py). Compares, for the top tree of one view,
+  the joint fit's per-clone num_ssms (the view's summ.json) with the mutations that survived
+  generate_input.py (clone_mutations of the view's *_input.json). Reports n_ssm_joint, n_ssm_kept,
+  n_ssm_dropped, frac_ssm_dropped, n_clones_emptied (had joint SSMs, kept none) and
+  n_clones_partial. Must run on NEOANTIGENUTILS_NEOANTIGENINPUT's *_input.json, because
+  compute_fitness deletes clone_mutations. With ext.args '--fail-on-drop' the task fails when any
+  SSM was dropped. A clone present in only one of the two files, or a missing key, is an error.
+keywords:
+  - neoantigen
+  - multisample
+tools:
+  - "view_ssm_metrics":
+      description: "per-view dropped-SSM metric (pipeline bin/view_ssm_metrics.py)"
+      homepage: "https://github.com/mskcc-omics-workflows/neoantigen-nf"
+      identifier: ""
+input:
+  - - meta:
+        type: map
+        description: Groovy Map of the view, `[ id:'<patient>__<tumor>__<engine>', ... ]`
+    - summ:
+        type: file
+        description: the view's summ.json(.gz) from PHYLOWGS_SELECTVIEW
+        pattern: "*.summ.json{,.gz}"
+    - view_input:
+        type: file
+        description: the view's *_input.json from NEOANTIGENUTILS_NEOANTIGENINPUT (before compute_fitness)
+        pattern: "*_input.json"
+output:
+  - metrics:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.ssm_metrics.tsv":
+          type: file
+          description: one header line and one row with the six metric columns
+          pattern: "*.ssm_metrics.tsv"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"

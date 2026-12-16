@@ -5,18 +5,37 @@ include { NEOANTIGENUTILS_NEOANTIGENINPUT } from '../../../modules/msk/neoantige
 include { NEOANTIGEN_EDITING              } from '../../msk/neoantigen_editing/main'
 include { NEOEDIT_PAIR                    } from '../../../modules/local/neoedit/pair/main'
 include { HLA_CHECK                       } from '../../../modules/local/hla/check/main'
+include { NEOEDIT_VIEWMETRICS             } from '../../../modules/local/neoedit/viewmetrics/main'
 
 // Columns of neoedit_step4.tsv after (patient, later, engine): the keys fit_step4 writes
 // into <prefix>.step4.json (bin/neoedit_pair.py), spec section 5.3. A key the JSON does not
 // carry is written as NA, never as 0 (stub runs write an empty object).
-// n_empty_clones_{primary,later} count that view's non-root clones of the top tree left with
-// no mutations at all (TMB == 0) after generate_input.py dropped the SSMs it could not
-// annotate -- the artifact-side proxy for its `dropped X of Y` log lines, reported next to
-// n_clones_new. One column per view: a row is a pair, so a single count could not say which
-// view it described.
+// The step4 TSV then carries the per-view dropped-SSM metric (NEOEDIT_VIEWMETRICS,
+// bin/view_ssm_metrics.py) of the pair's primary view and later view as primary_<col> and
+// later_<col>, because a row is a pair and one number could not say which view it described.
 def step4Columns() {
     return ['Sigma_I', 'Sigma_P', 'KL_prediction', 'KL_null', 'N_eff', 'delta_ll', 'n_trees',
-            'n_clones_new', 'n_empty_clones_primary', 'n_empty_clones_later']
+            'n_clones_new']
+}
+
+// Columns of <view>.ssm_metrics.tsv (same order the script writes them).
+def viewMetricColumns() {
+    return ['n_ssm_joint', 'n_ssm_kept', 'n_ssm_dropped', 'frac_ssm_dropped',
+            'n_clones_emptied', 'n_clones_partial']
+}
+
+def step4MetricColumns() {
+    return ['primary', 'later'].collectMany { v -> viewMetricColumns().collect { c -> "${v}_${c}".toString() } }
+}
+
+// Metric values of one view, in viewMetricColumns() order. Fails on a header that is not the
+// expected one or a row of the wrong width: never pads or defaults a number.
+def readViewMetrics(java.nio.file.Path tsv) {
+    def lines = tsv.readLines()
+    if (lines.size() != 2 || lines[0].split('\t').toList() != viewMetricColumns() || lines[1].split('\t', -1).size() != viewMetricColumns().size()) {
+        error "NEOEDIT_VIEWMETRICS: unexpected metrics file ${tsv}: ${lines}"
+    }
+    return lines[1].split('\t', -1).toList()
 }
 
 /*
@@ -175,6 +194,22 @@ workflow MULTISAMPLE_NEOEDIT {
     )
     ch_versions = ch_versions.mix(NEOANTIGENUTILS_NEOANTIGENINPUT.out.versions.first())
 
+    //
+    // Per view: dropped-SSM metric. Runs on the *_input.json written here (BEFORE
+    // NeoantigenEditing's compute_fitness deletes clone_mutations) against the view's summ.json,
+    // joined on the view id so a summ can never meet another view's input.
+    //
+    ch_view_metrics_in = PHYLOWGS_SELECTVIEW.out.summ
+        .map { vmeta, summ -> [vmeta.id, vmeta, summ] }
+        .join(NEOANTIGENUTILS_NEOANTIGENINPUT.out.json.map { vmeta, json -> [vmeta.id, json] })
+        .map { _id, vmeta, summ, json -> [vmeta, summ, json] }
+
+    NEOEDIT_VIEWMETRICS(ch_view_metrics_in)
+    ch_versions = ch_versions.mix(NEOEDIT_VIEWMETRICS.out.versions.first())
+
+    ch_view_metrics = NEOEDIT_VIEWMETRICS.out.metrics
+        .map { vmeta, tsv -> ["${vmeta.patient}::${vmeta.engine}::${vmeta.sample_id}".toString(), readViewMetrics(tsv.toRealPath())] }
+
     NEOANTIGEN_EDITING(NEOANTIGENUTILS_NEOANTIGENINPUT.out.json, iedbfasta)
     ch_versions = ch_versions.mix(NEOANTIGEN_EDITING.out.versions)
 
@@ -187,17 +222,18 @@ workflow MULTISAMPLE_NEOEDIT {
 
     ch_primary = ch_annotated
         .filter { meta, _json -> meta.idx == 0 }
-        .map { meta, json -> ["${meta.patient}::${meta.engine}".toString(), json] }
+        .map { meta, json -> ["${meta.patient}::${meta.engine}".toString(), meta.sample_id, json] }
 
     ch_pairs = ch_annotated
         .filter { meta, _json -> meta.idx != 0 }
         .map { meta, json -> ["${meta.patient}::${meta.engine}".toString(), meta, json] }
         .combine(ch_primary, by: 0)
-        .map { _key, lmeta, later_json, primary_json ->
+        .map { _key, lmeta, later_json, primary_sample, primary_json ->
             [
                 [
                     id: "${lmeta.patient}__${lmeta.sample_id}__${lmeta.engine}".toString(),
                     patient: lmeta.patient,
+                    primary: primary_sample,
                     later: lmeta.sample_id,
                     engine: lmeta.engine,
                 ],
@@ -224,16 +260,22 @@ workflow MULTISAMPLE_NEOEDIT {
             sort: true
         )
 
+    // One row per pair: step4 values, then the primary view's and the later view's metrics.
+    // combine(by: 0) (not join) because a primary view is shared by all of a patient's pairs.
     ch_step4_tsv = NEOEDIT_PAIR.out.step4
-        .map { meta, step4 ->
+        .map { meta, step4 -> ["${meta.patient}::${meta.engine}::${meta.primary}".toString(), meta, step4] }
+        .combine(ch_view_metrics, by: 0)
+        .map { _k, meta, step4, prim_metrics -> ["${meta.patient}::${meta.engine}::${meta.later}".toString(), meta, step4, prim_metrics] }
+        .combine(ch_view_metrics, by: 0)
+        .map { _k, meta, step4, prim_metrics, later_metrics ->
             def parsed = new groovy.json.JsonSlurper().parseText(step4.text)
             def values = step4Columns().collect { k -> parsed instanceof Map && parsed.containsKey(k) ? parsed[k] : 'NA' }
-            ([meta.patient, meta.later, meta.engine] + values).join('\t') + '\n'
+            ([meta.patient, meta.later, meta.engine] + values + prim_metrics + later_metrics).join('\t') + '\n'
         }
         .collectFile(
             name: 'neoedit_step4.tsv',
             storeDir: "${params.outdir}",
-            seed: (['patient', 'later', 'engine'] + step4Columns()).join('\t') + '\n',
+            seed: (['patient', 'later', 'engine'] + step4Columns() + step4MetricColumns()).join('\t') + '\n',
             sort: true
         )
 

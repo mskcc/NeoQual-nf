@@ -250,29 +250,6 @@ def optimize_weights(prim_json, rec_json, seed=0):
     return {"Sigma_I": val["x"][0], "Sigma_P": val["x"][1]}
 
 
-# ---------------------------------------------------------------- dropped-mutation proxy
-def count_empty_clones(view: dict, tree_index: int = 0) -> int:
-    """Non-root clones of one tree carrying no mutations (TMB == 0).
-
-    generate_input.py drops SSMs it cannot annotate (its own `dropped X of Y` lines), and a
-    clone can lose all of its mutations that way while staying in the tree. Such a clone has
-    no fitness signal, so report the count next to n_clones_new rather than leaving it in
-    the task log. TMB is written by generate_input for every clone; a non-root clone without
-    it is a contract break, not a zero.
-    """
-    tree = view["sample_trees"][tree_index]
-    root_id = tree["topology"]["clone_id"]
-    n_empty = 0
-    for node in _iter_nodes(tree):
-        if node["clone_id"] == root_id:
-            continue
-        if "TMB" not in node:
-            raise ValueError(f"clone {node['clone_id']} has no TMB field (cannot count empty clones)")
-        if node["TMB"] == 0:
-            n_empty += 1
-    return n_empty
-
-
 # ---------------------------------------------------------------- step 4
 def fit_step4(prim, rec, seed: int = 0) -> dict:
     """Fit weights and compute the BIC-corrected delta log-likelihood. Inputs are not modified."""
@@ -296,8 +273,6 @@ def fit_step4(prim, rec, seed: int = 0) -> dict:
         "Sigma_I": float(w["Sigma_I"]), "Sigma_P": float(min(max(w["Sigma_P"], 0.0), 10.0)),
         "KL_prediction": float(kl_pred), "KL_null": float(kl_null), "N_eff": float(N),
         "delta_ll": float(delta_ll), "n_trees": len(prim["sample_trees"]), "n_clones_new": int(n_new),
-        "n_empty_clones_primary": count_empty_clones(prim),
-        "n_empty_clones_later": count_empty_clones(rec),
     }
 
 

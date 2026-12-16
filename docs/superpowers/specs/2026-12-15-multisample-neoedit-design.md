@@ -121,10 +121,18 @@ per pair:    NEOEDIT_PAIR (new local module): (primary view, later view i) -> ti
 
 ### 5.3 Outputs (per patient, under `outdir/<patient>/neoedit/`)
 - `<patient>__<later>__<engine>.step4.json` and a row in `neoedit_step4.tsv`: Sigma_I, Sigma_P, KL_prediction,
-  KL_null, N_eff, delta_ll, n_trees, n_clones_new (zeroed by tilde_x), engine, and
-  n_empty_clones_primary / n_empty_clones_later (added 2026-12-15 during review: non-root clones of each
-  view's top tree with TMB == 0, i.e. left with no mutations after `generate_input.py` dropped the SSMs it
-  could not annotate — the visible, artifact-side counterpart of its `dropped X of Y` log lines).
+  KL_null, N_eff, delta_ll, n_trees, n_clones_new (zeroed by tilde_x), engine, and the per-view dropped-SSM
+  metric of the pair's primary and later views as `primary_*` / `later_*` columns: `n_ssm_joint`, `n_ssm_kept`,
+  `n_ssm_dropped`, `frac_ssm_dropped`, `n_clones_emptied`, `n_clones_partial`. They come from
+  `NEOEDIT_VIEWMETRICS` (`bin/view_ssm_metrics.py`), per view and top tree, comparing the joint fit's per-clone
+  `num_ssms` (the view's `summ.json`, untouched by `select_sample_view`) with `len(clone_mutations)` of the view's
+  `*_input.json` (from `generate_input.py`, before `compute_fitness` deletes `clone_mutations`); a clone is
+  `emptied` when it had joint SSMs and kept none, `partial` when it kept fewer than joint. This replaces the
+  `n_empty_clones_*` (`TMB == 0`) columns of 2026-12-15, which were wrong: `generate_input` does not write TMB
+  per clone, and TMB-style logic cannot see a clone that lost its own mutations while its parent kept theirs.
+  `<view>.ssm_metrics.tsv` is also published under `outdir/<patient>/neoedit/`. `params.multisample_fail_on_drop`
+  (default false for now; will default to true once patient-level inputs use the union MAF, because per-tumor MAFs
+  still drop by design) adds `--fail-on-drop`, which fails a view with `n_ssm_dropped > 0`.
 - `<patient>__<later>__<engine>.step3_clones.tsv`: clone, X_prim, X_rec, X_pred, fitness, obs ratio, model ratio.
 - The per-view annotated JSONs (as today, with `tilde_x` added).
 - Pilot only: `engine_compare.tsv` (see §8).

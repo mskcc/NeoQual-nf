@@ -50,7 +50,12 @@ nextflow_pipeline {
                 { assert step4.every { it ==~ /^patient[AB]\/neoedit\/patient[AB]__t[AB][23]__(python|go)\.step4\.json$/ } },
                 // one header + one row per pair x engine
                 { assert tsv_lines.size() == 7 },
-                { assert tsv_lines[0].split('\t').toList() == ['patient', 'later', 'engine', 'Sigma_I', 'Sigma_P', 'KL_prediction', 'KL_null', 'N_eff', 'delta_ll', 'n_trees', 'n_clones_new', 'n_empty_clones_primary', 'n_empty_clones_later'] },
+                { assert tsv_lines[0].split('\t').toList() == ['patient', 'later', 'engine', 'Sigma_I', 'Sigma_P', 'KL_prediction', 'KL_null', 'N_eff', 'delta_ll', 'n_trees', 'n_clones_new', 'primary_n_ssm_joint', 'primary_n_ssm_kept', 'primary_n_ssm_dropped', 'primary_frac_ssm_dropped', 'primary_n_clones_emptied', 'primary_n_clones_partial', 'later_n_ssm_joint', 'later_n_ssm_kept', 'later_n_ssm_dropped', 'later_frac_ssm_dropped', 'later_n_clones_emptied', 'later_n_clones_partial'] },
+                // the stub metric row is a view that lost 3 of 27 SSMs (1 partial clone), for primary and later
+                { assert tsv_lines.drop(1).every { it.split('\t', -1).toList().drop(11) == ['27', '24', '3', '0.1111', '0', '1', '27', '24', '3', '0.1111', '0', '1'] } },
+                { assert tsv_lines.drop(1).every { it.split('\t', -1).size() == 23 } },
+                // one metrics file per view (5 tumors x 2 engines), published under the patient
+                { assert all_files.collect { it.toString() }.findAll { it ==~ /^patient[AB]\/neoedit\/patient[AB]__t[AB][123]__(python|go)\.ssm_metrics\.tsv$/ }.size() == 10 },
                 { assert pairs.size() == 6 },
                 { assert pairs.findAll { it[0] == 'patientA' }.size() == 2 },
                 { assert pairs.collect { it[2] }.toSet() == ['python', 'go'] as Set },

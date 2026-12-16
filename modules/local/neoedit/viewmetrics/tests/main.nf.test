@@ -1,0 +1,131 @@
+nextflow_process {
+
+    name "Test Process NEOEDIT_VIEWMETRICS"
+    script "../main.nf"
+    process "NEOEDIT_VIEWMETRICS"
+
+    tag "modules"
+    tag "modules_local"
+    tag "neoedit"
+    tag "neoedit/viewmetrics"
+
+    // Fixtures: synthetic 2-tumor joint fit, tests/python/fixtures/view_ssm. The metric script
+    // is stdlib python3 (bin/ on PATH), so these are REAL runs, not stubs. View A loses 3 SSMs
+    // spread inside clone 2 (1 partial clone); view B loses all 3 of clone 3 (1 emptied clone).
+
+    test("view A: 3 dropped, 1 partial clone") {
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat__tumA__python' ],
+                    file("\${projectDir}/tests/python/fixtures/view_ssm/view_a.summ.json"),
+                    file("\${projectDir}/tests/python/fixtures/view_ssm/view_a_input.json") ]
+                """
+            }
+        }
+
+        then {
+            def lines = path(process.out.metrics[0][1]).readLines()
+            def row = [lines[0].split('\t').toList(), lines[1].split('\t').toList()].transpose().collectEntries()
+            assertAll(
+                { assert process.success },
+                { assert path(process.out.metrics[0][1]).fileName.toString() == 'pat__tumA__python.ssm_metrics.tsv' },
+                { assert row.n_ssm_joint == '27' },
+                { assert row.n_ssm_kept == '24' },
+                { assert row.n_ssm_dropped == '3' },
+                { assert row.n_clones_emptied == '0' },
+                { assert row.n_clones_partial == '1' }
+            )
+        }
+    }
+
+    test("view B: 3 dropped, 1 emptied clone") {
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat__tumB__python' ],
+                    file("\${projectDir}/tests/python/fixtures/view_ssm/view_b.summ.json"),
+                    file("\${projectDir}/tests/python/fixtures/view_ssm/view_b_input.json") ]
+                """
+            }
+        }
+
+        then {
+            def lines = path(process.out.metrics[0][1]).readLines()
+            def row = [lines[0].split('\t').toList(), lines[1].split('\t').toList()].transpose().collectEntries()
+            assertAll(
+                { assert process.success },
+                { assert row.n_ssm_dropped == '3' },
+                { assert row.n_clones_emptied == '1' },
+                { assert row.n_clones_partial == '0' }
+            )
+        }
+    }
+
+    test("union view: nothing dropped") {
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat__tumB__python' ],
+                    file("\${projectDir}/tests/python/fixtures/view_ssm/union_b.summ.json"),
+                    file("\${projectDir}/tests/python/fixtures/view_ssm/union_b_input.json") ]
+                """
+            }
+        }
+
+        then {
+            def lines = path(process.out.metrics[0][1]).readLines()
+            def row = [lines[0].split('\t').toList(), lines[1].split('\t').toList()].transpose().collectEntries()
+            assertAll(
+                { assert process.success },
+                { assert row.n_ssm_joint == '27' },
+                { assert row.n_ssm_dropped == '0' },
+                { assert row.n_clones_emptied == '0' },
+                { assert row.n_clones_partial == '0' }
+            )
+        }
+    }
+
+    test("--fail-on-drop fails a dropping view") {
+
+        config "./fail_on_drop.config"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat__tumB__python' ],
+                    file("\${projectDir}/tests/python/fixtures/view_ssm/view_b.summ.json"),
+                    file("\${projectDir}/tests/python/fixtures/view_ssm/view_b_input.json") ]
+                """
+            }
+        }
+
+        then {
+            assert process.failed
+        }
+    }
+
+    test("stub writes a plausible TSV") {
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat__tumA__python' ], file("\${projectDir}/tests/fixtures/multisample/placeholder.maf"), file("\${projectDir}/tests/fixtures/multisample/placeholder.maf") ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert path(process.out.metrics[0][1]).readLines().size() == 2 },
+                { assert path(process.out.metrics[0][1]).readLines()[1].split('\t')[2] == '3' }
+            )
+        }
+    }
+}

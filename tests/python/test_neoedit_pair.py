@@ -218,29 +218,8 @@ def test_fit_step4_requires_positive_effective_n(ref, bad):
         nep.fit_step4(prim, rec)
 
 
-def test_count_empty_clones_counts_non_root_tmb_zero(ref):
-    prim, _rec, _ = ref
-    before = nep.count_empty_clones(prim)
-    kids = prim["sample_trees"][0]["topology"]["children"]
-    kids[0]["TMB"] = 0
-    assert nep.count_empty_clones(prim) == before + 1
-    # the root is never counted, even though its TMB is 0 by construction
-    assert prim["sample_trees"][0]["topology"]["TMB"] == 0
-
-
-def test_count_empty_clones_raises_on_missing_tmb(ref):
-    prim, _rec, _ = ref
-    del prim["sample_trees"][0]["topology"]["children"][0]["TMB"]
-    with pytest.raises(ValueError, match="no TMB"):
-        nep.count_empty_clones(prim)
-
-
-def test_fit_step4_reports_empty_clone_counts_and_clamps_sigma_p(ref):
+def test_fit_step4_clamps_sigma_p(ref):
     prim, rec, _ = ref
-    rec["sample_trees"][0]["topology"]["children"][0]["TMB"] = 0
     res = nep.fit_step4(prim, rec)
-    assert res["n_empty_clones_primary"] == nep.count_empty_clones(prim)
-    assert res["n_empty_clones_later"] == nep.count_empty_clones(rec)
-    assert res["n_empty_clones_later"] >= 1
     assert 0.0 <= res["Sigma_P"] <= 10.0
     assert 0.0 <= res["Sigma_I"] <= 10.0
