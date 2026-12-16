@@ -139,3 +139,82 @@ def test_cli_conflict_exits_nonzero(tmp_path):
          "--out", str(tmp_path / "o.maf"), "--metrics", str(tmp_path / "m.tsv")],
         capture_output=True, text=True)
     assert r.returncode != 0 and "Hugo_Symbol" in r.stderr
+
+
+def test_three_mafs_conflict_between_tumor2_and_tumor3_raises(tmp_path):
+    a = write(tmp_path / "a.maf", [row("GA", 100)])
+    b = write(tmp_path / "b.maf", [row("GB", 200)])
+    c = write(tmp_path / "c.maf", [row("GX", 200)])
+    with pytest.raises(ValueError, match=r"Hugo_Symbol: 1"):
+        um.union_mafs([a, b, c], "PAT")
+
+
+def test_three_maf_metrics(tmp_path):
+    a = write(tmp_path / "a.maf", [row("GA", 100), row("GB", 200)])
+    b = write(tmp_path / "b.maf", [row("GB", 200), row("GC", 300)])
+    c = write(tmp_path / "c.maf", [row("GC", 300), row("GD", 400), row("GA", 100)])
+    rows, m = um.union_mafs([a, b, c], "PAT")
+    assert m["n_variants_union"] == 4 == len(rows)
+    assert m["n_variants_per_tumor"] == [2, 2, 3]
+    assert m["n_private_per_tumor"] == [0, 0, 1]
+
+
+def test_zero_overlap_is_sum_of_inputs(tmp_path):
+    a = write(tmp_path / "a.maf", [row("GA", 100), row("GB", 200)])
+    b = write(tmp_path / "b.maf", [row("GC", 300)])
+    _, m = um.union_mafs([a, b], "PAT")
+    assert m["n_variants_union"] == 3
+    assert m["n_private_per_tumor"] == m["n_variants_per_tumor"] == [2, 1]
+    assert m["n_annotation_conflicts"] == 0
+
+
+def test_crlf_maf_vs_lf_maf_no_false_conflict(tmp_path):
+    a = write(tmp_path / "a.maf", [row("GA", 100)], comments=["#v"])
+    b = tmp_path / "b.maf"
+    write(b, [row("GA", 100)], comments=["#v"])
+    b.write_bytes(b.read_bytes().replace(b"\n", b"\r\n"))
+    rows, m = um.union_mafs([a, str(b)], "PAT")
+    assert m["n_annotation_conflicts"] == 0 and len(rows) == 1
+
+
+def test_ragged_row_raises_naming_file_and_count(tmp_path):
+    a = write(tmp_path / "a.maf", [row("GA", 100)])
+    b = tmp_path / "b.maf"
+    write(b, [row("GA", 100), row("GB", 200)])
+    lines = b.read_text().splitlines()
+    lines[-1] = "\t".join(lines[-1].split("\t")[:5])
+    b.write_text("\n".join(lines) + "\n")
+    with pytest.raises(ValueError, match=r"b\.maf: 1 data line"):
+        um.union_mafs([a, str(b)], "PAT")
+
+
+def test_duplicate_keys_counted(tmp_path):
+    a = write(tmp_path / "a.maf", [row("GA", 100), row("GA", 100), row("GB", 200)])
+    b = write(tmp_path / "b.maf", [row("GB", 200)])
+    _, m = um.union_mafs([a, b], "PAT")
+    assert m["n_duplicate_keys_per_tumor"] == [1, 0]
+    assert m["n_variants_per_tumor"] == [2, 1]
+
+
+def test_duplicate_with_different_annotation_is_conflict(tmp_path):
+    a = write(tmp_path / "a.maf", [row("GA", 100), row("GZ", 100)])
+    b = write(tmp_path / "b.maf", [row("GA", 100)])
+    with pytest.raises(ValueError, match=r"Hugo_Symbol: 1"):
+        um.union_mafs([a, b], "PAT")
+
+
+def test_metrics_tsv_layout_and_written_on_conflict(tmp_path):
+    a = write(tmp_path / "a.maf", [row("GA", 100)])
+    b = write(tmp_path / "b.maf", [row("GZ", 100)])
+    met = tmp_path / "m.tsv"
+    r = subprocess.run(
+        [sys.executable, str(BIN / "union_maf.py"), "--mafs", a, b, "--patient", "P",
+         "--out", str(tmp_path / "o.maf"), "--metrics", str(met)],
+        capture_output=True, text=True)
+    assert r.returncode != 0
+    lines = met.read_text().splitlines()
+    assert lines[0] == "metric\tvalue"
+    assert [l.split("\t")[0] for l in lines[1:]] == [
+        "n_variants_union", "n_variants_per_tumor", "n_private_per_tumor",
+        "n_duplicate_keys_per_tumor", "n_annotation_conflicts"]
+    assert lines[-1] == "n_annotation_conflicts\t1"

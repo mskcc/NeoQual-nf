@@ -24,14 +24,19 @@ def read_maf(path):
         comments = []
         line = fh.readline()
         while line.startswith("#"):
-            comments.append(line.rstrip("\n"))
+            comments.append(line.rstrip("\r\n"))
             line = fh.readline()
         if not line.strip():
             raise ValueError(f"{path}: no header line")
-        header = line.rstrip("\n").split("\t")
+        header = line.rstrip("\r\n").split("\t")
         reader = csv.DictReader(fh, fieldnames=header, delimiter="\t",
                                 quoting=csv.QUOTE_NONE)
         rows = list(reader)
+    n_ragged = sum(1 for r in rows if None in r or None in r.values())
+    if n_ragged:
+        raise ValueError(
+            f"{path}: {n_ragged} data line(s) have a different number of "
+            f"fields than the header")
     if not rows:
         raise ValueError(f"{path}: MAF has no data rows")
     missing = [c for c in KEY_COLS if c not in header]
@@ -60,20 +65,21 @@ def _checked_columns(paths, mafs):
     return checked
 
 
-def _union(paths, patient):
+def _union_core(paths, patient):
+    """Return (comments, header, rows, metrics, error_message_or_None)."""
     if len(paths) < 2:
         raise ValueError("union needs at least two MAFs; got %d" % len(paths))
     mafs = [read_maf(p) for p in paths]
     checked = _checked_columns(paths, mafs)
 
-    reps, seen_in, per_tumor = {}, {}, []
+    reps, seen_in, per_tumor, dups = {}, {}, [], []
     conflicts = {c: 0 for c in checked}
     for i, (_, _, rows) in enumerate(mafs):
-        keys = set()
+        keys, n_dup = set(), 0
         for r in rows:
             k = _key(r)
-            if k in keys:
-                continue  # duplicate within one tumor: first wins
+            is_dup = k in keys
+            n_dup += is_dup
             keys.add(k)
             if k not in reps:
                 reps[k] = r
@@ -81,8 +87,10 @@ def _union(paths, patient):
                 for c in checked:
                     if r[c] != reps[k][c]:
                         conflicts[c] += 1
-            seen_in.setdefault(k, []).append(i)
+            if not is_dup:
+                seen_in.setdefault(k, []).append(i)
         per_tumor.append(len(keys))
+        dups.append(n_dup)
 
     out = [dict(r, **{BARCODE: patient}) for r in reps.values()]
     private = [0] * len(mafs)
@@ -93,21 +101,37 @@ def _union(paths, patient):
         "n_variants_union": len(out),
         "n_variants_per_tumor": per_tumor,
         "n_private_per_tumor": private,
+        "n_duplicate_keys_per_tumor": dups,
         "n_annotation_conflicts": sum(conflicts.values()),
     }
+    err = None
     bad = {c: n for c, n in conflicts.items() if n}
     if bad:
         detail = ", ".join(f"{c}: {n}" for c, n in bad.items())
-        raise ValueError(
-            f"{metrics['n_annotation_conflicts']} annotation conflicts across "
-            f"tumors ({detail})")
-    return mafs[0][0], mafs[0][1], out, metrics
+        err = (f"{metrics['n_annotation_conflicts']} annotation conflicts "
+               f"across tumors ({detail})")
+    return mafs[0][0], mafs[0][1], out, metrics, err
+
+
+def _union(paths, patient):
+    comments, header, out, metrics, err = _union_core(paths, patient)
+    if err:
+        raise ValueError(err)
+    return comments, header, out, metrics
 
 
 def union_mafs(paths, patient):
     """Return (rows primary-first, metrics). Raises ValueError on conflicts."""
     _, _, rows, metrics = _union(paths, patient)
     return rows, metrics
+
+
+def write_metrics(path, m):
+    with open(path, "w") as fh:
+        fh.write("metric\tvalue\n")
+        for k, v in m.items():
+            v = ",".join(map(str, v)) if isinstance(v, list) else v
+            fh.write(f"{k}\t{v}\n")
 
 
 def main(argv=None):
@@ -118,9 +142,13 @@ def main(argv=None):
     ap.add_argument("--metrics", required=True)
     a = ap.parse_args(argv)
     try:
-        comments, header, rows, m = _union(a.mafs, a.patient)
+        comments, header, rows, m, err = _union_core(a.mafs, a.patient)
     except ValueError as e:
         print(f"union_maf: {e}", file=sys.stderr)
+        return 1
+    write_metrics(a.metrics, m)
+    if err:
+        print(f"union_maf: {err}", file=sys.stderr)
         return 1
     with open(a.out, "w", newline="") as fh:
         for c in comments:
@@ -130,11 +158,6 @@ def main(argv=None):
                            extrasaction="ignore", lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
-    with open(a.metrics, "w") as fh:
-        fh.write("metric\tvalue\n")
-        for k, v in m.items():
-            v = ",".join(map(str, v)) if isinstance(v, list) else v
-            fh.write(f"{k}\t{v}\n")
     return 0
 
 
