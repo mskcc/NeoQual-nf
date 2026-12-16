@@ -17,12 +17,15 @@ import view_ssm_metrics as vm  # noqa: E402
 JOINT = {"1": 10, "2": 14, "3": 3}
 
 
-def make_summ(joint=JOINT, llhs=(-1.0,)):
+STRUCT = {"0": [1], "1": [2, 3], "2": [], "3": []}
+
+
+def make_summ(joint=JOINT, llhs=(-1.0,), structure=STRUCT):
     trees = {}
     for i, llh in enumerate(llhs):
         pops = {"0": {"num_ssms": 0}}
         pops.update({c: {"num_ssms": n} for c, n in joint.items()})
-        trees[str(i)] = {"llh": llh, "populations": pops}
+        trees[str(i)] = {"llh": llh, "populations": pops, "structure": structure}
     return {"trees": trees}
 
 
@@ -100,6 +103,38 @@ def test_missing_keys_raise():
 def test_zero_joint_gives_nan_fraction_not_zero():
     m = vm.view_ssm_metrics(make_summ({"1": 0, "2": 0, "3": 0}), make_input({}))
     assert m["frac_ssm_dropped"] == "NA"
+
+
+def test_different_tree_same_clone_ids_raises():
+    # same clone ids {1,2,3}, but summ's tree is 0 -> 1 -> 2 -> 3 (a chain), the input's is 0 -> 1 -> {2, 3}
+    chain = {"0": [1], "1": [2], "2": [3], "3": []}
+    with pytest.raises(ValueError, match="matches no top-llh summ tree"):
+        vm.view_ssm_metrics(make_summ(structure=chain), make_input({1: 10, 2: 14, 3: 3}))
+
+
+def test_matching_tree_passes_with_score():
+    inp = make_input({1: 10, 2: 14, 3: 3})
+    inp["sample_trees"][0]["score"] = -1.0
+    assert vm.view_ssm_metrics(make_summ(), inp)["n_ssm_dropped"] == 0
+
+
+def test_score_mismatch_raises():
+    inp = make_input({1: 10, 2: 14, 3: 3})
+    inp["sample_trees"][0]["score"] = -9.0
+    with pytest.raises(ValueError, match="score"):
+        vm.view_ssm_metrics(make_summ(), inp)
+
+
+def test_llh_tie_takes_tree_matching_input_lowest_key_first():
+    chain = {"0": [1], "1": [2], "2": [3], "3": []}
+    summ = make_summ(llhs=(-1.0, -1.0))
+    summ["trees"]["0"]["structure"] = chain      # tie: lowest key 0 does not match, key 1 does
+    summ["trees"]["1"]["populations"]["3"]["num_ssms"] = 4
+    m = vm.view_ssm_metrics(summ, make_input({1: 10, 2: 14, 3: 3}))
+    assert m["n_ssm_joint"] == 28
+    # both tied trees match: the lowest key (0) is used, deterministically
+    summ["trees"]["0"]["structure"] = STRUCT
+    assert vm.view_ssm_metrics(summ, make_input({1: 10, 2: 14, 3: 3}))["n_ssm_joint"] == 27
 
 
 def test_top_tree_is_highest_llh():

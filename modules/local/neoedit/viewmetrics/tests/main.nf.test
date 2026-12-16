@@ -115,7 +115,7 @@ nextflow_process {
         when {
             process {
                 """
-                input[0] = [ [ id:'pat__tumA__python' ], file("\${projectDir}/tests/fixtures/multisample/placeholder.maf"), file("\${projectDir}/tests/fixtures/multisample/placeholder.maf") ]
+                input[0] = [ [ id:'pat__tumA__python' ], file("\${projectDir}/tests/python/fixtures/view_ssm/view_a.summ.json"), file("\${projectDir}/tests/python/fixtures/view_ssm/view_a_input.json") ]
                 """
             }
         }

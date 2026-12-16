@@ -45,18 +45,55 @@ def _nodes(tree):
         stack.extend(n.get("children", []))
 
 
+def _key_order(k):
+    return (0, int(k), k) if str(k).lstrip("-").isdigit() else (1, 0, k)
+
+
+def _edges(tree):
+    out = set()
+    stack = [_need(tree, "topology", "input tree")]
+    while stack:
+        n = stack.pop()
+        for c in n.get("children", []):
+            out.add((str(_need(n, "clone_id", "input node")), str(_need(c, "clone_id", "input node"))))
+            stack.append(c)
+    return out
+
+
+def _summ_edges(t):
+    return {(str(p), str(c)) for p, kids in t["structure"].items() for c in kids}
+
+
 def view_ssm_metrics(summ: dict, view_input: dict) -> dict:
     """Metrics of the top tree. Raises on any missing key or clone-set mismatch (never reports 0 for unknown)."""
     trees = _need(summ, "trees", "summ")
     if not trees:
         raise ValueError("summ: no trees")
-    # generate_input keeps trees in descending llh order, so input tree 0 is the top-llh summ tree
-    top_id = sorted(trees, key=lambda t: _need(trees[t], "llh", f"summ tree {t}"), reverse=True)[0]
-    pops = _need(trees[top_id], "populations", f"summ tree {top_id}")
     sample_trees = _need(view_input, "sample_trees", "input")
     if not sample_trees:
         raise ValueError("input: sample_trees is empty")
     tree = sample_trees[0]
+    in_edges = _edges(tree)
+    in_score = tree.get("score")
+    # generate_input.py (neoantigen-utils 1.6.1) builds sample_trees in the order of
+    # select_top_trees (line ~124: sorted by llh, descending, stable), so input tree 0 should be the
+    # top-llh summ tree. That is an ASSUMPTION about another tool, so it is not trusted: among the
+    # summ trees with the maximal llh (ties taken in ascending tree-key order, deterministic) we pick
+    # the first whose parent/child edge set equals the input tree's, and raise if none does.
+    for t in trees:
+        _need(trees[t], "llh", f"summ tree {t}")
+        _need(trees[t], "structure", f"summ tree {t}")
+    best = max(trees[t]["llh"] for t in trees)
+    tied = sorted((t for t in trees if trees[t]["llh"] == best), key=_key_order)
+    top_id = next((t for t in tied if _summ_edges(trees[t]) == in_edges), None)
+    if top_id is None:
+        raise ValueError(
+            f"input tree 0 (edges {sorted(in_edges)}) matches no top-llh summ tree "
+            f"(trees {tied}: {[sorted(_summ_edges(trees[t])) for t in tied]}); "
+            "summ and input are not from the same view or the tree order assumption broke")
+    if in_score is not None and abs(in_score - trees[top_id]["llh"]) > 1e-6:
+        raise ValueError(f"input tree 0 score {in_score} != summ tree {top_id} llh {trees[top_id]['llh']}")
+    pops = _need(trees[top_id], "populations", f"summ tree {top_id}")
     root_id = _need(_need(tree, "topology", "input tree"), "clone_id", "input root")
 
     kept_by_clone = {}
