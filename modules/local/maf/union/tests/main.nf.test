@@ -1,0 +1,179 @@
+nextflow_process {
+
+    name "Test Process PATIENT_UNION_MAF"
+    script "../main.nf"
+    process "PATIENT_UNION_MAF"
+
+    tag "modules"
+    tag "modules_local"
+    tag "maf"
+    tag "maf/union"
+
+    // Fixtures: tests/fixtures/multisample/{s1,s2}.maf. Expected values are computed in the
+    // test directly from the two input MAFs (never from module output). Shared variant
+    // 1:8425918 C>T SNP has t_alt_count 6 in s1 and 7 in s2; the primary (first) must win.
+
+    test("union_two_mafs") {
+
+        // Worst-case staging: both MAFs are literally tumor.maf, from different dirs.
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        // NOTE: committed s1.maf carries literal "" for empty fields (upstream quoting) while
+        // s2.maf was csv-rewritten to truly empty; the union script would (correctly) flag that
+        // as 278 annotation conflicts. The staged copies are normalised ("" -> empty) so this test
+        // exercises the union logic; the committed fixtures are left untouched.
+        def mk = { String src, String name ->
+            def d = java.nio.file.Files.createTempDirectory('um')
+            def lines = new File(fx + "/" + src).readLines().collect { l ->
+                l.startsWith('#') ? l : l.split('\t', -1).collect { it == '""' ? '' : it }.join('\t')
+            }
+            java.nio.file.Files.write(d.resolve(name), (lines.join('\n') + '\n').getBytes('UTF-8'))
+            d.resolve(name).toString()
+        }
+        def m1 = mk('s1.maf', 'tumor.maf'); def m2 = mk('s2.maf', 'tumor.maf')
+
+        when {
+            process {
+                """
+                input[0] = [
+                    [ id:'pat', n_samples:2 ],
+                    [ 'tumA', 'tumB' ],
+                    [ file('${m1}'), file('${m2}') ]
+                ]
+                """
+            }
+        }
+
+        then {
+            // independent expectation from the two input MAFs
+            def keyCols = ['Chromosome', 'Start_Position', 'Reference_Allele', 'Tumor_Seq_Allele2', 'Variant_Type']
+            def load = { String f ->
+                def ls = new File(f).readLines().findAll { !it.startsWith('#') }
+                def h = ls[0].split('\t', -1) as List
+                ls.drop(1).collect { l -> def v = l.split('\t', -1) as List; [h, v].transpose().collectEntries { a, b -> [(a): b] } }
+            }
+            def keyOf = { r -> keyCols.collect { r[it] }.join('|') }
+            def r1 = load("${fx}/s1.maf"); def r2 = load("${fx}/s2.maf")
+            def k1 = r1.collect(keyOf) as Set; def k2 = r2.collect(keyOf) as Set
+            def union = k1 + k2
+            def exp = [
+                n_variants_union          : "${union.size()}",
+                n_variants_per_tumor      : "${k1.size()},${k2.size()}",
+                n_private_per_tumor       : "${(k1 - k2).size()},${(k2 - k1).size()}",
+                n_duplicate_keys_per_tumor: "${r1.size() - k1.size()},${r2.size() - k2.size()}",
+                n_annotation_conflicts    : "0"
+            ]
+
+            def out = path(process.out.maf[0][1]).readLines()
+            def oh = out[0].split('\t', -1) as List
+            def orows = out.drop(1).collect { l -> def v = l.split('\t', -1) as List; [oh, v].transpose().collectEntries { a, b -> [(a): b] } }
+            def byKey = orows.collectEntries { [(keyOf(it)): it] }
+            def shared = '1|8425918|C|T|SNP'
+            def ml = path(process.out.metrics[0][1]).readLines()
+
+            assertAll(
+                { assert process.success },
+                { assert process.out.maf[0][0].id == 'pat' },
+                { assert process.out.maf[0][1].toString().endsWith('pat.union.maf') },
+                { assert process.out.metrics[0][1].toString().endsWith('pat.union_metrics.tsv') },
+                { assert orows.size() == union.size() },
+                { assert byKey.size() == union.size() },
+                { assert orows.every { it['Tumor_Sample_Barcode'] == 'pat' } },
+                // metrics layout: header + 5 rows in fixed order
+                { assert ml[0] == 'metric\tvalue' },
+                { assert ml.drop(1).collect { it.split('\t')[0] } == ['n_variants_union', 'n_variants_per_tumor', 'n_private_per_tumor', 'n_duplicate_keys_per_tumor', 'n_annotation_conflicts'] },
+                { assert ml.drop(1).collectEntries { def f = it.split('\t'); [(f[0]): f[1]] } == exp },
+                // representative row of a shared variant is the primary's (s1: 6, s2: 7)
+                { assert r1.find { keyOf(it) == shared }['t_alt_count'] == '6' },
+                { assert r2.find { keyOf(it) == shared }['t_alt_count'] == '7' },
+                { assert byKey[shared]['t_alt_count'] == '6' }
+            )
+        }
+    }
+
+    test("union_two_mafs - stub") {
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [
+                    [ id:'pat', n_samples:2 ],
+                    [ 'tumA', 'tumB' ],
+                    [ file("${projectDir}/tests/fixtures/multisample/s1.maf", checkIfExists: true),
+                      file("${projectDir}/tests/fixtures/multisample/s2.maf", checkIfExists: true) ]
+                ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert process.out.maf[0][1].toString().endsWith('pat.union.maf') },
+                { assert process.out.metrics[0][1].toString().endsWith('pat.union_metrics.tsv') },
+                { assert path(process.out.metrics[0][1]).readLines()[0] == 'metric\tvalue' }
+            )
+        }
+    }
+
+    test("length mismatch fails early") {
+
+        when {
+            process {
+                """
+                input[0] = [
+                    [ id:'pat', n_samples:2 ],
+                    [ 'tumA' ],
+                    [ file("${projectDir}/tests/fixtures/multisample/s1.maf", checkIfExists: true),
+                      file("${projectDir}/tests/fixtures/multisample/s2.maf", checkIfExists: true) ]
+                ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('differ in length') }
+            )
+        }
+    }
+
+    test("annotation conflict fails") {
+
+        // s2 copy with Hugo_Symbol of the shared variant changed -> hard conflict
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def d = java.nio.file.Files.createTempDirectory('umc')
+        def ls = new File(fx + '/s2.maf').readLines()
+        def h = ls.find { !it.startsWith('#') }.split('\t', -1) as List
+        def hi = h.indexOf('Hugo_Symbol'); def ci = h.indexOf('Start_Position')
+        def mod = ls.collect { l ->
+            def f = l.split('\t', -1) as List
+            if (!l.startsWith('#') && f[ci] == '8425918' && f[hi] != 'Hugo_Symbol') { f[hi] = 'CONFLICTGENE' }
+            f.join('\t')
+        }
+        def bad = d.resolve('s2_conflict.maf')
+        java.nio.file.Files.write(bad, (mod.join('\n') + '\n').getBytes('UTF-8'))
+
+        when {
+            process {
+                """
+                input[0] = [
+                    [ id:'pat', n_samples:2 ],
+                    [ 'tumA', 'tumB' ],
+                    [ file("${projectDir}/tests/fixtures/multisample/s1.maf", checkIfExists: true),
+                      file('${bad}') ]
+                ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('annotation conflicts') }
+            )
+        }
+    }
+}

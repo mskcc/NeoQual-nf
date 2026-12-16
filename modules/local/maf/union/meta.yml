@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "patient_union_maf"
+description: >
+  Union of one patient's per-tumor MAFs (bin/union_maf.py). Variants are keyed on
+  Chromosome, Start_Position, Reference_Allele, Tumor_Seq_Allele2, Variant_Type; the primary
+  (first) tumor's row represents shared variants and Tumor_Sample_Barcode is rewritten to the
+  patient id. Annotation disagreement between tumors for the same variant fails the task
+  (metrics are still written). The script is stdlib-only python3; python3 availability in the
+  neoantigen-utils-base:1.6.1 container was checked locally (see task report) but is otherwise
+  assumed.
+keywords:
+  - maf
+  - multisample
+  - union
+tools:
+  - "union_maf":
+      description: "per-patient MAF union (bin/union_maf.py)"
+      homepage: "https://github.com/mskcc-omics-workflows/neoantigen-nf"
+      identifier: ""
+input:
+  - - pmeta:
+        type: map
+        description: Groovy Map with patient id, e.g. `[ id:'pat', n_samples:2 ]`
+    - sample_ids:
+        type: list
+        description: |
+          Sample ids, one per tumor, in rank order (primary first). sample_ids and mafs are
+          parallel lists built from one rank-sorted stream. Length mismatch fails early.
+    - mafs:
+        type: file
+        description: one MAF per tumor in rank order (staged as maf<k>/, so equal basenames are fine)
+        pattern: "*.maf"
+output:
+  - maf:
+      - pmeta:
+          type: map
+          description: Groovy Map as in input
+      - "*.union.maf":
+          type: file
+          description: union MAF, one row per distinct variant, primary's row as representative
+          pattern: "*.union.maf"
+  - metrics:
+      - pmeta:
+          type: map
+          description: Groovy Map as in input
+      - "*.union_metrics.tsv":
+          type: file
+          description: "`metric<TAB>value`; rows n_variants_union, n_variants_per_tumor, n_private_per_tumor, n_duplicate_keys_per_tumor, n_annotation_conflicts (per-tumor values comma-joined in rank order)"
+          pattern: "*.union_metrics.tsv"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"
