@@ -15,19 +15,25 @@ process NEOEDIT_PERTUMORCOUNTS {
     // tumor_ids, and the MAFs must be the per-tumor MAFs AFTER MAF_NORMALISECHROM, i.e. the same
     // spelling the union MAF was built from -- otherwise every neoantigen is unresolvable and the
     // task fails rather than reporting 0.
-    // Inputs are staged under subdirectories and the outputs are `<prefix>.*` in the task dir, so
-    // no output path can resolve to an input symlink (the union table is `<id>_neoantigens.tsv`,
-    // the output `<id>.neoantigens.tsv`).
+    // Outputs: `<prefix>_neoantigens.tsv` (Option B, convertannotjson columns, filtered rows),
+    // `<prefix>.annotated.json` + `<prefix>.input.json` (the view's JSONs restricted to this tumor:
+    // what neoantigen-utils' cbioportal_export takes as annotated_json / tree_json -- tree fields
+    // untouched, per-node neoantigen_load_called/NA_Mut_called appended), `<prefix>.per_tumor_counts.tsv`
+    // and `<prefix>.clone_called_counts.tsv` (no frequency columns: X/x live in the annotated JSON).
+    // Inputs are staged under subdirectories and the outputs are written in the task dir, so no
+    // output path can resolve to an input symlink (the union table is also `<id>_neoantigens.tsv`).
     input:
     tuple val(meta), val(tumor_ids), path(tumor_mafs, stageAs: 'maf?/*'),
           path(neoantigens_tsv, stageAs: 'tsv/*'), path(view_input, stageAs: 'json/*'),
           path(annotated_json, stageAs: 'json_annot/*')
 
     output:
-    tuple val(meta), path("*.neoantigens.tsv")      , emit: neoantigens
-    tuple val(meta), path("*.per_tumor_counts.tsv") , emit: counts
-    tuple val(meta), path("*.tree_nodes.tsv")       , emit: tree_nodes
-    path "versions.yml"                             , emit: versions
+    tuple val(meta), path("*_neoantigens.tsv")        , emit: neoantigens
+    tuple val(meta), path("*.annotated.json")         , emit: annotated_json
+    tuple val(meta), path("*.input.json")             , emit: tree_json
+    tuple val(meta), path("*.per_tumor_counts.tsv")   , emit: counts
+    tuple val(meta), path("*.clone_called_counts.tsv"), emit: clone_counts
+    path "versions.yml"                               , emit: versions
 
     when:
     task.ext.when == null || task.ext.when
@@ -63,16 +69,17 @@ process NEOEDIT_PERTUMORCOUNTS {
 	END_VERSIONS
     """
 
-    // The stub cannot compute anything (the stubbed upstream JSONs are empty), so it writes the
-    // real column layouts with one plausible row each, so downstream column plumbing and the
-    // collectFile header are exercised with real numbers rather than NA.
+    // Stub: the real column layouts; every count is NA and the view is tagged STUB, so a stub row
+    // can never be mistaken for a computed one.
     stub:
     def prefix = task.ext.prefix ?: "${meta.id}"
     def tumor = meta.sample_id ?: meta.id
     """
-    printf 'id\\tmutation_id\\tGene\\tHLA_gene_id\\tsequence\\tWT_sequence\\tmutated_position\\tKd\\tKdWT\\tR\\tlogC\\tlogA\\tquality\\tNMD\\tgit_branch\\n' > ${prefix}.neoantigens.tsv
-    printf 'view\\ttumor\\tn_variants_union\\tn_variants_called_in_tumor\\tn_variants_private_to_tumor\\tn_neoantigens_union\\tn_neoantigens_called_in_tumor\\tn_mut_with_neoantigen_called_in_tumor\\n%s\\t%s\\t27\\t24\\t3\\t27\\t24\\t24\\n' '${prefix}' '${tumor}' > ${prefix}.per_tumor_counts.tsv
-    printf 'sample_id\\ttree_idx\\tclone_id\\tparent\\tX\\tx\\tTMB\\tneoantigen_load\\tNA_Mut\\tF_I\\tF_P\\tneoantigen_load_called\\tNA_Mut_called\\n%s\\t1\\t0\\t-1\\t1.0\\t0.0\\t0\\t0\\t0\\t0.0\\t0\\t0\\t0\\n' '${tumor}' > ${prefix}.tree_nodes.tsv
+    printf 'id\\tmutation_id\\tGene\\tHLA_gene_id\\tsequence\\tWT_sequence\\tmutated_position\\tKd\\tKdWT\\tR\\tlogC\\tlogA\\tquality\\tNMD\\tgit_branch' > ${prefix}_neoantigens.tsv
+    printf 'view\\ttumor\\tn_variants_union\\tn_variants_called_in_tumor\\tn_variants_private_to_tumor\\tn_missense_called_in_tumor\\tn_neoantigens_union\\tn_neoantigens_called_in_tumor\\tn_neoantigens_eligible_called_in_tumor\\tn_mut_with_neoantigen_called_in_tumor\\tn_mutations_removed\\tn_neoantigens_removed\\nSTUB_%s\\t%s\\tNA\\tNA\\tNA\\tNA\\tNA\\tNA\\tNA\\tNA\\tNA\\tNA\\n' '${prefix}' '${tumor}' > ${prefix}.per_tumor_counts.tsv
+    printf 'tree_rank\\ttree_key\\tscore\\tclone_id\\tneoantigen_load\\tNA_Mut\\tneoantigen_load_called\\tNA_Mut_called\\n' > ${prefix}.clone_called_counts.tsv
+    echo '{}' > ${prefix}.annotated.json
+    echo '{}' > ${prefix}.input.json
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":

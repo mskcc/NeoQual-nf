@@ -10,7 +10,7 @@ nextflow_process {
     tag "neoedit/presencematrix"
 
     // Fixtures as in neoedit/pertumorcounts: 27 union neoantigens over 2 tumors, 3 private each,
-    // so 21 are shared. Real runs (stdlib python3 from bin/ on PATH).
+    // so 21 are shared; t3.maf (20 of the union's rows) adds a third tumor. Real runs (stdlib python3 from bin/ on PATH).
 
     test("27 rows, a column per tumor, n_tumors in {1,2}") {
 
@@ -41,14 +41,38 @@ nextflow_process {
         }
     }
 
+    test("three tumors: a column each, n_tumors 3/2/1 = 17/7/3") {
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat3' ],
+                    [ 't1', 't2', 't3' ],
+                    [ file("\${projectDir}/tests/python/fixtures/per_tumor/t1.maf"),
+                      file("\${projectDir}/tests/python/fixtures/per_tumor/t2.maf"),
+                      file("\${projectDir}/tests/python/fixtures/per_tumor/t3.maf") ],
+                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_neoantigens.tsv") ]
+                """
+            }
+        }
+
+        then {
+            def lines = path(process.out.presence[0][1]).readLines()
+            def rows = lines[1..-1].collect { it.split('\t').toList() }
+            assertAll(
+                { assert process.success },
+                { assert lines[0] == 'id\tmutation_id\tGene\tHLA_gene_id\tsequence\tt1\tt2\tt3\tn_tumors' },
+                { assert rows.size() == 27 },
+                { assert rows.count { it[8] == '3' } == 17 },
+                { assert rows.count { it[8] == '2' } == 7 },
+                { assert rows.count { it[8] == '1' } == 3 },
+                { assert rows.every { it[8].toInteger() == it[5..7].count { f -> f == 'TRUE' } } }
+            )
+        }
+    }
+
     test("a header-only tumor MAF fails the task") {
 
-        setup {
-            """
-            mkdir -p ${outputDir}/empty
-            head -2 ${projectDir}/tests/python/fixtures/per_tumor/t2.maf > ${outputDir}/empty/t2.maf
-            """
-        }
 
         when {
             process {
@@ -56,14 +80,18 @@ nextflow_process {
                 input[0] = [ [ id:'pat' ],
                     [ 't1', 't2' ],
                     [ file("\${projectDir}/tests/python/fixtures/per_tumor/t1.maf"),
-                      file("\${outputDir}/empty/t2.maf") ],
+                      file("\${projectDir}/tests/python/fixtures/per_tumor/header_only.maf") ],
                     file("\${projectDir}/tests/python/fixtures/per_tumor/union_neoantigens.tsv") ]
                 """
             }
         }
 
         then {
-            assert process.failed
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport =~ /Command exit status:\s*2/ },
+                { assert process.errorReport.contains('no data rows (header only)') }
+            )
         }
     }
 

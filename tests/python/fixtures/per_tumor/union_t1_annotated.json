@@ -16,9 +16,9 @@
         "new_x": 0.0,
         "TMB": 24,
         "F_P": 0,
-        "neoantigen_load": 24,
-        "NA_Mut": 24,
-        "F_I": -1.0
+        "neoantigen_load": 22,
+        "NA_Mut": 22,
+        "F_I": -0.333333
        },
        {
         "clone_id": 3,
@@ -28,9 +28,9 @@
         "new_x": 0.0,
         "TMB": 13,
         "F_P": 0,
-        "neoantigen_load": 13,
-        "NA_Mut": 13,
-        "F_I": -1.0
+        "neoantigen_load": 11,
+        "NA_Mut": 11,
+        "F_I": -0.333333
        }
       ],
       "X": 1.0,
@@ -38,9 +38,9 @@
       "new_x": 0.0,
       "TMB": 10,
       "F_P": 0,
-      "neoantigen_load": 10,
-      "NA_Mut": 10,
-      "F_I": -1.0
+      "neoantigen_load": 8,
+      "NA_Mut": 8,
+      "F_I": -0.333333
      }
     ],
     "X": 1.0,
@@ -69,9 +69,9 @@
         "new_x": 0.0,
         "TMB": 24,
         "F_P": 0,
-        "neoantigen_load": 24,
-        "NA_Mut": 24,
-        "F_I": -1.0
+        "neoantigen_load": 22,
+        "NA_Mut": 22,
+        "F_I": -0.333333
        },
        {
         "clone_id": 3,
@@ -81,9 +81,9 @@
         "new_x": 0.0,
         "TMB": 13,
         "F_P": 0,
-        "neoantigen_load": 13,
-        "NA_Mut": 13,
-        "F_I": -1.0
+        "neoantigen_load": 11,
+        "NA_Mut": 11,
+        "F_I": -0.333333
        }
       ],
       "X": 1.0,
@@ -91,9 +91,9 @@
       "new_x": 0.0,
       "TMB": 10,
       "F_P": 0,
-      "neoantigen_load": 10,
-      "NA_Mut": 10,
-      "F_I": -1.0
+      "neoantigen_load": 8,
+      "NA_Mut": 8,
+      "F_I": -0.333333
      }
     ],
     "X": 1.0,
@@ -122,9 +122,9 @@
         "new_x": 0.0,
         "TMB": 24,
         "F_P": 0,
-        "neoantigen_load": 24,
-        "NA_Mut": 24,
-        "F_I": -1.0
+        "neoantigen_load": 22,
+        "NA_Mut": 22,
+        "F_I": -0.333333
        },
        {
         "clone_id": 3,
@@ -134,9 +134,9 @@
         "new_x": 0.0,
         "TMB": 13,
         "F_P": 0,
-        "neoantigen_load": 13,
-        "NA_Mut": 13,
-        "F_I": -1.0
+        "neoantigen_load": 11,
+        "NA_Mut": 11,
+        "F_I": -0.333333
        }
       ],
       "X": 1.0,
@@ -144,9 +144,9 @@
       "new_x": 0.0,
       "TMB": 10,
       "F_P": 0,
-      "neoantigen_load": 10,
-      "NA_Mut": 10,
-      "F_I": -1.0
+      "neoantigen_load": 8,
+      "NA_Mut": 8,
+      "F_I": -0.333333
      }
     ],
     "X": 1.0,
@@ -318,14 +318,14 @@
    "sequence": "AVAAAAAAA",
    "WT_sequence": "AAAAAAAAA",
    "mutated_position": 2,
-   "Kd": 100.0,
+   "Kd": 900.0,
    "KdWT": 2000.0,
    "NMD": "False",
    "R": 1.0,
    "logC": -0.1,
    "logA": 0.2,
    "quality": 1.0,
-   "is_eligible_fitness": true
+   "is_eligible_fitness": false
   },
   {
    "id": "1KBJ_MT_M_9_0_A0201",
@@ -335,14 +335,14 @@
    "sequence": "AVAAAAAAA",
    "WT_sequence": "AAAAAAAAA",
    "mutated_position": 2,
-   "Kd": 100.0,
+   "Kd": 900.0,
    "KdWT": 2000.0,
    "NMD": "False",
    "R": 1.0,
    "logC": -0.2,
    "logA": 0.4,
    "quality": 0.5,
-   "is_eligible_fitness": true
+   "is_eligible_fitness": false
   },
   {
    "id": "1KCS_MT_M_9_0_A0201",

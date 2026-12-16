@@ -3,35 +3,46 @@
 
 In patient-level mode generate_input runs on the patient's UNION MAF, so one view's
 `neoantigens[]` is the patient's union, not that tumor's count. This post-step gives each
-tumor the file it would get in a sample-level run: the same columns, holding only the
-neoantigens whose variant that tumor CALLED -- called meaning the variant is a row in that
-tumor's own (already FILTER-ed) MAF. A variant filtered in one tumor and called in a later one
-counts only where it appears; that gap is accepted (design note §1.4, John 2026-12-16).
+tumor what it would get in a sample-level run, restricted to what that tumor CALLED -- called
+meaning the variant is a row in that tumor's own (already FILTER-ed) MAF. A variant filtered in
+one tumor and called in a later one counts only where it appears; that gap is accepted (design
+note §1.4, John 2026-12-16).
 
-Outputs, per view:
-  <prefix>.neoantigens.tsv      convertannotjson.py 1.1 columns, filtered rows, nothing appended
-  <prefix>.per_tumor_counts.tsv one row: the six union/called/private counts
-  <prefix>.tree_nodes.tsv       sample_id tree_idx clone_id parent X x TMB neoantigen_load NA_Mut
-                                F_I F_P, then neoantigen_load_called NA_Mut_called APPENDED LAST
+Outputs, per view (<prefix> = the view id):
+  <prefix>_neoantigens.tsv        convertannotjson.py 1.1 columns, filtered rows, nothing appended
+  <prefix>.annotated.json         the view's annotated JSON with neoantigens[] and mutations[]
+                                  filtered to the tumor; every tree field untouched; per node
+                                  `neoantigen_load_called`, `NA_Mut_called` appended. This is what
+                                  neoantigen-utils' cbioportal_export reads as `annotated_json`.
+  <prefix>.input.json             the view's *_input.json with mutations[], neoantigens[] and each
+                                  clone's clone_mutations filtered to the tumor: the exporter's
+                                  `tree_json` (it builds mutation->clone rows from it).
+  <prefix>.per_tumor_counts.tsv   one row of counts
+  <prefix>.clone_called_counts.tsv one row per (tree, clone): tree_rank tree_key score clone_id
+                                  neoantigen_load NA_Mut neoantigen_load_called NA_Mut_called.
+                                  No frequency columns: X/x come from the annotated JSON (the
+                                  exporter recomputes x as exclusive prevalence).
 
-`neoantigen_load` and `NA_Mut` keep their name, position and clone-intrinsic meaning: they are
-properties of the clone and are identical across a patient's views. Only the appended `_called`
-columns are per tumor. Nothing here feeds back into TMB/F_I/F_P.
+`TMB`, `neoantigen_load`, `NA_Mut`, `F_I`, `F_P`, `X`, `x`, `score`, `Effective_N` are clone- or
+patient-level and are never changed. Only `neoantigen_load` and `NA_Mut` get a `_called`
+counterpart; TMB has none (a per-tumor missense count is `n_missense_called_in_tumor`).
 
 Two id spellings, both built per tumor and each matched against its own field (1.6.1 keeps the
 `chrom_pos_dict` KEY, which `neoantigens[].mutation_id` carries, and its `["id"]`, which
-`mutations[].id` and `clone_mutations` carry; for DEL they differ by one -- the off-by-one fixed
-upstream in 1.6.2 by a3f0c93):
+`mutations[].id` and `clone_mutations` carry; for DEL they differ by one -- fixed upstream in
+1.6.2 by a3f0c93, after which both are the canonical spelling):
 
   mutation_ids    SNP/DNP/TNP {chrom}_{start}_{ref}_{alt} | INS {chrom}_{start}_I_{alt}
                   | DEL {chrom}_{start}_{ref}_D
-  neoantigen_keys the same, except DEL {chrom}_{start-1}_{ref}_D
+  neoantigen_keys the same, except DEL {chrom}_{start-1}_{ref}_D   (1.6.1)
 
 It RAISES, never reports a plausible 0, on: a header-only MAF, a tumor key absent from the
-supplied MAFs, a neoantigen whose mutation id is in no tumor's MAF, a TSV id that is not
-resolvable, and duplicate ids. stdlib only (container neoantigen-utils-base:1.6.1).
+supplied MAFs, a neoantigen whose mutation id is in no tumor's MAF (naming the 1.6.1/1.6.2 DEL
+spelling when that is the cause), a TSV that is not the annotated JSON's view, and duplicate ids.
+stdlib only (container neoantigen-utils-base:1.6.1).
 """
 import argparse
+import copy
 import json
 import sys
 
@@ -47,14 +58,14 @@ NEOANTIGEN_TSV_COLUMNS = [
 ]
 COUNT_COLUMNS = [
     "view", "tumor", "n_variants_union", "n_variants_called_in_tumor",
-    "n_variants_private_to_tumor", "n_neoantigens_union", "n_neoantigens_called_in_tumor",
-    "n_mut_with_neoantigen_called_in_tumor",
+    "n_variants_private_to_tumor", "n_missense_called_in_tumor", "n_neoantigens_union",
+    "n_neoantigens_called_in_tumor", "n_neoantigens_eligible_called_in_tumor",
+    "n_mut_with_neoantigen_called_in_tumor", "n_mutations_removed", "n_neoantigens_removed",
 ]
-TREE_NODE_COLUMNS = [
-    "sample_id", "tree_idx", "clone_id", "parent", "X", "x", "TMB", "neoantigen_load", "NA_Mut",
-    "F_I", "F_P", "neoantigen_load_called", "NA_Mut_called",
+CLONE_COLUMNS = [
+    "tree_rank", "tree_key", "score", "clone_id", "neoantigen_load", "NA_Mut",
+    "neoantigen_load_called", "NA_Mut_called",
 ]
-PRESENCE_FIXED_COLUMNS = ["id", "mutation_id", "Gene", "HLA_gene_id", "sequence"]
 
 
 # --- MAF -> the two id sets ---------------------------------------------------------------------
@@ -95,10 +106,8 @@ def _clean(value):
 def called_ids(maf_path):
     """Return {'mutation_ids': set, 'neoantigen_keys': set} for one tumor's own MAF.
 
-    Both spellings of every variant generate_input would emit. Raises on a header-only MAF, a
-    missing required column, an unparseable position and a duplicated variant (a duplicate would
-    make generate_input emit the mutation twice, so it is an input error, not something to
-    silently collapse).
+    Raises on a header-only MAF, a missing required column, an unparseable position and a
+    duplicated variant (generate_input would emit it twice, so it is an input error).
     """
     mutation_ids, neoantigen_keys, seen = set(), set(), {}
     for i, row in enumerate(_read_maf(maf_path)):
@@ -137,19 +146,23 @@ def called_ids(maf_path):
     return {"mutation_ids": mutation_ids, "neoantigen_keys": neoantigen_keys}
 
 
-def called_by_tumor_from_specs(specs):
-    """`['t1=a.maf', 't2=b.maf']` -> {'t1': called_ids(a.maf), ...}. Raises on a repeated key."""
+def parse_specs(specs, flag):
+    """`['t1=a', 't2=b']` -> {'t1': 'a', 't2': 'b'}. Raises on a malformed or repeated key."""
     out = {}
     for spec in specs:
         if "=" not in spec:
-            raise ValueError(f"--all-tumors-mafs entry {spec!r} is not <tumor>=<path>")
+            raise ValueError(f"{flag} entry {spec!r} is not <tumor>=<path>")
         tumor, path = spec.split("=", 1)
         if tumor in out:
-            raise ValueError(f"tumor {tumor} given more than once in --all-tumors-mafs")
-        out[tumor] = called_ids(path)
+            raise ValueError(f"tumor {tumor} given more than once in {flag}")
+        out[tumor] = path
     if not out:
-        raise ValueError("--all-tumors-mafs is empty")
+        raise ValueError(f"{flag} is empty")
     return out
+
+
+def called_by_tumor_from_specs(specs):
+    return {t: called_ids(p) for t, p in parse_specs(specs, "--all-tumors-mafs").items()}
 
 
 def _require_tumor(tumor, called_by_tumor):
@@ -161,14 +174,39 @@ def _require_tumor(tumor, called_by_tumor):
     return called_by_tumor[tumor]
 
 
+def check_mutation_ids_resolvable(neo_mutation_ids, called_by_tumor, where):
+    """Every neoantigen mutation id must be called by >= 1 tumor, in the 1.6.1 key spelling.
+
+    When the unresolved ids are DELs that match the canonical `mutations[].id` spelling instead,
+    the artifacts came from neoantigen-utils >= 1.6.2 (a3f0c93) and the error says so.
+    """
+    keys, canonical = set(), set()
+    for called in called_by_tumor.values():
+        keys |= called["neoantigen_keys"]
+        canonical |= called["mutation_ids"]
+    orphans = sorted({m for m in neo_mutation_ids if m not in keys})
+    if not orphans:
+        return
+    other_spelling = [m for m in orphans if m.endswith("_D") and m in canonical]
+    if len(other_spelling) == len(orphans):
+        raise ValueError(
+            f"{where}: {len(orphans)} DEL neoantigen mutation id(s) use the canonical "
+            "{chrom}_{start}_{ref}_D spelling of neoantigen-utils >= 1.6.2, but this step "
+            "implements 1.6.1's {chrom}_{start-1}_{ref}_D (the pinned "
+            f"neoantigen-utils-base:1.6.1). Mixed versions? e.g. {orphans[:3]}"
+        )
+    raise ValueError(
+        f"{where}: {len(orphans)} neoantigen mutation id(s) are in no tumor's MAF, so the union "
+        f"lost a variant or the MAFs are not the ones it was built from: {orphans[:5]}"
+        + (f" ({len(other_spelling)} of them are DELs in the >= 1.6.2 spelling)"
+           if other_spelling else "")
+    )
+
+
 # --- the neoantigen TSV ---------------------------------------------------------------------------
 
 def read_neoantigens_tsv(path):
-    """Return (header, rows). Rows are dicts over the header's first len(row) columns.
-
-    convertannotjson writes one field fewer than its header (no `git_branch` value), so rows are
-    zipped against the header prefix rather than required to match its width.
-    """
+    """Return (header, rows); rows are zipped against the header prefix (convertannotjson quirk)."""
     with open(path) as fh:
         lines = [ln.rstrip("\r\n") for ln in fh if ln.strip()]
     if not lines:
@@ -207,17 +245,9 @@ def write_neoantigens_tsv(path, header, rows):
 
 
 def check_resolvable(tsv_in, called_by_tumor):
-    """Every TSV row's mutation_id must be called by at least one of the patient's tumors."""
+    """The TSV's rows, after checking every mutation_id is called by some tumor."""
     _, rows = read_neoantigens_tsv(tsv_in)
-    known = set()
-    for called in called_by_tumor.values():
-        known |= called["neoantigen_keys"]
-    orphans = sorted({r["mutation_id"] for r in rows if r["mutation_id"] not in known})
-    if orphans:
-        raise ValueError(
-            f"{len(orphans)} neoantigen mutation id(s) are in no tumor's MAF, so the union lost a "
-            f"variant or the MAFs are not the ones it was built from: {orphans[:5]}"
-        )
+    check_mutation_ids_resolvable([r["mutation_id"] for r in rows], called_by_tumor, str(tsv_in))
     return rows
 
 
@@ -229,116 +259,43 @@ def filter_neoantigens_tsv(tsv_in, called, out):
     return {"n_in": len(rows), "n_out": len(keep)}
 
 
-def presence_matrix(tsvs_by_tumor_or_union_tsv, called_by_tumor):
-    """One row per neoantigen of the patient, a TRUE/FALSE column per tumor, and n_tumors.
+# --- JSONs ----------------------------------------------------------------------------------------
 
-    Accepts the union TSV (a path) or a {tumor: per-tumor TSV path} mapping, in which case the
-    union is their id union and every tumor's rows must agree on the fixed columns.
-    """
-    tumors = sorted(called_by_tumor)
-    if isinstance(tsvs_by_tumor_or_union_tsv, dict):
-        unknown = sorted(set(tsvs_by_tumor_or_union_tsv) - set(called_by_tumor))
-        if unknown:
-            raise ValueError(f"TSV given for tumor(s) not among the supplied tumors: {unknown}")
-        merged = {}
-        for tumor in sorted(tsvs_by_tumor_or_union_tsv):
-            for row in read_neoantigens_tsv(tsvs_by_tumor_or_union_tsv[tumor])[1]:
-                fixed = {k: row.get(k, "") for k in PRESENCE_FIXED_COLUMNS}
-                if row["id"] in merged and merged[row["id"]] != fixed:
-                    raise ValueError(
-                        f"neoantigen {row['id']} differs between tumors' TSVs: "
-                        f"{merged[row['id']]} vs {fixed}"
-                    )
-                merged[row["id"]] = fixed
-        rows = [merged[i] for i in sorted(merged)]
-    else:
-        rows = [
-            {k: r.get(k, "") for k in PRESENCE_FIXED_COLUMNS}
-            for r in check_resolvable(tsvs_by_tumor_or_union_tsv, called_by_tumor)
-        ]
-
-    out = []
-    for row in rows:
-        flags = {
-            t: "TRUE" if row["mutation_id"] in called_by_tumor[t]["neoantigen_keys"] else "FALSE"
-            for t in tumors
-        }
-        n_tumors = sum(1 for t in tumors if flags[t] == "TRUE")
-        if n_tumors == 0:
-            raise ValueError(
-                f"neoantigen {row['id']} ({row['mutation_id']}) is called in no tumor -- the "
-                "union holds a variant no tumor's MAF has"
-            )
-        entry = dict(row)
-        entry.update(flags)
-        entry["n_tumors"] = n_tumors
-        out.append(entry)
-    return out
-
-
-# --- counts ---------------------------------------------------------------------------------------
-
-def _load_json(path):
-    with open(path) as fh:
+def _load_json(obj):
+    if isinstance(obj, dict):
+        return obj
+    with open(obj) as fh:
         return json.load(fh)
 
 
-def per_tumor_counts(tumor, called_by_tumor, input_json, neoantigens_tsv, view=""):
-    """The six per-(view, tumor) counts. `input_json` is the view's *_input.json or its dict."""
-    called = _require_tumor(tumor, called_by_tumor)
-    data = input_json if isinstance(input_json, dict) else _load_json(input_json)
-    mutations = data.get("mutations")
-    if not mutations:
-        raise ValueError(f"{input_json}: mutations[] is missing or empty")
-    rows = check_resolvable(neoantigens_tsv, called_by_tumor)
+def _neoantigen_ids(doc, where):
+    ids = [n["id"] for n in doc.get("neoantigens", [])]
+    if len(ids) != len(set(ids)):
+        raise ValueError(f"{where}: duplicate neoantigens[] ids")
+    return ids
 
-    others = set()
-    for other, other_called in called_by_tumor.items():
-        if other != tumor:
-            others |= other_called["mutation_ids"]
-    union_ids = {m["id"] for m in mutations}
-    absent = sorted(called["mutation_ids"] - union_ids)
-    if absent:
+
+def check_tsv_matches_annotated(tsv_in, annotated_json):
+    """The TSV must be convertannotjson of THIS annotated JSON: identical neoantigen id sets."""
+    tsv_ids = {r["id"] for r in read_neoantigens_tsv(tsv_in)[1]}
+    json_ids = set(_neoantigen_ids(_load_json(annotated_json), "annotated JSON"))
+    if tsv_ids != json_ids:
         raise ValueError(
-            f"{len(absent)} variant(s) of tumor {tumor} are absent from the view's mutations[], "
-            f"so the union MAF lost them: {absent[:5]}"
+            f"{tsv_in} and the annotated JSON are not one view: {len(tsv_ids - json_ids)} TSV "
+            f"ids not in the JSON, {len(json_ids - tsv_ids)} JSON ids not in the TSV"
         )
 
-    called_mutations = [m for m in mutations if m["id"] in called["mutation_ids"]]
-    if not called_mutations:
-        raise ValueError(
-            f"tumor {tumor}: none of its {len(called['mutation_ids'])} variants matched the "
-            "view's mutations[] -- refusing to report 0 called"
-        )
-    called_rows = [r for r in rows if r["mutation_id"] in called["neoantigen_keys"]]
-    return {
-        "view": view,
-        "tumor": tumor,
-        "n_variants_union": len(mutations),
-        "n_variants_called_in_tumor": len(called_mutations),
-        "n_variants_private_to_tumor": sum(
-            1 for m in called_mutations if m["id"] not in others
-        ),
-        "n_neoantigens_union": len(rows),
-        "n_neoantigens_called_in_tumor": len(called_rows),
-        "n_mut_with_neoantigen_called_in_tumor": len({r["mutation_id"] for r in called_rows}),
-    }
 
-
-# --- tree nodes -------------------------------------------------------------------------------------
-
-def _walk(topology, parent=-1):
-    """(node, parent clone id) for every node, root first."""
-    stack = [(topology, parent)]
+def _walk(topology):
+    stack = [topology]
     while stack:
-        node, par = stack.pop()
-        yield node, par
-        for child in node.get("children", []):
-            stack.append((child, node["clone_id"]))
+        node = stack.pop()
+        yield node
+        stack.extend(node.get("children", []))
 
 
-def _clone_mutations(input_tree):
-    """{clone_id: all_mutations} for one *_input.json tree, as compute_fitness builds it."""
+def _all_mutations(input_tree):
+    """{clone_id: all_mutations} for one *_input.json tree, as compute_fitness:34-43 builds it."""
     out = {}
     stack = [(input_tree["topology"], [])]
     while stack:
@@ -350,94 +307,163 @@ def _clone_mutations(input_tree):
     return out
 
 
-def tree_nodes_rows(input_json, annotated_json, called, sample_id):
-    """(columns, rows) for `<prefix>.tree_nodes.tsv`, one row per (tree, clone).
-
-    `clone_mutations` lives only in the *_input.json (compute_fitness deletes it, along with
-    `all_mutations` and the per-clone neoantigen id list); the per-neoantigen `quality` and
-    `is_eligible_fitness` live only in the annotated JSON. Both files of the SAME view are
-    required, and the reconstruction is checked against the annotated JSON's own
-    `neoantigen_load`/`NA_Mut` -- a mismatch means the two files are not one view's pair.
-
-    `mut2neo` is keyed on the RAW `neoantigens[].mutation_id`, exactly as compute_fitness:370
-    keys it, so the `_called` columns are the per-tumor restriction of the same quantity (and
-    inherit 1.6.1's DEL off-by-one rather than silently diverging from `neoantigen_load`).
-    """
-    data = input_json if isinstance(input_json, dict) else _load_json(input_json)
-    annotated = annotated_json if isinstance(annotated_json, dict) else _load_json(annotated_json)
-    if len(data["sample_trees"]) != len(annotated["sample_trees"]):
-        raise ValueError(
-            f"{input_json} has {len(data['sample_trees'])} trees but {annotated_json} has "
-            f"{len(annotated['sample_trees'])}: not the same view"
-        )
-
-    mut2neo, mut2neo_called = {}, {}
+def _mut2neo(annotated, called):
+    """(all eligible, eligible and called) neoantigen ids per RAW mutation_id."""
+    everything, mine = {}, {}
     for neo in annotated.get("neoantigens", []):
         if "is_eligible_fitness" not in neo:
-            raise ValueError(
-                f"{annotated_json}: neoantigen {neo.get('id')} has no is_eligible_fitness -- this "
-                "is not a compute_fitness output"
-            )
-        if not neo["is_eligible_fitness"]:
-            continue
-        mut2neo.setdefault(neo["mutation_id"], []).append(neo["id"])
-        if neo["mutation_id"] in called["neoantigen_keys"]:
-            mut2neo_called.setdefault(neo["mutation_id"], []).append(neo["id"])
+            raise ValueError(f"neoantigen {neo.get('id')} has no is_eligible_fitness -- the "
+                             "annotated JSON is not a compute_fitness output")
+        if neo["is_eligible_fitness"]:
+            everything.setdefault(neo["mutation_id"], []).append(neo["id"])
+            if neo["mutation_id"] in called["neoantigen_keys"]:
+                mine.setdefault(neo["mutation_id"], []).append(neo["id"])
+    return everything, mine
 
+
+def clone_called_counts(input_json, annotated_json, called):
+    """One row per (tree, clone) in CLONE_COLUMNS, best tree first.
+
+    `clone_mutations` lives only in the *_input.json; `is_eligible_fitness` only in the annotated
+    JSON. `mut2neo` is keyed on the RAW `neoantigens[].mutation_id`, as compute_fitness:370 keys
+    it, so `_called` is the per-tumor restriction of the same quantity. The rebuilt
+    neoantigen_load/NA_Mut are checked against the annotated JSON's own: a mismatch means the two
+    files are not one view's pair. tree_rank orders by score descending, ties by tree_key (the
+    0-based position in sample_trees) -- the order cbioportal_flatten.select_top_trees uses.
+    """
+    data, annotated = _load_json(input_json), _load_json(annotated_json)
+    if len(data["sample_trees"]) != len(annotated["sample_trees"]):
+        raise ValueError(
+            f"*_input.json has {len(data['sample_trees'])} trees but the annotated JSON has "
+            f"{len(annotated['sample_trees'])}: not the same view"
+        )
+    mut2neo, mut2neo_called = _mut2neo(annotated, called)
+    ann_trees = annotated["sample_trees"]
+    order = sorted(range(len(ann_trees)), key=lambda k: (-ann_trees[k]["score"], k))
     rows = []
-    for tree_idx, (in_tree, ann_tree) in enumerate(
-        zip(data["sample_trees"], annotated["sample_trees"]), start=1
-    ):
-        all_mutations = _clone_mutations(in_tree)
-        for node, parent in _walk(ann_tree["topology"]):
+    for rank, key in enumerate(order, start=1):
+        in_tree, ann_tree = data["sample_trees"][key], ann_trees[key]
+        if in_tree.get("score") != ann_tree["score"]:
+            raise ValueError(f"tree {key}: score differs between the two JSONs: not the same view")
+        all_mutations = _all_mutations(in_tree)
+        for node in sorted(_walk(ann_tree["topology"]), key=lambda n: n["clone_id"]):
             clone_id = node["clone_id"]
             if clone_id not in all_mutations:
-                raise ValueError(
-                    f"tree {tree_idx}: clone {clone_id} is in the annotated JSON but not in "
-                    f"{input_json}: not the same view"
-                )
+                raise ValueError(f"tree {key}: clone {clone_id} missing from the *_input.json")
             allm = all_mutations[clone_id]
-            load = sum(len(mut2neo.get(mid, ())) for mid in allm)
-            if load != node["neoantigen_load"]:
+            load = sum(len(mut2neo.get(m, ())) for m in allm)
+            na_mut = sum(1 for m in allm if mut2neo.get(m))
+            if (load, na_mut) != (node["neoantigen_load"], node["NA_Mut"]):
                 raise ValueError(
-                    f"tree {tree_idx}, clone {clone_id}: reconstructed neoantigen_load {load} != "
-                    f"the annotated JSON's {node['neoantigen_load']} -- the *_input.json and the "
-                    "annotated JSON are not one view's pair"
-                )
-            na_mut = sum(1 for mid in allm if mut2neo.get(mid))
-            if na_mut != node["NA_Mut"]:
-                raise ValueError(
-                    f"tree {tree_idx}, clone {clone_id}: reconstructed NA_Mut {na_mut} != the "
-                    f"annotated JSON's {node['NA_Mut']}"
+                    f"tree {key}, clone {clone_id}: rebuilt (neoantigen_load, NA_Mut) = "
+                    f"{(load, na_mut)} != the annotated JSON's "
+                    f"{(node['neoantigen_load'], node['NA_Mut'])} -- not one view's pair"
                 )
             rows.append({
-                "sample_id": sample_id,
-                "tree_idx": tree_idx,
-                "clone_id": clone_id,
-                "parent": parent,
-                "X": node.get("X"),
-                "x": node.get("x"),
-                "TMB": node.get("TMB"),
-                "neoantigen_load": node.get("neoantigen_load"),
-                "NA_Mut": node.get("NA_Mut"),
-                "F_I": node.get("F_I"),
-                "F_P": node.get("F_P"),
-                "neoantigen_load_called": sum(
-                    len(mut2neo_called.get(mid, ())) for mid in allm
-                ),
-                "NA_Mut_called": sum(1 for mid in allm if mut2neo_called.get(mid)),
+                "tree_rank": rank, "tree_key": key, "score": ann_tree["score"],
+                "clone_id": clone_id, "neoantigen_load": load, "NA_Mut": na_mut,
+                "neoantigen_load_called": sum(len(mut2neo_called.get(m, ())) for m in allm),
+                "NA_Mut_called": sum(1 for m in allm if mut2neo_called.get(m)),
             })
-    rows.sort(key=lambda r: (r["tree_idx"], r["clone_id"]))
-    return TREE_NODE_COLUMNS, rows
+    return rows
 
 
-# --- writers / CLI ------------------------------------------------------------------------------------
+def per_tumor_annotated_json(input_json, annotated_json, called):
+    """The view's annotated JSON restricted to one tumor (see module docstring)."""
+    annotated = copy.deepcopy(_load_json(annotated_json))
+    by_node = {(r["tree_key"], r["clone_id"]): r
+               for r in clone_called_counts(input_json, annotated, called)}
+    annotated["neoantigens"] = [n for n in annotated["neoantigens"]
+                                if n["mutation_id"] in called["neoantigen_keys"]]
+    annotated["mutations"] = [m for m in annotated["mutations"]
+                              if m["id"] in called["mutation_ids"]]
+    for key, tree in enumerate(annotated["sample_trees"]):
+        for node in _walk(tree["topology"]):
+            row = by_node[(key, node["clone_id"])]
+            node["neoantigen_load_called"] = row["neoantigen_load_called"]
+            node["NA_Mut_called"] = row["NA_Mut_called"]
+    return annotated
+
+
+def per_tumor_input_json(input_json, called):
+    """The view's *_input.json restricted to one tumor: the exporter's `tree_json`.
+
+    Only the lists the exporter turns into per-sample rows are filtered (mutations[],
+    neoantigens[], clone_mutations); topology, frequencies and scores are untouched.
+    """
+    data = copy.deepcopy(_load_json(input_json))
+    data["mutations"] = [m for m in data["mutations"] if m["id"] in called["mutation_ids"]]
+    data["neoantigens"] = [n for n in data.get("neoantigens", [])
+                           if n["mutation_id"] in called["neoantigen_keys"]]
+    for tree in data["sample_trees"]:
+        for node in _walk(tree["topology"]):
+            node["clone_mutations"] = [m for m in node.get("clone_mutations", [])
+                                       if m in called["mutation_ids"]]
+    return data
+
+
+# --- counts ---------------------------------------------------------------------------------------
+
+def per_tumor_counts(tumor, called_by_tumor, input_json, neoantigens_tsv, annotated_json,
+                     view=""):
+    """The per-(view, tumor) counts in COUNT_COLUMNS.
+
+    Eligibility (`n_neoantigens_eligible_called_in_tumor`) is the annotated JSON's own
+    `is_eligible_fitness`, i.e. compute_fitness's `Kd <= kd_cutoff_fitness` -- the rule that
+    gates neoantigen_load, so it is the tumor-level ceiling of every clone's
+    neoantigen_load_called.
+    """
+    called = _require_tumor(tumor, called_by_tumor)
+    data, annotated = _load_json(input_json), _load_json(annotated_json)
+    mutations = data.get("mutations")
+    if not mutations:
+        raise ValueError("*_input.json: mutations[] is missing or empty")
+    rows = check_resolvable(neoantigens_tsv, called_by_tumor)
+    check_tsv_matches_annotated(neoantigens_tsv, annotated)
+
+    union_ids = {m["id"] for m in mutations}
+    absent = sorted(called["mutation_ids"] - union_ids)
+    if absent:
+        raise ValueError(
+            f"{len(absent)} variant(s) of tumor {tumor} are absent from the view's mutations[], "
+            f"so the union MAF lost them: {absent[:5]}"
+        )
+    others = set()
+    for other, other_called in called_by_tumor.items():
+        if other != tumor:
+            others |= other_called["mutation_ids"]
+    called_mutations = [m for m in mutations if m["id"] in called["mutation_ids"]]
+    called_rows = [r for r in rows if r["mutation_id"] in called["neoantigen_keys"]]
+    eligible = [n for n in annotated["neoantigens"]
+                if n["mutation_id"] in called["neoantigen_keys"] and n["is_eligible_fitness"]]
+    return {
+        "view": view,
+        "tumor": tumor,
+        "n_variants_union": len(mutations),
+        "n_variants_called_in_tumor": len(called_mutations),
+        "n_variants_private_to_tumor": sum(1 for m in called_mutations if m["id"] not in others),
+        "n_missense_called_in_tumor": sum(int(m.get("missense", 0)) for m in called_mutations),
+        "n_neoantigens_union": len(rows),
+        "n_neoantigens_called_in_tumor": len(called_rows),
+        "n_neoantigens_eligible_called_in_tumor": len(eligible),
+        "n_mut_with_neoantigen_called_in_tumor": len({r["mutation_id"] for r in called_rows}),
+        "n_mutations_removed": len(mutations) - len(called_mutations),
+        "n_neoantigens_removed": len(rows) - len(called_rows),
+    }
+
+
+# --- writers / CLI ----------------------------------------------------------------------------------
 
 def write_table(path, columns, rows):
     with open(path, "w") as fh:
         fh.write("\t".join(columns) + "\n")
         for row in rows:
             fh.write("\t".join("" if row.get(c) is None else str(row[c]) for c in columns) + "\n")
+
+
+def write_json(path, doc):
+    with open(path, "w") as fh:
+        json.dump(doc, fh, indent=1)
 
 
 def parse_args(argv=None):
@@ -451,7 +477,7 @@ def parse_args(argv=None):
     parser.add_argument("--input-json", required=True,
                         help="the view's *_input.json (holds clone_mutations)")
     parser.add_argument("--annotated-json", required=True,
-                        help="the view's *_annotated.json (holds quality/is_eligible_fitness)")
+                        help="the view's *_annotated.json (holds is_eligible_fitness)")
     parser.add_argument("--out-prefix", required=True)
     return parser.parse_args(argv)
 
@@ -460,20 +486,21 @@ def main(argv=None):
     args = parse_args(argv)
     called_by_tumor = called_by_tumor_from_specs(args.all_tumors_mafs)
     own = called_ids(args.maf)
-    declared = _require_tumor(args.tumor, called_by_tumor)
-    if own != declared:
-        raise ValueError(
-            f"--maf disagrees with the --all-tumors-mafs entry for {args.tumor}: "
-            f"{len(own['mutation_ids'])} vs {len(declared['mutation_ids'])} variants"
-        )
+    if own != _require_tumor(args.tumor, called_by_tumor):
+        raise ValueError(f"--maf disagrees with the --all-tumors-mafs entry for {args.tumor}")
+    data, annotated = _load_json(args.input_json), _load_json(args.annotated_json)
+    check_mutation_ids_resolvable([n["mutation_id"] for n in annotated["neoantigens"]],
+                                  called_by_tumor, args.annotated_json)
 
     view = args.out_prefix.rsplit("/", 1)[-1]
-    filter_neoantigens_tsv(args.neoantigens_tsv, own, f"{args.out_prefix}.neoantigens.tsv")
-    counts = per_tumor_counts(args.tumor, called_by_tumor, args.input_json,
-                              args.neoantigens_tsv, view=view)
+    counts = per_tumor_counts(args.tumor, called_by_tumor, data, args.neoantigens_tsv,
+                              annotated, view=view)
+    filter_neoantigens_tsv(args.neoantigens_tsv, own, f"{args.out_prefix}_neoantigens.tsv")
+    write_json(f"{args.out_prefix}.annotated.json", per_tumor_annotated_json(data, annotated, own))
+    write_json(f"{args.out_prefix}.input.json", per_tumor_input_json(data, own))
     write_table(f"{args.out_prefix}.per_tumor_counts.tsv", COUNT_COLUMNS, [counts])
-    columns, rows = tree_nodes_rows(args.input_json, args.annotated_json, own, args.tumor)
-    write_table(f"{args.out_prefix}.tree_nodes.tsv", columns, rows)
+    write_table(f"{args.out_prefix}.clone_called_counts.tsv", CLONE_COLUMNS,
+                clone_called_counts(data, annotated, own))
     print(json.dumps(counts, indent=1))
     return 0
 

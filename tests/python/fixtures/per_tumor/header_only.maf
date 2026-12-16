@@ -1,0 +1,2 @@
+#version 2.4
+Hugo_Symbol	Chromosome	Start_Position	End_Position	Variant_Classification	Variant_Type	Reference_Allele	Tumor_Seq_Allele1	Tumor_Seq_Allele2	Tumor_Sample_Barcode	HGVSp_Short	Feature	Transcript_ID	Protein_position	Amino_acids	t_ref_count	t_alt_count

@@ -3,16 +3,20 @@ name: "neoedit_pertumorcounts"
 description: >
   Per-tumor neoantigen outputs for one view of a patient-level (joint-tree) run, Option B
   (bin/per_tumor_counts.py). In patient-level mode generate_input runs on the patient's union
-  MAF, so a view's neoantigens[] is the patient union. This writes each tumor the file it would
-  get in a sample-level run -- the convertannotjson columns, in the same order, holding only the
-  neoantigens whose variant that tumor CALLED (the variant is a row in that tumor's own MAF) --
-  plus a one-row counts table and a tree_nodes table whose `neoantigen_load_called` and
-  `NA_Mut_called` columns are APPENDED LAST, leaving `neoantigen_load`/`NA_Mut` with their name,
-  position and clone-intrinsic meaning. `called_in_tumor` appears only in the patient-level
-  presence matrix (NEOEDIT_PRESENCEMATRIX), never in the per-tumor files.
+  MAF, so a view's neoantigens[] is the patient union. This writes each tumor what it would get in
+  a sample-level run, restricted to the neoantigens/variants that tumor CALLED (the variant is a
+  row in that tumor's own MAF): the convertannotjson table, and the view's annotated JSON and
+  *_input.json restricted the same way -- the pair neoantigen-utils' cbioportal_export reads as
+  annotated_json / tree_json, so a per-tumor manifest row never assigns a tumor neoantigens or
+  mutations it did not call. Tree fields (topology, X, x, score, Effective_N, F_I, F_P, TMB,
+  neoantigen_load, NA_Mut) are clone- or patient-level and untouched; each node gets
+  `neoantigen_load_called` and `NA_Mut_called` appended. TMB has no `_called` counterpart (the
+  per-tumor missense count is n_missense_called_in_tumor). `called_in_tumor` appears only in the
+  patient-level presence matrix (NEOEDIT_PRESENCEMATRIX).
   It raises, never reports 0, on a header-only MAF, a tumor key absent from the supplied MAFs, a
-  neoantigen whose mutation id is in no tumor's MAF, an unresolvable or duplicated id, and when
-  the *_input.json and the *_annotated.json are not one view's pair.
+  neoantigen whose mutation id is in no tumor's MAF (naming the 1.6.1 vs >=1.6.2 DEL spelling when
+  that is the cause), a TSV whose ids differ from the annotated JSON's, duplicated ids, and an
+  *_input.json / *_annotated.json pair that is not one view's.
 keywords:
   - neoantigen
   - multisample
@@ -54,10 +58,34 @@ output:
       - meta:
           type: map
           description: Groovy Map as in input
-      - "*.neoantigens.tsv":
+      - "*_neoantigens.tsv":
           type: file
-          description: Option B per-tumor table; convertannotjson columns only, filtered rows
-          pattern: "*.neoantigens.tsv"
+          description: >
+            Option B per-tumor table, named like convertannotjson's; its columns only (including
+            the trailing git_branch header with no row value), this tumor's called rows
+          pattern: "*_neoantigens.tsv"
+  - annotated_json:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.annotated.json":
+          type: file
+          description: >
+            the view's annotated JSON with neoantigens[] and mutations[] filtered to this tumor,
+            tree fields untouched, per-node neoantigen_load_called / NA_Mut_called appended;
+            cbioportal_export's annotated_json
+          pattern: "*.annotated.json"
+  - tree_json:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.input.json":
+          type: file
+          description: >
+            the view's *_input.json with mutations[], neoantigens[] and clone_mutations filtered
+            to this tumor; cbioportal_export's tree_json (with the union one, the exporter's
+            MUTATION profiles give the tumor variants it did not call)
+          pattern: "*.input.json"
   - counts:
       - meta:
           type: map
@@ -66,21 +94,24 @@ output:
           type: file
           description: >
             one header line and one row: view, tumor, n_variants_union,
-            n_variants_called_in_tumor, n_variants_private_to_tumor, n_neoantigens_union,
-            n_neoantigens_called_in_tumor, n_mut_with_neoantigen_called_in_tumor
+            n_variants_called_in_tumor, n_variants_private_to_tumor, n_missense_called_in_tumor,
+            n_neoantigens_union, n_neoantigens_called_in_tumor,
+            n_neoantigens_eligible_called_in_tumor (is_eligible_fitness, i.e. compute_fitness's
+            Kd <= kd_cutoff_fitness), n_mut_with_neoantigen_called_in_tumor, n_mutations_removed,
+            n_neoantigens_removed. The stub writes NA and a STUB_ view.
           pattern: "*.per_tumor_counts.tsv"
-  - tree_nodes:
+  - clone_counts:
       - meta:
           type: map
           description: Groovy Map as in input
-      - "*.tree_nodes.tsv":
+      - "*.clone_called_counts.tsv":
           type: file
           description: >
-            one row per (tree, clone): sample_id tree_idx clone_id parent X x TMB
-            neoantigen_load NA_Mut F_I F_P, then neoantigen_load_called NA_Mut_called. `x` is the
-            upstream per-clone field, NOT the exclusive prevalence the cBioPortal flattener
-            recomputes from X.
-          pattern: "*.tree_nodes.tsv"
+            one row per (tree, clone): tree_rank (score-ranked, 1 = best, ties by key), tree_key
+            (0-based position in sample_trees), score, clone_id, neoantigen_load, NA_Mut,
+            neoantigen_load_called, NA_Mut_called. Deliberately no X/x: clone frequencies come
+            from the annotated JSON, and cbioportal_export recomputes x as exclusive prevalence.
+          pattern: "*.clone_called_counts.tsv"
   - versions:
       - "versions.yml":
           type: file

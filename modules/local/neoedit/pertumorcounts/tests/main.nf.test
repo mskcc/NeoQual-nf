@@ -10,10 +10,11 @@ nextflow_process {
     tag "neoedit/pertumorcounts"
 
     // Fixtures: tests/python/fixtures/per_tumor -- the synthetic 2-tumor joint fit (27 union
-    // variants, 24 per tumor, 3 private each). union_t1_input.json is REAL pinned generate_input
-    // 1.6.1 output on the union MAF; union_t1_annotated.json and union_neoantigens.tsv are
-    // derived from it by fixtures/per_tumor/mini_fitness.py. The script is stdlib python3 on
-    // PATH, so these are REAL runs, not stubs.
+    // variants, 24 per tumor; t1's 3 private variants are 1_1003288/1_1003425/1_1003562, t2's are
+    // 1_1001370/1_1001507/1_1001644). union_t1_input.json is REAL pinned generate_input 1.6.1
+    // output on the union MAF; union_t1_annotated.json and union_neoantigens.tsv are derived from
+    // it by fixtures/per_tumor/mini_fitness.py (2 neoantigens made ineligible). The script is
+    // stdlib python3 on PATH, so these are REAL runs, not stubs.
 
     test("union view counted for t1: 24 of 27 called") {
 
@@ -35,27 +36,32 @@ nextflow_process {
             def counts = path(process.out.counts[0][1]).readLines()
             def row = [counts[0].split('\t').toList(), counts[1].split('\t').toList()].transpose().collectEntries()
             def neo = path(process.out.neoantigens[0][1]).readLines()
-            def nodes = path(process.out.tree_nodes[0][1]).readLines()
+            def clones = path(process.out.clone_counts[0][1]).readLines()
+            def ann = path(process.out.annotated_json[0][1]).json
+            def tree = path(process.out.tree_json[0][1]).json
             assertAll(
                 { assert process.success },
-                { assert path(process.out.neoantigens[0][1]).fileName.toString() == 'pat__t1__python.neoantigens.tsv' },
+                { assert path(process.out.neoantigens[0][1]).fileName.toString() == 'pat__t1__python_neoantigens.tsv' },
                 { assert row.tumor == 't1' },
                 { assert row.n_variants_union == '27' },
                 { assert row.n_variants_called_in_tumor == '24' },
                 { assert row.n_variants_private_to_tumor == '3' },
                 { assert row.n_neoantigens_called_in_tumor == '24' },
+                { assert row.n_neoantigens_eligible_called_in_tumor == '22' },
+                { assert row.n_neoantigens_removed == '3' },
                 // Option B: the sample-level columns only, 24 rows, no called_in_tumor.
                 { assert neo[0] == 'id\tmutation_id\tGene\tHLA_gene_id\tsequence\tWT_sequence\tmutated_position\tKd\tKdWT\tR\tlogC\tlogA\tquality\tNMD\tgit_branch' },
                 { assert neo.size() == 25 },
-                { assert !neo[0].contains('called_in_tumor') },
-                // _called columns appended after the originals, which keep their position.
-                { assert nodes[0] == 'sample_id\ttree_idx\tclone_id\tparent\tX\tx\tTMB\tneoantigen_load\tNA_Mut\tF_I\tF_P\tneoantigen_load_called\tNA_Mut_called' },
-                { assert nodes.size() > 1 }
+                { assert clones[0] == 'tree_rank\ttree_key\tscore\tclone_id\tneoantigen_load\tNA_Mut\tneoantigen_load_called\tNA_Mut_called' },
+                { assert ann.neoantigens.size() == 24 },
+                { assert ann.mutations.size() == 24 },
+                { assert ann.sample_trees[0].topology.keySet().toList()[-2..-1] == ['neoantigen_load_called', 'NA_Mut_called'] },
+                { assert tree.mutations.size() == 24 }
             )
         }
     }
 
-    test("the same view counted for t2 differs") {
+    test("the same view counted for t2: different rows") {
 
         when {
             process {
@@ -74,32 +80,35 @@ nextflow_process {
         then {
             def counts = path(process.out.counts[0][1]).readLines()
             def row = [counts[0].split('\t').toList(), counts[1].split('\t').toList()].transpose().collectEntries()
+            def mutIds = path(process.out.neoantigens[0][1]).readLines().drop(1).collect { it.split('\t')[1] } as Set
+            def t1Private = ['1_1003288_C_T', '1_1003425_C_T', '1_1003562_C_T'] as Set
+            def t2Private = ['1_1001370_C_T', '1_1001507_C_T', '1_1001644_C_T'] as Set
+            def annMuts = path(process.out.annotated_json[0][1]).json.mutations.collect { it.id } as Set
             assertAll(
                 { assert process.success },
                 { assert row.tumor == 't2' },
                 { assert row.n_variants_called_in_tumor == '24' },
-                { assert row.n_variants_private_to_tumor == '3' },
-                { assert path(process.out.neoantigens[0][1]).readLines().size() == 25 }
+                { assert mutIds.size() == 24 },
+                // t2's file holds t2's private neoantigens and none of t1's: it DIFFERS from t1's.
+                { assert mutIds.containsAll(t2Private) },
+                { assert mutIds.intersect(t1Private).isEmpty() },
+                { assert annMuts.containsAll(t2Private) && annMuts.intersect(t1Private).isEmpty() }
             )
         }
     }
 
-    test("a header-only tumor MAF fails the task") {
+    // K3 of the design note: the prototype reported a clean 0 here. The reason is asserted, not
+    // just the failure: the first version of this test "passed" because its input path did not
+    // compile, never reaching the script.
+    test("a header-only tumor MAF fails the task, saying why") {
 
-        setup {
-            // K3 of the design note: the prototype reported a clean 0 here.
-            """
-            mkdir -p ${outputDir}/empty
-            head -2 ${projectDir}/tests/python/fixtures/per_tumor/t1.maf > ${outputDir}/empty/t1.maf
-            """
-        }
 
         when {
             process {
                 """
                 input[0] = [ [ id:'pat__t1__python', sample_id:'t1' ],
                     [ 't1', 't2' ],
-                    [ file("\${outputDir}/empty/t1.maf"),
+                    [ file("\${projectDir}/tests/python/fixtures/per_tumor/header_only.maf"),
                       file("\${projectDir}/tests/python/fixtures/per_tumor/t2.maf") ],
                     file("\${projectDir}/tests/python/fixtures/per_tumor/union_neoantigens.tsv"),
                     file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_input.json"),
@@ -109,7 +118,11 @@ nextflow_process {
         }
 
         then {
-            assert process.failed
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport =~ /Command exit status:\s*2/ },
+                { assert process.errorReport.contains('no data rows (header only)') }
+            )
         }
     }
 
@@ -130,11 +143,14 @@ nextflow_process {
         }
 
         then {
-            assert process.failed
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains("tumor 'tX' is not among tumor_ids") }
+            )
         }
     }
 
-    test("stub writes the real column layouts") {
+    test("stub writes the real column layouts and clearly synthetic counts") {
 
         options "-stub"
 
@@ -153,10 +169,12 @@ nextflow_process {
         }
 
         then {
+            def counts = path(process.out.counts[0][1]).readLines()
             assertAll(
                 { assert process.success },
-                { assert path(process.out.counts[0][1]).readLines()[1].split('\t')[3] == '24' },
-                { assert path(process.out.tree_nodes[0][1]).readLines()[0].endsWith('neoantigen_load_called\tNA_Mut_called') }
+                { assert counts[0].split('\t').size() == 12 },
+                { assert counts[1].startsWith('STUB_pat__t1__python\tt1\tNA') },
+                { assert path(process.out.clone_counts[0][1]).readLines()[0].endsWith('neoantigen_load_called\tNA_Mut_called') }
             )
         }
     }

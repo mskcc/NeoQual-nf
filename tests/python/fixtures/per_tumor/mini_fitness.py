@@ -83,9 +83,21 @@ def convert_annot_json_tsv(annotated):
     return "\n".join(lines)
 
 
-def write_pair(input_json_path, annotated_path, tsv_path):
+def make_ineligible(data, n):
+    """Raise Kd of the first `n` neoantigens above the fitness cutoff (fixture knob, in place)."""
+    for neo in data["neoantigens"][:n]:
+        neo["Kd"] = 900.0
+    return data
+
+
+def write_pair(input_json_path, annotated_path, tsv_path, n_ineligible=0):
+    """Annotated JSON + convertannotjson TSV for one *_input.json; returns the annotated dict.
+
+    `n_ineligible` > 0 also rewrites the Kd of the first n neoantigens in the RETURNED/written
+    artifacts only (the input file is not touched), so eligible < called in the fixture.
+    """
     with open(input_json_path) as fh:
-        data = json.load(fh)
+        data = make_ineligible(json.load(fh), n_ineligible)
     annotated = annotate(data)
     with open(annotated_path, "w") as fh:
         json.dump(annotated, fh, indent=1)
@@ -97,4 +109,4 @@ def write_pair(input_json_path, annotated_path, tsv_path):
 if __name__ == "__main__":
     import sys
 
-    write_pair(*sys.argv[1:4])
+    write_pair(*sys.argv[1:4], n_ineligible=int(sys.argv[4]) if len(sys.argv) > 4 else 0)
