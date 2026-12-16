@@ -105,3 +105,99 @@ def test_cli_exit_code(tmp_path):
     assert ok.returncode == 0
     ko = subprocess.run([sys.executable, str(SCRIPT), str(a), str(c)], capture_output=True, text=True)
     assert ko.returncode != 0 and "Kd" in ko.stdout
+
+
+def annotated():
+    d = doc()
+    d["Effective_N"] = 10.0
+    d["TMB"] = 3
+    t = d["sample_trees"][0]
+    t["X"] = [[0.5, 0.2]]
+    t["topology"]["children"][0].update({"x": [0.4, 0.1], "F_I": 1.0, "F_P": 0.5})
+    return d
+
+
+def test_empty_vs_empty_fails_unless_allowed():
+    a, b = doc(), doc()
+    a["neoantigens"], b["neoantigens"] = [], []
+    assert any("zero neoantigens" in m for m in compare_input_values(a, b))
+    assert compare_input_values(a, b, allow_empty=True) == []
+
+
+def test_missing_key_reported_distinct_from_empty():
+    b = doc()
+    del b["neoantigens"]
+    assert any("neoantigens missing" in m for m in compare_input_values(doc(), b))
+    c = doc()
+    del c["sample_trees"]
+    assert any("sample_trees missing" in m for m in compare_input_values(c, c))
+
+
+def test_node_fitness_difference_reported():
+    b = annotated()
+    b["sample_trees"][0]["topology"]["children"][0]["F_I"] = 2.0
+    msgs = compare_input_values(annotated(), b)
+    assert any("F_I" in m for m in msgs)
+
+
+def test_effective_n_and_toplevel_reported():
+    b = annotated()
+    b["Effective_N"] = 11.0
+    assert any("Effective_N" in m for m in compare_input_values(annotated(), b))
+    assert compare_input_values(annotated(), annotated()) == []
+
+
+def test_node_frequency_difference_reported():
+    b = annotated()
+    b["sample_trees"][0]["topology"]["children"][0]["x"][1] = 0.3
+    assert any("clone 1" in m and "x" in m for m in compare_input_values(annotated(), b))
+    c = annotated()
+    c["sample_trees"][0]["X"][0][0] = 0.6
+    assert any("X" in m for m in compare_input_values(annotated(), c))
+
+
+def test_bool_vs_int_reported():
+    b = doc()
+    b["mutations"][0]["missense"] = True
+    assert any("missense" in m for m in compare_input_values(doc(), b))
+
+
+def test_duplicate_clone_id_reported():
+    b = doc()
+    b["sample_trees"][0]["topology"]["children"].append(
+        {"clone_id": 1, "clone_mutations": [], "children": []})
+    assert any("duplicate clone_id" in m for m in compare_input_values(doc(), b))
+
+
+def test_tree_score_difference():
+    b = doc()
+    b["sample_trees"][0]["score"] = -9.0
+    assert any("tree 0 score" in m for m in compare_input_values(doc(), b))
+
+
+def test_non_dict_and_bad_ids_do_not_crash():
+    assert compare_input_values([], doc())
+    b = doc()
+    b["neoantigens"].append({"id": None})
+    b["neoantigens"].append({"id": ["x"]})
+    b["neoantigens"].append("junk")
+    assert len([m for m in compare_input_values(doc(), b) if "usable id" in m]) == 3
+
+
+def test_cli_mutation_only_difference_and_gz_diff(tmp_path):
+    bad = doc()
+    bad["mutations"][0]["gene"] = "ZZ"
+    a, b = tmp_path / "a.json", tmp_path / "b.json.gz"
+    a.write_text(json.dumps(doc()))
+    with gzip.open(b, "wt") as fh:
+        json.dump(bad, fh)
+    r = subprocess.run([sys.executable, str(SCRIPT), str(a), str(b)], capture_output=True, text=True)
+    assert r.returncode == 1 and "1_100_C_T" in r.stdout and "gene" in r.stdout
+    assert "neoantigens" in r.stderr  # compared counts
+
+
+def test_cli_non_dict_clean_error(tmp_path):
+    a = tmp_path / "a.json"
+    a.write_text("[1]")
+    r = subprocess.run([sys.executable, str(SCRIPT), str(a), str(a)], capture_output=True, text=True)
+    assert r.returncode == 1 and "Traceback" not in r.stderr
