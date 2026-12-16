@@ -60,7 +60,8 @@ nextflow_process {
                 n_variants_per_tumor      : "${k1.size()},${k2.size()}",
                 n_private_per_tumor       : "${(k1 - k2).size()},${(k2 - k1).size()}",
                 n_duplicate_keys_per_tumor: "${r1.size() - k1.size()},${r2.size() - k2.size()}",
-                n_annotation_conflicts    : "0"
+                n_annotation_conflicts    : "0",
+                n_chr_prefixed_per_tumor  : "${r1.count { it['Chromosome'].toLowerCase().startsWith('chr') }},${r2.count { it['Chromosome'].toLowerCase().startsWith('chr') }}"
             ]
 
             def out = path(process.out.maf[0][1]).readLines()
@@ -78,9 +79,9 @@ nextflow_process {
                 { assert orows.size() == union.size() },
                 { assert byKey.size() == union.size() },
                 { assert orows.every { it['Tumor_Sample_Barcode'] == 'pat' } },
-                // metrics layout: header + 5 rows in fixed order
+                // metrics layout: header + 6 rows in fixed order
                 { assert ml[0] == 'metric\tvalue' },
-                { assert ml.drop(1).collect { it.split('\t')[0] } == ['n_variants_union', 'n_variants_per_tumor', 'n_private_per_tumor', 'n_duplicate_keys_per_tumor', 'n_annotation_conflicts'] },
+                { assert ml.drop(1).collect { it.split('\t')[0] } == ['n_variants_union', 'n_variants_per_tumor', 'n_private_per_tumor', 'n_duplicate_keys_per_tumor', 'n_annotation_conflicts', 'n_chr_prefixed_per_tumor'] },
                 { assert ml.drop(1).collectEntries { def f = it.split('\t'); [(f[0]): f[1]] } == exp },
                 // representative row of a shared variant is the primary's (s1: 6, s2: 7)
                 { assert r1.find { keyOf(it) == shared }['t_alt_count'] == '6' },

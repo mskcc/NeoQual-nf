@@ -2,7 +2,8 @@
 """Build one union MAF per patient from several tumor MAFs (primary first).
 
 Variant key: Chromosome, Start_Position, Reference_Allele, Tumor_Seq_Allele2,
-Variant_Type. The primary (first) tumor's row is the representative; annotation
+Variant_Type; the Chromosome part is compared without a leading "chr" (and with
+M/MT/chrM unified), while output rows keep the primary tumor's spelling. The primary (first) tumor's row is the representative; annotation
 columns that must agree are compared across tumors and any disagreement is a hard
 failure with a count. Tumor_Sample_Barcode is rewritten to the patient key.
 """
@@ -45,8 +46,19 @@ def read_maf(path):
     return comments, header, rows
 
 
+def norm_chrom(c):
+    """Chromosome without a leading case-insensitive 'chr'; M/MT/chrM all become 'MT'."""
+    if c[:3].lower() == "chr":
+        c = c[3:]
+    return "MT" if c.upper() in ("M", "MT") else c
+
+
+def _has_chr_prefix(r):
+    return r["Chromosome"][:3].lower() == "chr"
+
+
 def _key(r):
-    return tuple(r[c] for c in KEY_COLS)
+    return tuple(norm_chrom(r[c]) if c == "Chromosome" else r[c] for c in KEY_COLS)
 
 
 def _checked_columns(paths, mafs):
@@ -72,7 +84,7 @@ def _union_core(paths, patient):
     mafs = [read_maf(p) for p in paths]
     checked = _checked_columns(paths, mafs)
 
-    reps, seen_in, per_tumor, dups = {}, {}, [], []
+    reps, seen_in, per_tumor, dups, chr_pref = {}, {}, [], [], []
     conflicts = {c: 0 for c in checked}
     for i, (_, _, rows) in enumerate(mafs):
         keys, n_dup = set(), 0
@@ -89,6 +101,7 @@ def _union_core(paths, patient):
                         conflicts[c] += 1
             if not is_dup:
                 seen_in.setdefault(k, []).append(i)
+        chr_pref.append(sum(_has_chr_prefix(r) for r in rows))
         per_tumor.append(len(keys))
         dups.append(n_dup)
 
@@ -103,6 +116,7 @@ def _union_core(paths, patient):
         "n_private_per_tumor": private,
         "n_duplicate_keys_per_tumor": dups,
         "n_annotation_conflicts": sum(conflicts.values()),
+        "n_chr_prefixed_per_tumor": chr_pref,
     }
     err = None
     bad = {c: n for c, n in conflicts.items() if n}

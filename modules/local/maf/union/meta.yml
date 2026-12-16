@@ -45,7 +45,7 @@ output:
           description: Groovy Map as in input
       - "*.union_metrics.tsv":
           type: file
-          description: "`metric<TAB>value`; rows n_variants_union, n_variants_per_tumor, n_private_per_tumor, n_duplicate_keys_per_tumor, n_annotation_conflicts (per-tumor values comma-joined in rank order)"
+          description: "`metric<TAB>value`; rows n_variants_union, n_variants_per_tumor, n_private_per_tumor, n_duplicate_keys_per_tumor, n_annotation_conflicts, n_chr_prefixed_per_tumor (per-tumor values comma-joined in rank order)"
           pattern: "*.union_metrics.tsv"
   - versions:
       - versions.yml:

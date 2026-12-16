@@ -330,3 +330,15 @@ def test_outputs_never_overwrite_inputs_through_a_symlink(tmp_path):
     with pytest.raises(ValueError, match="overwrite"):
         rs.restore_tsv(tsv, str(side), str(tlink))
     assert pathlib.Path(tsv).read_text() == tsv_before
+
+
+def test_chr_prefixed_row_and_unprefixed_twin_are_distinct_legacy_ids(tmp_path):
+    """The legacy id embeds the raw Chromosome, so chr1 and 1 never share an id: no collision.
+    (The union MAF keeps one spelling per variant, so a twin pair never reaches this script.)"""
+    a = maf_row("GENEA", "chr1", 2000000)
+    b = maf_row("GENEA", "1", 2000000)
+    assert legacy(a) != legacy(b) and legacy(a).startswith("chr1") and legacy(b).startswith("1")
+    recs = [(legacy(a), "MAAAAAAAAAAK"), (legacy(b), "MAAAAAAAAAAK")]
+    stats, _, side, _ = run_rename(tmp_path, recs, [a, b])
+    assert stats["n_collisions"] == 0
+    assert [r["chromosome"] for r in read_tsv(side)] == ["chr1", "1"]

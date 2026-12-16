@@ -216,5 +216,63 @@ def test_metrics_tsv_layout_and_written_on_conflict(tmp_path):
     assert lines[0] == "metric\tvalue"
     assert [l.split("\t")[0] for l in lines[1:]] == [
         "n_variants_union", "n_variants_per_tumor", "n_private_per_tumor",
-        "n_duplicate_keys_per_tumor", "n_annotation_conflicts"]
-    assert lines[-1] == "n_annotation_conflicts\t1"
+        "n_duplicate_keys_per_tumor", "n_annotation_conflicts",
+        "n_chr_prefixed_per_tumor"]
+    assert lines[5] == "n_annotation_conflicts\t1"
+
+
+# ---- chr-prefix handling -----------------------------------------------------------------
+
+def test_union_chr1_and_1_are_same_variant(tmp_path):
+    a = write(tmp_path / "a.maf", [row("GA", 100, Chromosome="chr1")])
+    b = write(tmp_path / "b.maf", [row("GA", 100, Chromosome="1")])
+    rows, m = um.union_mafs([a, b], "PAT")
+    assert len(rows) == 1
+    assert m["n_variants_union"] == 1 and m["n_annotation_conflicts"] == 0
+    assert m["n_private_per_tumor"] == [0, 0]
+
+
+def test_union_output_keeps_primary_chromosome_spelling(tmp_path):
+    a = write(tmp_path / "a.maf", [row("GA", 100, Chromosome="chr1")])
+    b = write(tmp_path / "b.maf", [row("GA", 100, Chromosome="1")])
+    assert [r["Chromosome"] for r in um.union_mafs([a, b], "PAT")[0]] == ["chr1"]
+    assert [r["Chromosome"] for r in um.union_mafs([b, a], "PAT")[0]] == ["1"]
+
+
+def test_mixed_prefix_counted_in_metrics(tmp_path):
+    a = write(tmp_path / "a.maf", [row("GA", 100, Chromosome="chr1"),
+                                   row("GB", 200, Chromosome="CHR2")])
+    b = write(tmp_path / "b.maf", [row("GA", 100, Chromosome="1"),
+                                   row("GB", 200, Chromosome="2")])
+    rows, m = um.union_mafs([a, b], "PAT")
+    assert len(rows) == 2
+    assert m["n_chr_prefixed_per_tumor"] == [2, 0]
+    assert list(m)[-1] == "n_chr_prefixed_per_tumor"  # appended after the five original rows
+
+
+def test_mitochondrial_spellings_are_one_variant_other_chroms_are_not(tmp_path):
+    a = write(tmp_path / "a.maf", [row("GA", 100, Chromosome="chrM"),
+                                   row("GB", 200, Chromosome="chr1")])
+    b = write(tmp_path / "b.maf", [row("GA", 100, Chromosome="MT"),
+                                   row("GB", 200, Chromosome="chr2")])
+    c = write(tmp_path / "c.maf", [row("GA", 100, Chromosome="M")])
+    rows, m = um.union_mafs([a, b, c], "PAT")
+    assert m["n_variants_union"] == 3  # MT variant shared; chr1 and chr2 distinct
+    assert m["n_private_per_tumor"] == [1, 1, 0]
+
+
+def test_cli_metrics_layout_order(tmp_path):
+    a = write(tmp_path / "a.maf", [row("GA", 100, Chromosome="chr1")])
+    b = write(tmp_path / "b.maf", [row("GA", 100)])
+    met = tmp_path / "m.tsv"
+    r = subprocess.run(
+        [sys.executable, str(BIN / "union_maf.py"), "--mafs", a, b, "--patient", "P",
+         "--out", str(tmp_path / "o.maf"), "--metrics", str(met)],
+        capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    lines = met.read_text().splitlines()
+    assert lines[0] == "metric\tvalue"
+    assert [ln.split("\t")[0] for ln in lines[1:]] == [
+        "n_variants_union", "n_variants_per_tumor", "n_private_per_tumor",
+        "n_duplicate_keys_per_tumor", "n_annotation_conflicts", "n_chr_prefixed_per_tumor"]
+    assert lines[-1] == "n_chr_prefixed_per_tumor\t1,0"
