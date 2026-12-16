@@ -36,8 +36,13 @@ nextflow_pipeline {
             // patient B has 3 tumors -> 2 pairs per engine, each pairing with the primary (order == 1)
             def b_python  = pairs.findAll { it[0] == 'patientB' && it[2] == 'python' }
 
+            // HLA_CHECK runs exactly once per patient (A and B), before anything HLA-dependent
+            def hla_checks = workflow.trace.tasks().findAll { it.name.contains(':MULTISAMPLE_NEOEDIT:HLA_CHECK') }
+
             assertAll(
                 { assert workflow.success },
+                { assert hla_checks.size() == 2 },
+                { assert hla_checks.collect { it.name.replaceAll(/.*\((.*)\)$/, '$1') }.toSet() == ['patientA', 'patientB'] as Set },
                 // 1 pair (patient A) + 2 pairs (patient B) = 3, x 2 engines = 6
                 { assert step4.size() == 6 },
                 { assert step3.size() == 6 },

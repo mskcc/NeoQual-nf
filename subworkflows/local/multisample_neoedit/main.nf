@@ -4,6 +4,7 @@ include { PHYLOWGS_SELECTVIEW             } from '../../../modules/local/phylowg
 include { NEOANTIGENUTILS_NEOANTIGENINPUT } from '../../../modules/msk/neoantigenutils/neoantigeninput/main'
 include { NEOANTIGEN_EDITING              } from '../../msk/neoantigen_editing/main'
 include { NEOEDIT_PAIR                    } from '../../../modules/local/neoedit/pair/main'
+include { HLA_CHECK                       } from '../../../modules/local/hla/check/main'
 
 // Columns of neoedit_step4.tsv after (patient, later, engine): the keys fit_step4 writes
 // into <prefix>.step4.json (bin/neoedit_pair.py), spec section 5.3. A key the JSON does not
@@ -26,8 +27,9 @@ def step4Columns() {
  * are untouched; this subworkflow only consumes their TSVs.
  *
  * take:
- *   ch_tumors        [ meta(id, patient, order, idx), maf, facets_hisens_cncf, hla ]  (MULTISAMPLE_INPUT.out.tumors)
+ *   ch_tumors_in     [ meta(id, patient, order, idx), maf, facets_hisens_cncf, hla ]  (MULTISAMPLE_INPUT.out.tumors)
  *   ch_patients      [ pmeta(id=patient, n_samples), [tumor metas sorted by order] ]  (MULTISAMPLE_INPUT.out.patients)
+ *   ch_hla_string    [ meta(id=tumor), HLA string ]  (GENERATE_MUTATED_PEPTIDES.out.hla_string; the alleles netMHC ran with)
  *   ch_netmhc_mut    [ meta(id=tumor), netMHC MUT tsv ]
  *   ch_netmhc_wt     [ meta(id=tumor), netMHC WT tsv ]
  *   ch_gtf_and_cdna  value: [ gtf, cdna ]
@@ -36,8 +38,9 @@ def step4Columns() {
 workflow MULTISAMPLE_NEOEDIT {
 
     take:
-    ch_tumors
+    ch_tumors_in
     ch_patients
+    ch_hla_string
     ch_netmhc_mut
     ch_netmhc_wt
     ch_gtf_and_cdna
@@ -46,6 +49,36 @@ workflow MULTISAMPLE_NEOEDIT {
     main:
 
     ch_versions = channel.empty()
+
+    //
+    // Per patient, before anything else: all tumors must carry the same HLA alleles (as
+    // sets). A mismatch (possible contamination or sample mismatch) fails HLA_CHECK and
+    // so the run, naming the patient; there is no fallback to the primary's HLA. Compared
+    // on the GENERATEHLASTRING strings, i.e. exactly what netMHC was run with. ch_tumors
+    // is released per patient only after its check passed, so no downstream work starts
+    // for a patient with different HLA.
+    //
+    ch_hla_in = ch_tumors_in
+        .map { meta, _maf, _facets, _hla -> [meta.id, meta] }
+        .join(ch_hla_string.map { meta, hla -> [meta.id, hla] })
+        .map { _id, meta, hla -> [meta.patient, [meta.idx, meta.id, hla]] }
+        .groupTuple()
+        .join(ch_patients.map { pmeta, _metas -> [pmeta.id, pmeta] })
+        .map { patient, recs, pmeta ->
+            def ranked = recs.sort(false) { it[0] }
+            if (ranked.size() != pmeta.n_samples) {
+                error "MULTISAMPLE_NEOEDIT (${patient}): ${ranked.size()} tumors have an HLA string but MULTISAMPLE_INPUT grouped ${pmeta.n_samples}"
+            }
+            [pmeta, ranked.collect { it[1] }, ranked.collect { it[2].toString().trim() }]
+        }
+
+    HLA_CHECK(ch_hla_in)
+    ch_versions = ch_versions.mix(HLA_CHECK.out.versions.first())
+
+    ch_tumors = ch_tumors_in
+        .map { meta, maf, facets, hla -> [meta.patient, meta, maf, facets, hla] }
+        .combine(HLA_CHECK.out.ok.map { pmeta, _ok -> pmeta.id }, by: 0)
+        .map { _patient, meta, maf, facets, hla -> [meta, maf, facets, hla] }
 
     //
     // Per tumor: CNVs (unchanged module, unchanged ext.args)

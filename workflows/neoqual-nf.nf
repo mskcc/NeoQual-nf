@@ -128,6 +128,7 @@ workflow NEOQUAL_NF {
         MULTISAMPLE_NEOEDIT(
             ch_tumors,
             ch_patients,
+            GENERATE_MUTATED_PEPTIDES.out.hla_string,
             netMHCpanMut,
             netMHCpanWT,
             ch_gtf_and_cdna,

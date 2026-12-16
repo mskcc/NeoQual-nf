@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "hla_check"
+description: >
+  Fails a patient whose tumors do not all carry the same HLA alleles (bin/check_hla_equal.py).
+  Compares the GENERATEHLASTRING strings as sets of alleles (order-insensitive). An empty HLA
+  string is an error. A mismatch (possible contamination or sample mismatch) fails the task.
+keywords:
+  - hla
+  - multisample
+tools:
+  - "check_hla_equal":
+      description: "per-patient HLA set equality (bin/check_hla_equal.py)"
+      homepage: "https://github.com/mskcc-omics-workflows/neoantigen-nf"
+      identifier: ""
+input:
+  - - pmeta:
+        type: map
+        description: Groovy Map with patient id, e.g. `[ id:'pat', n_samples:2 ]`
+    - sample_ids:
+        type: list
+        description: Sample ids in rank order (primary first), parallel to hla_strings
+    - hla_strings:
+        type: list
+        description: GENERATEHLASTRING output per tumor in rank order, e.g. `HLA-A*02:01,HLA-A*24:02,...`
+output:
+  - ok:
+      - pmeta:
+          type: map
+          description: Groovy Map as in input
+      - "*.hla_check.txt":
+          type: file
+          description: marker written only when all tumors' HLA sets are equal
+          pattern: "*.hla_check.txt"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"

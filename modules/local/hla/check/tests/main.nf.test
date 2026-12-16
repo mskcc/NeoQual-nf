@@ -1,0 +1,115 @@
+nextflow_process {
+
+    name "Test Process HLA_CHECK"
+    script "../main.nf"
+    process "HLA_CHECK"
+
+    tag "modules"
+    tag "modules_local"
+    tag "hla"
+    tag "hla/check"
+
+    // HLA strings are synthetic allele names (as GENERATEHLASTRING emits). The check runs
+    // for real (stdlib python3 from bin/) even under -stub.
+    def hlaA = 'HLA-A*02:01,HLA-A*24:02,HLA-B*07:02,HLA-B*44:02,HLA-C*05:01,HLA-C*07:02'
+    def hlaARev = 'HLA-C*07:02,HLA-C*05:01,HLA-B*44:02,HLA-B*07:02,HLA-A*24:02,HLA-A*02:01'
+
+    test("equal sets, different order - stub") {
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA', 'tumB' ], [ '${hlaA}', '${hlaARev}' ] ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert process.out.ok[0][0].id == 'pat' },
+                { assert process.out.ok[0][1].toString().endsWith('pat.hla_check.txt') },
+                { assert path(process.out.ok[0][1]).text.contains('hla_equal=true') }
+            )
+        }
+    }
+
+    test("one allele differs fails and names the patient - stub") {
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA', 'tumB' ], [ '${hlaA}', '${hlaA.replace("C*07:02", "C*07:01")}' ] ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains("patient 'pat'") },
+                { assert process.errorReport.contains('2 differing alleles') }
+            )
+        }
+    }
+
+    test("empty HLA fails (never equal) - stub") {
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA', 'tumB' ], [ '', '' ] ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('empty') }
+            )
+        }
+    }
+
+    test("length mismatch fails early") {
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA' ], [ '${hlaA}', '${hlaA}' ] ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('differ in length') }
+            )
+        }
+    }
+
+    test("equal sets - real run") {
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat', n_samples:2 ], [ 'tumA', 'tumB' ], [ '${hlaA}', '${hlaARev}' ] ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert path(process.out.ok[0][1]).text.contains('hla_equal=true') }
+            )
+        }
+    }
+}
