@@ -14,7 +14,10 @@ block layout to stdout (checked against a real netMHCpan 4.1b run in the pinned
 
 Row columns are those ``format_netmhcpan_output.py`` reads (Pos is 1-based, MHC printed as
 ``HLA-A*02:01``, Identity is the first header token with non ``[A-Za-z0-9_-]`` characters mapped to
-``_`` and truncated to 15 characters, optional ``<= SB``/``<= WB`` BindLevel). Scores are a pure
+``_`` and truncated to 15 characters, optional ``<= SB``/``<= WB`` BindLevel). As the real binary
+does, non-standard residues (``X``, ``*``, U, B, Z, J, O) are printed as ``X`` and their windows are
+still scored, and a record shorter than every ``-l`` length prints only a ``No peptides derived``
+line (0 rows). Scores are a pure
 function of (peptide, allele) (sha256), which is the property that makes chunking safe. Also writes
 a tab-separated ``-xlsfile`` so the module's ``*.xls`` output exists.
 """
@@ -82,9 +85,12 @@ def main(argv=None):
             rows = []
             for k in lengths:
                 for i in range(len(seq) - k + 1):
-                    pep = seq[i:i + k]
+                    pep = re.sub(r"[^ACDEFGHIKLMNPQRSTVWY]", "X", seq[i:i + k])
                     rows.append((score(pep, allele), i + 1, pep))
             rows.sort(key=lambda r: (-r[0], r[1], len(r[2])))
+            if not rows:
+                out.append(f"No peptides derived from protein ID {name} len {len(seq)}. Skipped")
+                continue
             out += ["# Rank Threshold for Strong binding peptides   0.500",
                     "# Rank Threshold for Weak binding peptides   2.000", DASH, HDR, DASH]
             n_sb = n_wb = 0

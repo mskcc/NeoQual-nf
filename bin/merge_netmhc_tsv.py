@@ -11,9 +11,12 @@ NEVER the argument/staging order), then each chunk's own row order. Naive concat
 Fails (non-zero exit) when: a staged file is a multi-transcript input (``*.altMUT.fa``,
 ``*.altWT.fa``, ``*transcript_map.tsv``: unsupported); a file name carries no/several chunk indices;
 a chunk index is duplicated, missing from the inputs, or absent from the manifest; headers differ;
-a chunk's alleles are not contiguous or not in the common order; any chunk violates the closed form
-``rows(chunk, allele) == n_peptides(chunk)`` for every allele; the manifest has peptides but there are
-no data rows at all; merged rows != sum of chunk rows; the output path resolves to an input.
+a chunk's alleles are not contiguous, not the common allele set, or not in the common order;
+any chunk violates the closed form ``rows(chunk, allele) == n_peptides(chunk)`` for every
+allele; the manifest has peptides but there are no data rows at all; merged rows != sum of
+chunk rows; the output path resolves to an input.
+A zero-peptide chunk (manifest n_peptides 0) may be header-only or a 0-byte file; the real
+netMHCpan prints no rows for it (exit 0).
 The merged file is ``<id><rest>`` (the ``.chunk_<idx>`` token removed), written to ``--outdir``.
 """
 import argparse
@@ -110,20 +113,28 @@ def merge_tsvs(tsv_paths, manifest_path):
 
     header, chunks, n_in = None, [], 0
     for idx in sorted(by_idx):                      # numeric chunk order, never arrival order
+        if man[idx] == 0 and os.path.getsize(by_idx[idx]) == 0:
+            chunks.append((idx, [], {}))            # zero-peptide chunk with a headerless output
+            continue
         h, rows = read_tsv(by_idx[idx])
         if header is None:
             header = h
         elif h != header:
-            raise ValueError(f"header of chunk {idx} differs from chunk {min(by_idx)}")
+            raise ValueError(f"header of chunk {idx} differs from the first chunk's header")
         order, blocks = allele_blocks(by_idx[idx], h, rows)
         chunks.append((idx, order, blocks))
         n_in += len(rows)
 
+    if header is None:
+        raise ValueError("every chunk output is empty (no header to write)")
     alleles = max((c[1] for c in chunks), key=len)
     if not alleles and sum(man.values()) > 0:
         raise ValueError(f"no data rows in any chunk but the manifest lists "
                          f"{sum(man.values())} peptides")
     for idx, order, blocks in chunks:
+        if order and set(order) != set(alleles):
+            raise ValueError(f"chunk {idx} allele set {sorted(order)} differs from "
+                             f"{sorted(alleles)}")
         if order and order != alleles:
             raise ValueError(f"chunk {idx} allele order {order} differs from {alleles}")
         got = {a: len(blocks.get(a, [])) for a in alleles}

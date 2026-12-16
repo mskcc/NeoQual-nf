@@ -251,3 +251,52 @@ def test_cli_refuses_output_over_input(tmp_path, scatter):
     r = subprocess.run([sys.executable, str(BIN / "merge_netmhc_tsv.py"), "--manifest", man,
                         str(src)], cwd=src.parent, capture_output=True, text=True)
     assert r.returncode != 0 and "refusing to overwrite input" in r.stderr
+
+
+# --- zero-peptide chunks and allele sets (fix round) ---
+
+def _with_zero_chunk(tmp_path, tsvs, man, content):
+    zero = tmp_path / "S.chunk_0006_netmhcpan.output.MUT.tsv"
+    zero.write_text(content)
+    man2 = tmp_path / "S.MUT.with_zero.chunk_manifest.tsv"
+    man2.write_text(pathlib.Path(man).read_text() + "6\tS.MUT.chunk_0006.fa\t2\t0\n")
+    return tsvs + [str(zero)], str(man2)
+
+
+@pytest.mark.parametrize("content", [PAN_HEADER + "\n", ""], ids=["header_only", "zero_bytes"])
+def test_merge_accepts_empty_chunk_when_manifest_says_zero(tmp_path, scatter, content):
+    unsplit, tsvs, man = scatter()
+    tsvs2, man2 = _with_zero_chunk(tmp_path, tsvs, man, content)
+    assert mg.merge_tsvs(list(reversed(tsvs2)), man2)[1] == unsplit
+
+
+def test_merge_real_short_only_chunk_output(tmp_path, scatter):
+    # header-only TSV the REAL binary + formatter produced for a FASTA of only short records
+    unsplit, tsvs, man = scatter()
+    real = (HERE.parent / "fixtures" / "netmhc" / "real_probe" /
+            "shortonly_netmhcpan.output.MUT.tsv").read_text()
+    tsvs2, man2 = _with_zero_chunk(tmp_path, tsvs, man, real)
+    assert mg.merge_tsvs(tsvs2, man2)[1] == unsplit
+
+
+def test_zero_peptide_chunk_with_rows_fails(tmp_path, scatter):
+    unsplit, tsvs, man = scatter()
+    tsvs2, man2 = _with_zero_chunk(tmp_path, tsvs, man,
+                                   pathlib.Path(tsvs[0]).read_text())
+    with pytest.raises(ValueError, match="chunk 6"):
+        mg.merge_tsvs(tsvs2, man2)
+
+
+def test_empty_chunk_with_peptides_fails(tmp_path, scatter):
+    _, tsvs, man = scatter()
+    pathlib.Path(tsvs[3]).write_text("")
+    with pytest.raises(ValueError, match="empty"):
+        mg.merge_tsvs(tsvs, man)
+
+
+def test_different_allele_set_fails(scatter):
+    _, tsvs, man = scatter()
+    t = pathlib.Path(tsvs[2])
+    t.write_text(t.read_text().replace("HLA-C*07:01", "HLA-C*99:99"))
+    with pytest.raises(ValueError, match="allele set"):
+        mg.merge_tsvs(tsvs, man)

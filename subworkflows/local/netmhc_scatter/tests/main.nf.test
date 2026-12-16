@@ -94,4 +94,39 @@ nextflow_workflow {
             )
         }
     }
+
+    test("scatter_with_sv_fasta_equals_unsplit") {
+
+        // NETMHCPAN4 runs `cat fasta sv_fasta`; the scatter chunks both as one stream in that order.
+        // scatter.MUT.SV.fa adds 2 synthetic records (30 aa -> 43, 12 aa -> 7 peptides).
+        when {
+            params {
+                netmhc_chunk_size = 50
+                fake_netmhcpan    = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
+                outdir            = "$outputDir"
+            }
+            workflow {
+                """
+                def fx  = '${projectDir}/tests/fixtures/netmhc/scatter'
+                input[0] = Channel.of(
+                    [ [ id:'S' ], file("\${fx}/scatter.MUT.sequences.fa", checkIfExists: true), file("\${fx}/scatter.MUT.SV.fa", checkIfExists: true), 'HLA-A02:01,HLA-B07:02,HLA-C07:01', 'MUT' ]
+                )
+                """
+            }
+        }
+
+        then {
+            def man = path(workflow.out.manifest[0][1].toString()).readLines().drop(1)
+            def un  = path(workflow.out.unsplit[0][1].toString()).readLines()
+            def sc  = path(workflow.out.scatter[0][1].toString()).readLines()
+            assertAll(
+                { assert workflow.success },
+                { assert man.collect { it.split('\t')[2] as int }.sum() == 10 },
+                { assert man.collect { it.split('\t')[3] as int }.sum() == 279 + 43 + 7 },
+                { assert un.size() == 1 + (279 + 43 + 7) * 3 },
+                { assert un.count { it.contains('SV1A_M') } == 43 * 3 && un.count { it.contains('SV2B_M') } == 7 * 3 },
+                { assert sc == un }
+            )
+        }
+    }
 }

@@ -155,3 +155,65 @@ def test_cli(tmp_path):
     r = subprocess.run([sys.executable, str(BIN / "split_peptides.py"), "--prefix", "p", fa],
                        cwd=out, capture_output=True, text=True)
     assert r.returncode != 0 and "--chunk-size" in r.stderr
+
+
+# --- counts against the REAL netMHCpan 4.1b (netmhctools:1.1.1) ---
+# tests/fixtures/netmhc/real_probe/*_netmhcpan.output.MUT.tsv were produced by the real binary
+# (NETMHCPAN4's flags, -a HLA-A02:01,HLA-B07:02) and the real pinned formatter; commands and md5s in
+# docs/superpowers/notes/2026-12-16-netmhc-scatter-evidence.md. No Docker needed here.
+
+PROBE = HERE.parent / "fixtures" / "netmhc" / "real_probe"
+
+
+def real_rows_per_record(tsv):
+    lines = pathlib.Path(tsv).read_text().splitlines()
+    head = lines[0].split("\t")
+    mi, ii = head.index("MHC"), head.index("Identity")
+    per = {}
+    for ln in lines[1:]:
+        f = ln.split("\t")
+        per.setdefault(f[ii], {}).setdefault(f[mi], 0)
+        per[f[ii]][f[mi]] += 1
+    return per
+
+
+def assert_counts_match_real(name):
+    recs = sp.read_records([str(PROBE / f"{name}.fa")])
+    real = real_rows_per_record(PROBE / f"{name}_netmhcpan.output.MUT.tsv")
+    alleles = {a for d in real.values() for a in d}
+    assert len(alleles) == 2
+    for raw, seq in recs:
+        rid = raw[1:].split()[0]
+        want = sp.count_peptides(seq, (9, 10))
+        got = real.get(rid, {})
+        assert all(got.get(a, 0) == want for a in alleles), (rid, want, got)
+    return {raw[1:].split()[0]: sp.count_peptides(seq, (9, 10)) for raw, seq in recs}
+
+
+def test_x_residue_record_matches_real_binary_counts():
+    counts = assert_counts_match_real("mixed")       # XRES_M has X, STAR_M has '*'
+    assert counts["XRES_M"] == 33 and counts["STAR_M"] == 33
+    odd = assert_counts_match_real("odd")            # U B Z J O: scored, printed as X
+    assert odd == {"ODD_M": 35}
+
+
+def test_record_exactly_9_and_10_aa():
+    counts = assert_counts_match_real("mixed")
+    assert counts["EX9_M"] == 1 and counts["EX10_M"] == 3 and counts["SH8_M"] == 0
+
+
+def test_short_record_only_chunk(tmp_path):
+    # the real binary prints no rows for a FASTA of only <9-aa records (exit 0)
+    assert pathlib.Path(PROBE / "shortonly_netmhcpan.output.MUT.tsv").read_text().count("\n") == 1
+    rows = sp.split_fasta([str(PROBE / "shortonly.fa")], "s", 10, outdir=str(tmp_path))
+    assert [(r["n_records"], r["n_peptides"]) for r in rows] == [("2", "0")]
+    # short records never form a chunk of their own: they ride with a neighbour
+    fa = write_fa(tmp_path / "m.fa", [("S1_M", seq_of(8)), ("BIG_M", seq_of(200, 1)),
+                                       ("S2_M", seq_of(5, 2)), ("A_M", seq_of(25, 3)),
+                                       ("S3_M", seq_of(7, 4))])
+    d = tmp_path / "m"
+    d.mkdir()
+    rows = sp.split_fasta([fa], "m", 40, outdir=str(d))
+    assert [(r["n_records"], int(r["n_peptides"])) for r in rows] == [("3", n_pep(200)),
+                                                                      ("2", 33)]
+    assert all(int(r["n_peptides"]) > 0 for r in rows)

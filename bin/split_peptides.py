@@ -5,10 +5,19 @@ netMHCpan in FASTA mode (``-l 9,10``) scores every k-mer of every record, so a r
 costs ``sum_k max(0, L - k + 1)`` predictions; frameshift windows differ from SNV windows by orders
 of magnitude, so chunks are sized by that count, never by record count.
 
+Count check against the real netMHCpan 4.1b (netmhctools:1.1.1; see
+docs/superpowers/notes/2026-12-16-netmhc-scatter-evidence.md): rows per allele per record are exactly
+``sum_k max(0, L - k + 1)`` with L the raw sequence length. Windows containing ``X``, ``*`` or
+other non-standard letters (U, B, Z, J, O) are NOT skipped (netMHCpan prints them with ``X``),
+records shorter than 9 give 0 rows ("No peptides derived ... Skipped", exit 0), 9 aa gives 1 and
+10 aa gives 3.
+
 Rules: records are taken in input order (inputs concatenated in argument order, as the upstream
 NETMHCPAN4 module does with ``cat fasta svfasta``); a chunk is closed before a record would push it
 past ``--chunk-size``; a record is never split, and a record larger than the chunk size is its own
-chunk; at least one chunk is always written (an empty input gives one empty chunk). Chunk files are
+chunk; a zero-peptide record (shorter than the shortest length) never opens or closes a chunk, it
+rides in the current one, so a zero-peptide chunk exists only when the WHOLE input has zero
+peptides (then exactly one chunk is written, as the unsplit run would get one input). Chunk files are
 ``<prefix>.chunk_<idx>.fa`` with a 0-based index zero-padded to >= 4 digits, so lexical order is
 numeric order. Concatenating the chunks in index order reproduces the input records byte for byte
 (a missing final newline is added). The manifest ``<prefix>.chunk_manifest.tsv`` has columns
@@ -48,7 +57,7 @@ def plan_chunks(counts, chunk_size):
     """Greedy, order-preserving: list of lists of record positions."""
     chunks, cur, cur_n = [], [], 0
     for i, c in enumerate(counts):
-        if cur and cur_n + c > chunk_size:
+        if cur_n > 0 and c > 0 and cur_n + c > chunk_size:
             chunks.append(cur)
             cur, cur_n = [], 0
         cur.append(i)

@@ -1,0 +1,102 @@
+# netMHCpan scatter: real-binary evidence (N3)
+
+Date: 2026-12-16. Binary: netMHCpan 4.1b in `ghcr.io/mskcc-omics-workflows/netmhctools:1.1.1`
+(amd64, run under qemu on an aarch64 host). Formatter: `format_netmhcpan_output.py` 1.0 from
+`ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1`. Split/merge: `bin/split_peptides.py`,
+`bin/merge_netmhc_tsv.py` at the commit that adds this note. All sequences and names are synthetic.
+
+Raw `.netmhcpan.output` files are not reproducible byte for byte: they carry the date, the host and
+the tmp dir in the `#` preamble. The FORMATTED TSVs are reproducible: the `mixed` TSV below gave the
+same md5 in two separate runs (probe and E2).
+
+## Fixtures (committed)
+
+| file | content |
+|---|---|
+| `tests/fixtures/netmhc/scatter/scatter.MUT.sequences.fa` | 8 records, lengths 25,25,9,8,60,25,30,25 (279 peptides) |
+| `tests/fixtures/netmhc/real_probe/mixed.fa` | `XRES_M` (25 aa, one `X`), `STAR_M` (25 aa, one `*`), `SH8_M` (8 aa), `EX9_M` (9 aa), `EX10_M` (10 aa) |
+| `tests/fixtures/netmhc/real_probe/odd.fa` | `ODD_M` (26 aa containing `U B Z J O`) |
+| `tests/fixtures/netmhc/real_probe/shortonly.fa` | `SH8_M` (8 aa), `SH5_M` (5 aa) |
+| `tests/fixtures/netmhc/real_probe/*_netmhcpan.output.MUT.tsv` | real binary + real formatter output for the three probe FASTAs (`-a HLA-A02:01,HLA-B07:02`) |
+
+## Common commands
+
+netMHCpan is called exactly as `modules/msk/netmhcpan4/main.nf` calls it:
+
+```bash
+N=/usr/local/bin/netMHCpan-4.1/netMHCpan
+export TMPDIR=/w/tmp/; mkdir -p /w/tmp
+$N -s 0 -BA 1 -f <fasta> -a <alleles> -l 9,10 -inptype 0 -xls -xlsfile <x>.xls > <x>.netmhcpan.output
+```
+
+Containers:
+
+```bash
+docker run --rm --platform linux/amd64 -v $W:/w ghcr.io/mskcc-omics-workflows/netmhctools:1.1.1 bash /w/run.sh
+docker run --rm --platform linux/amd64 -u $(id -u):$(id -g) -v $W:/w -w /w \
+  ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1 \
+  format_netmhcpan_output.py --netMHCpan_output <x>.netmhcpan.output --id <id> --type_MUT
+```
+
+Split and merge (the chunk TSV ids are `S.chunk_<k>`, as `NETMHC_SCATTER` names them). Chunks are
+passed to the merge in REVERSE order on purpose:
+
+```bash
+python3 bin/split_peptides.py --chunk-size <N> --prefix S.MUT <fasta>
+#   run netMHCpan on <fasta> -> S.MUT.netmhcpan.output       (unsplit)
+#   run netMHCpan on each S.MUT.chunk_<k>.fa -> S.chunk_<k>.MUT.netmhcpan.output
+#   format: --id S (unsplit), --id S.chunk_<k> (chunks)
+mkdir m && cd m && python3 bin/merge_netmhc_tsv.py --manifest ../S.MUT.chunk_manifest.tsv \
+  $(ls ../S.chunk_*_netmhcpan.output.MUT.tsv | sort -r)
+cmp S_netmhcpan.output.MUT.tsv ../S_netmhcpan.output.MUT.tsv
+```
+
+"Naive" below means the chunk TSVs concatenated in index order with one header.
+
+## E1: split + merge on the 8-record fixture
+
+Input `scatter.MUT.sequences.fa`, alleles `HLA-A02:01,HLA-B07:02,HLA-C07:01`, `--chunk-size 50`.
+
+- Split: 6 chunks with n_peptides 33, 34, 103, 33, 43, 33 (the 9-mer and the 8-mer share chunk 1).
+- Unsplit TSV: 837 rows (279 × 3). The 8-mer gave 0 rows and the 9-mer gave 1 row per allele.
+- Merged TSV: **byte-identical** to unsplit. md5 `dc56305c30e590829f947be7b3cb5b2b` for both.
+- Naive concatenation: **differs**.
+
+## E2: split + merge on the X / `*` / short-record fixture
+
+Input `real_probe/mixed.fa`, alleles `HLA-A02:01,HLA-B07:02`, `--chunk-size 30`.
+
+- Split: 3 chunks with n_records/n_peptides 1/33, 2/33, 2/4. `SH8_M` rides with `EX9_M`, so no zero-peptide chunk is formed.
+- Unsplit: 140 rows. md5 `86c1c9c866e660d6b9a670d23229c4ba`, identical to the committed `real_probe/mixed_netmhcpan.output.MUT.tsv`.
+- Merged: **byte-identical** to unsplit (md5 `86c1c9c8…`).
+- Naive concatenation: **differs**.
+
+## E3: how the real binary handles edge cases
+
+Each probe ran as its own netMHCpan call with `-a HLA-A02:01,HLA-B07:02`. Every call exited 0.
+
+| record | length | rows per allele | what the binary does |
+|---|---|---|---|
+| `XRES_M` (one `X`) | 25 | 33 | every window is scored, including those with `X` (e.g. `SLGEEGLSEX`) |
+| `STAR_M` (one `*`) | 25 | 33 | every window is scored; `*` is printed as `X` (`ALDXAGRIF`) |
+| `ODD_M` (`U B Z J O`) | 26 | 35 | every window is scored; each non-standard letter is printed as `X` (`GLSEXXXXX`) |
+| `SH8_M` | 8 | 0 | prints `No peptides derived from protein ID SH8_M len 8. Skipped`; stderr gets harmless `paste: ... *.all: No such file` lines |
+| `EX9_M` | 9 | 1 | |
+| `EX10_M` | 10 | 3 | |
+| `shortonly.fa` (8 aa + 5 aa) | n/a | 0 | the formatted TSV is header-only (md5 `a50e6cc2081a0b40b8b8e961e7144041`) |
+| empty FASTA | n/a | 0 | prints `Error. No FASTA entries read`, yet still exits 0 |
+
+Real formatted TSV md5s: mixed `86c1c9c866e660d6b9a670d23229c4ba`, odd `ad169f035f39e4f500ec3e64168bb28f`, shortonly `a50e6cc2081a0b40b8b8e961e7144041`.
+
+## Consequences for the code
+
+- **Counting matches the binary exactly.** Rows per allele per record are always `sum_{k in 9,10} max(0, L - k + 1)`, with L the raw sequence length. No window is skipped for `X`, `*` or other non-standard letters. So `split_peptides.py`'s enumeration and `merge_netmhc_tsv.py`'s closed form `rows(chunk, allele) == n_peptides(chunk)` hold as written. The `peptide` column can differ from the input substring (letters mapped to `X`), but no code here relies on it.
+- **Zero-peptide chunks are defined.**
+  - The split never forms one unless the WHOLE input has zero peptides. A record shorter than 9 aa neither opens nor closes a chunk; it rides with its neighbour.
+  - If a zero-peptide chunk does reach the merge (manifest n_peptides 0), the merge accepts a header-only TSV (what the real binary + formatter produce) or a 0-byte file.
+  - A zero-peptide chunk whose TSV has rows fails the merge, and so does an empty TSV for a chunk that has peptides.
+- **The fake (`tests/fixtures/netmhc/fake_netmhcpan.py`) mirrors these behaviours.**
+  - Non-standard letters are printed as `X` and still scored.
+  - Short records print the `No peptides derived` line.
+  - On `mixed.fa` and `odd.fa`, the multiset of (pos, MHC, peptide, Identity) per row is identical between the real binary and the fake. On `shortonly.fa`, the non-comment skeleton is identical.
+- **Tests run without Docker.** The real-binary checks live in pytest against the committed fixtures: `test_x_residue_record_matches_real_binary_counts`, `test_record_exactly_9_and_10_aa`, `test_short_record_only_chunk`, and `test_merge_real_short_only_chunk_output`.
