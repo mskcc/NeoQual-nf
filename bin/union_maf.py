@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Build one union MAF per patient from several tumor MAFs (primary first).
+
+Variant key: Chromosome, Start_Position, Reference_Allele, Tumor_Seq_Allele2,
+Variant_Type. The primary (first) tumor's row is the representative; annotation
+columns that must agree are compared across tumors and any disagreement is a hard
+failure with a count. Tumor_Sample_Barcode is rewritten to the patient key.
+"""
+import argparse
+import csv
+import sys
+
+KEY_COLS = ["Chromosome", "Start_Position", "Reference_Allele",
+            "Tumor_Seq_Allele2", "Variant_Type"]
+MUST_AGREE = ["Hugo_Symbol", "Variant_Classification", "Variant_Type", "Feature",
+              "HGVSc", "HGVSp_Short", "Protein_position", "Amino_acids",
+              "Additional_Transcripts"]
+BARCODE = "Tumor_Sample_Barcode"
+
+
+def read_maf(path):
+    """Return (comment_lines, header, rows) for one MAF."""
+    with open(path, newline="") as fh:
+        comments = []
+        line = fh.readline()
+        while line.startswith("#"):
+            comments.append(line.rstrip("\n"))
+            line = fh.readline()
+        if not line.strip():
+            raise ValueError(f"{path}: no header line")
+        header = line.rstrip("\n").split("\t")
+        reader = csv.DictReader(fh, fieldnames=header, delimiter="\t",
+                                quoting=csv.QUOTE_NONE)
+        rows = list(reader)
+    if not rows:
+        raise ValueError(f"{path}: MAF has no data rows")
+    missing = [c for c in KEY_COLS if c not in header]
+    if missing:
+        raise ValueError(f"{path}: missing key columns {missing}")
+    return comments, header, rows
+
+
+def _key(r):
+    return tuple(r[c] for c in KEY_COLS)
+
+
+def _checked_columns(paths, mafs):
+    headers = [set(m[1]) for m in mafs]
+    checked = []
+    for col in MUST_AGREE:
+        n_have = sum(col in h for h in headers)
+        if n_have == 0:
+            continue  # absent from every input: skipped
+        if n_have != len(headers):
+            absent = [paths[i] for i, h in enumerate(headers) if col not in h]
+            raise ValueError(
+                f"column {col} is in {n_have} of {len(headers)} MAF headers "
+                f"(absent from: {absent})")
+        checked.append(col)
+    return checked
+
+
+def _union(paths, patient):
+    if len(paths) < 2:
+        raise ValueError("union needs at least two MAFs; got %d" % len(paths))
+    mafs = [read_maf(p) for p in paths]
+    checked = _checked_columns(paths, mafs)
+
+    reps, seen_in, per_tumor = {}, {}, []
+    conflicts = {c: 0 for c in checked}
+    for i, (_, _, rows) in enumerate(mafs):
+        keys = set()
+        for r in rows:
+            k = _key(r)
+            if k in keys:
+                continue  # duplicate within one tumor: first wins
+            keys.add(k)
+            if k not in reps:
+                reps[k] = r
+            else:
+                for c in checked:
+                    if r[c] != reps[k][c]:
+                        conflicts[c] += 1
+            seen_in.setdefault(k, []).append(i)
+        per_tumor.append(len(keys))
+
+    out = [dict(r, **{BARCODE: patient}) for r in reps.values()]
+    private = [0] * len(mafs)
+    for idxs in seen_in.values():
+        if len(idxs) == 1:
+            private[idxs[0]] += 1
+    metrics = {
+        "n_variants_union": len(out),
+        "n_variants_per_tumor": per_tumor,
+        "n_private_per_tumor": private,
+        "n_annotation_conflicts": sum(conflicts.values()),
+    }
+    bad = {c: n for c, n in conflicts.items() if n}
+    if bad:
+        detail = ", ".join(f"{c}: {n}" for c, n in bad.items())
+        raise ValueError(
+            f"{metrics['n_annotation_conflicts']} annotation conflicts across "
+            f"tumors ({detail})")
+    return mafs[0][0], mafs[0][1], out, metrics
+
+
+def union_mafs(paths, patient):
+    """Return (rows primary-first, metrics). Raises ValueError on conflicts."""
+    _, _, rows, metrics = _union(paths, patient)
+    return rows, metrics
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--mafs", nargs="+", required=True, help="MAFs in rank order")
+    ap.add_argument("--patient", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--metrics", required=True)
+    a = ap.parse_args(argv)
+    try:
+        comments, header, rows, m = _union(a.mafs, a.patient)
+    except ValueError as e:
+        print(f"union_maf: {e}", file=sys.stderr)
+        return 1
+    with open(a.out, "w", newline="") as fh:
+        for c in comments:
+            fh.write(c + "\n")
+        w = csv.DictWriter(fh, fieldnames=header, delimiter="\t",
+                           quoting=csv.QUOTE_NONE, quotechar=None,
+                           extrasaction="ignore", lineterminator="\n")
+        w.writeheader()
+        w.writerows(rows)
+    with open(a.metrics, "w") as fh:
+        fh.write("metric\tvalue\n")
+        for k, v in m.items():
+            v = ",".join(map(str, v)) if isinstance(v, list) else v
+            fh.write(f"{k}\t{v}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
