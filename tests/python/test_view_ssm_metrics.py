@@ -189,8 +189,3 @@ def test_synthetic_fixture_views(name, joint, kept, dropped, emptied, partial):
     assert (m["n_ssm_joint"], m["n_ssm_kept"], m["n_ssm_dropped"], m["n_clones_emptied"],
             m["n_clones_partial"]) == (joint, kept, dropped, emptied, partial)
 
-
-def test_neoedit_pair_no_longer_emits_empty_clone_columns():
-    import neoedit_pair as nep
-    assert not hasattr(nep, "count_empty_clones")
-    assert "n_empty_clones" not in (BIN / "neoedit_pair.py").read_text()

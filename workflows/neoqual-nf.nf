@@ -81,7 +81,7 @@ workflow NEOQUAL_NF {
         ch_versions = ch_versions.mix(MULTISAMPLE_NEOEDIT.out.versions)
 
         ch_neo_out = MULTISAMPLE_NEOEDIT.out.annotated
-        ch_tsv_out = MULTISAMPLE_NEOEDIT.out.step4_tsv
+        ch_tsv_out = MULTISAMPLE_NEOEDIT.out.view_metrics_tsv
 
     } else {
 

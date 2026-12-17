@@ -1,15 +1,16 @@
 # Patient-level (multisample) mode: how to use it
 
-Design and decisions: `specs/2026-12-15-multisample-neoedit-design.md` (single current description).
+Design and decisions: `specs/2026-12-15-multisample-neoedit-design.md`, amended by
+`specs/2026-12-17-gbcms-genotyped-maf-amendment.md` (authoritative where they differ).
 Default behaviour is unchanged: with `--multisample` off the pipeline is the sample-level pipeline.
 
 ## What it does
 
 For each patient with a primary tumor and one or more later tumors: an HLA equality check over the patient's tumors,
 a per-patient **union MAF**, **one** peptide (`generateMutFasta`) and netMHCpan run per patient on that union MAF,
-one joint PhyloWGS fit over all tumors, then per-tumor views, neoantigen input and fitness on the union inputs, then
-NeoantigenEditing step 4 (fitness-vs-neutral log-likelihood) and step 3 (clone-composition table) per
-(primary, later tumor) pair, plus per-tumor (Option B) neoantigen tables.
+one joint PhyloWGS fit over all tumors, then per-tumor views, neoantigen input and fitness on the union inputs,
+plus per-tumor (Option B) neoantigen tables. NeoantigenEditing steps 3 and 4 (the primary/later pair step) are
+**not** run (amendment 2026-12-17, Ruling 1).
 
 Patient-level mode runs **no** per-tumor `GENERATE_MUTATED_PEPTIDES` / `NETMHCSTABANDPAN`: peptides and netMHCpan run
 once per patient, on the union MAF, so every view of a patient sees the same neoantigens (the joint trees carry the
@@ -34,7 +35,7 @@ downstream outputs. What it does get, and how the run reports it:
   `<patient>/hla_check_FAILED.tsv` from an earlier run survives a fixed re-run into the same `<outdir>`.
 - A `WARN` when the check fails, and `ERROR` lines at the end of the run listing each failed patient.
 - **The run exits non-zero** (`MULTISAMPLE_FAILED_PATIENTS` fails) when the table has any row. That task is released
-  only after every other patient's terminal outputs (pairs, step 4, per-tumor counts, presence matrices and every
+  only after every other patient's terminal outputs (view metrics, per-tumor counts, presence matrices and every
   restored netMHCpan/netMHCstabpan TSV) are written,
   so it stops nothing; the other patients' results are complete in `<outdir>`. With `-resume` the same failure
   repeats until the patient's samplesheet rows are fixed or removed.
@@ -68,15 +69,12 @@ Verified against `nextflow.config` / `nextflow_schema.json` at HEAD unless marke
 | `netmhc_chunk_size` | `10000` (enumerated peptides per job) | committed; sizes the scatter FASTA chunks (`netmhc_scatter`) and, with `netmhc_dedupe` wt/all, the peptide-list chunks (lines) of the deduplicated side |
 | `netmhc_dedupe` | `off` (`off`, `wt`, `all`) | committed; patient-level only; a non-`off` value also takes the scatter route (peptide-list mode) |
 
-`top_n_trees` is not a pipeline param: it is fixed at 5 in `conf/modules.config` (`--top_n_trees 5`). Step 4 needs
-at least 2 trees (see limits).
+`top_n_trees` is not a pipeline param: it is fixed at 5 in `conf/modules.config` (`--top_n_trees 5`).
 
 ## Outputs
 
 Under `<outdir>/<patient>/neoedit/`:
-- `<patient>__<later>__<engine>.step4.json` (Sigma_I, Sigma_P, KL, N_eff, delta_ll, n_trees, n_clones_new)
-- `<patient>__<later>__<engine>.step3_clones.tsv`
-- `<view>.ssm_metrics.tsv` (SSMs dropped per view) and the per-view annotated JSONs (with `tilde_x`)
+- `<view>.ssm_metrics.tsv` (SSMs dropped per view) and the per-view annotated JSONs (NeoantigenEditing's output)
 - `<patient>.union.maf` and `<patient>.union_metrics.tsv` (the per-patient union inputs)
 - `<patient>__<engine>.neoantigen_presence.tsv` (which tumor called each neoantigen)
 
@@ -88,8 +86,8 @@ Under `<outdir>/<patient>/<tumor>/` (per-tumor, Option B -- only what that tumor
   never called (verified against neoantigen-utils' `cbioportal_export`).
 - `<view>.per_tumor_counts.tsv`, `<view>.clone_called_counts.tsv`
 
-Under `<outdir>`: `neoedit_step4.tsv` (one row per pair, 23 columns: keys, step-4 values, then `primary_*` and
-`later_*` dropped-SSM metrics), `neoedit_pairs.tsv` and `neoedit_per_tumor_counts.tsv` (one row per view).
+Under `<outdir>`: `multisample_view_metrics.tsv` (one row per view: `patient`, `tumor`, `engine`, then the six
+dropped-SSM metric columns of `<view>.ssm_metrics.tsv`) and `neoedit_per_tumor_counts.tsv` (one row per view).
 
 Under `<outdir>/<patient>/peptide_ids/`: the rename sidecar and collision report of the patient's peptide run.
 
@@ -128,8 +126,6 @@ go negative. Fixing that needs a change in neoantigen-utils (`cbioportal_summari
   the guard is a safety net, not a restriction in practice.
 - With `netmhc_scatter` / `netmhc_dedupe` on, patient-level mode runs netMHCpan only; netMHCstabpan is skipped
   (nothing downstream reads its TSVs).
-- `Effective_N` is raw `neff` (comparable to the authors'); needs >= 2 trees, else `inf` and `delta_ll = -inf`.
-  Real-data check by John pending.
 - Go engine: write-results verified at S=2 on a synthetic fixture only; sampler quality is the pilot question.
 - Joint PhyloWGS can need up to 168 h (Python flat 168 h; Go 144 h x attempt capped 168 h, 80 GB x attempt); the 6 h
   runtime target applies to the sample-level path.

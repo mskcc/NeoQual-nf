@@ -85,7 +85,7 @@ nextflow_workflow {
                 { assert count('PHYLOWGS_CREATEINPUTMULTI') == 1 },
                 { assert names.findAll { it.contains('PHYLOWGS_JOINT:') }.every { it.endsWith('(patB)') } },
                 { assert count('MUTALYZER_RETRIEVER') == 1 },
-                { assert count('NEOEDIT_PAIR') == 2 },
+                { assert count('NEOEDIT_VIEWMETRICS') == 4 },
                 { assert count('NEOEDIT_PERTUMORCOUNTS') == 4 },
                 { assert count('NEOEDIT_PRESENCEMATRIX') == 2 },
                 { assert published.contains('patB/neoedit/patB.union.maf') },
@@ -94,9 +94,12 @@ nextflow_workflow {
                 { assert published.findAll { it ==~ /^patB\/neoantigenutils\/patB\.(MUT|WT)\.(PAN|STAB)\.tsv$/ }.size() == 4 },
                 { assert published.findAll { it ==~ /^patB\/neoedit\/patB__(python|go)\.neoantigen_presence\.tsv$/ }.size() == 2 },
                 { assert published.findAll { it ==~ /^patB\/tB[12]\/patB__tB[12]__(python|go)_neoantigens\.tsv$/ }.size() == 4 },
-                { assert published.findAll { it ==~ /^patB\/neoedit\/patB__tB2__(python|go)\.step4\.json$/ }.size() == 2 },
-                { assert file("${params.outdir}/neoedit_step4.tsv").readLines().drop(1).every { it.startsWith('patB\t') } },
-                { assert file("${params.outdir}/neoedit_step4.tsv").readLines().size() == 3 }
+                // one view-metrics row per patB view (2 tumors x 2 engines); none for patA
+                { assert file("${params.outdir}/multisample_view_metrics.tsv").readLines().drop(1).every { it.startsWith('patB\t') } },
+                { assert file("${params.outdir}/multisample_view_metrics.tsv").readLines().size() == 5 },
+                // NeoantigenEditing steps 3-4 are removed: no pair task, no pair output
+                { assert names.every { !it.contains('NEOEDIT_PAIR') } },
+                { assert published.findAll { it ==~ /.*\.(step4\.json|step3_clones\.tsv|tilde\.json)$/ }.isEmpty() }
             )
         }
     }
@@ -142,8 +145,7 @@ nextflow_workflow {
                 { assert names.findAll { !it.contains('MUTALYZER_RETRIEVER') }.toSet() == ['MULTISAMPLE_NEOEDIT:HLA_CHECK (patA)', 'MULTISAMPLE_NEOEDIT:MULTISAMPLE_FAILED_PATIENTS (multisample_failed_patients)'] as Set },
                 { assert summary.size() == 2 && summary[1].startsWith('patA\tHLA_CHECK\t') },
                 { assert file("${params.outdir}/patA/hla_check_FAILED.tsv").exists() },
-                { assert !file("${params.outdir}/neoedit_step4.tsv").exists() },
-                { assert !file("${params.outdir}/neoedit_pairs.tsv").exists() }
+                { assert !file("${params.outdir}/multisample_view_metrics.tsv").exists() }
             )
         }
     }

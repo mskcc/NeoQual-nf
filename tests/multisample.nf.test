@@ -26,15 +26,9 @@ nextflow_pipeline {
 
         then {
             def all_files = getAllFilesFromDir(params.outdir, relative: true, includeDir: false)
-            def step4     = all_files.collect { it.toString() }.findAll { it.endsWith('.step4.json') }
-            def step3     = all_files.collect { it.toString() }.findAll { it.endsWith('.step3_clones.tsv') }
-
-            def tsv_lines = file("${params.outdir}/neoedit_step4.tsv").readLines()
-            def pairs     = file("${params.outdir}/neoedit_pairs.tsv").readLines()
-                                .drop(1)
-                                .collect { it.split('\t') }
-            // patient B has 3 tumors -> 2 pairs per engine, each pairing with the primary (order == 1)
-            def b_python  = pairs.findAll { it[0] == 'patientB' && it[2] == 'python' }
+            // one row per view (patient x tumor x engine): 5 tumors x 2 engines = 10, + header
+            def vm_lines  = file("${params.outdir}/multisample_view_metrics.tsv").readLines()
+            def vm_rows   = vm_lines.drop(1).collect { it.split('\t', -1).toList() }
 
             // HLA_CHECK runs exactly once per patient (A and B), before anything HLA-dependent
             def tasks = workflow.trace.tasks()
@@ -90,27 +84,19 @@ nextflow_pipeline {
                 { assert published.findAll { it ==~ /^patient[AB]\/t[AB][123]\/patient[AB]__t[AB][123]__(python|go)\.(annotated|input)\.json$/ }.size() == 20 },
                 { assert published.findAll { it ==~ /^patient[AB]\/neoedit\/patient[AB]__(python|go)\.neoantigen_presence\.tsv$/ }.size() == 4 },
                 { assert hla_checks.collect { it.name.replaceAll(/.*\((.*)\)$/, '$1') }.toSet() == ['patientA', 'patientB'] as Set },
-                // 1 pair (patient A) + 2 pairs (patient B) = 3, x 2 engines = 6
-                { assert step4.size() == 6 },
-                { assert step3.size() == 6 },
-                // every pair output lands under outdir/<patient>/neoedit/
-                { assert step4.every { it ==~ /^patient[AB]\/neoedit\/patient[AB]__t[AB][23]__(python|go)\.step4\.json$/ } },
-                // one header + one row per pair x engine
-                { assert tsv_lines.size() == 7 },
-                { assert tsv_lines[0].split('\t').toList() == ['patient', 'later', 'engine', 'Sigma_I', 'Sigma_P', 'KL_prediction', 'KL_null', 'N_eff', 'delta_ll', 'n_trees', 'n_clones_new', 'primary_n_ssm_joint', 'primary_n_ssm_kept', 'primary_n_ssm_dropped', 'primary_frac_ssm_dropped', 'primary_n_clones_emptied', 'primary_n_clones_partial', 'later_n_ssm_joint', 'later_n_ssm_kept', 'later_n_ssm_dropped', 'later_frac_ssm_dropped', 'later_n_clones_emptied', 'later_n_clones_partial'] },
-                // the stub metric row is a view that lost 3 of 27 SSMs (1 partial clone), for primary and later
-                { assert tsv_lines.drop(1).every { it.split('\t', -1).toList().drop(11) == ['27', '24', '3', '0.1111', '0', '1', '27', '24', '3', '0.1111', '0', '1'] } },
-                { assert tsv_lines.drop(1).every { it.split('\t', -1).size() == 23 } },
+                // --- per-view dropped-SSM table (Ruling 2): steps 3-4 are gone, the metric stays ---
+                { assert vm_lines.size() == 11 },
+                { assert vm_lines[0].split('\t').toList() == ['patient', 'tumor', 'engine', 'n_ssm_joint', 'n_ssm_kept', 'n_ssm_dropped', 'frac_ssm_dropped', 'n_clones_emptied', 'n_clones_partial'] },
+                { assert vm_rows.every { it.size() == 9 } },
+                { assert vm_rows.collect { it[0..2].join('/') }.toSet() == ['patientA', 'patientB'].collectMany { p -> (p == 'patientA' ? ['tA1', 'tA2'] : ['tB1', 'tB2', 'tB3']).collectMany { t -> ['python', 'go'].collect { e -> "${p}/${t}/${e}".toString() } } }.toSet() },
+                // the stub metric row is a view that lost 3 of 27 SSMs (1 partial clone)
+                { assert vm_rows.every { it.drop(3) == ['27', '24', '3', '0.1111', '0', '1'] } },
                 // one metrics file per view (5 tumors x 2 engines), published under the patient
-                { assert all_files.collect { it.toString() }.findAll { it ==~ /^patient[AB]\/neoedit\/patient[AB]__t[AB][123]__(python|go)\.ssm_metrics\.tsv$/ }.size() == 10 },
-                { assert pairs.size() == 6 },
-                { assert pairs.findAll { it[0] == 'patientA' }.size() == 2 },
-                { assert pairs.collect { it[2] }.toSet() == ['python', 'go'] as Set },
-                // patient B's two pairs are both against the primary, and it is the SAME file
-                { assert b_python.size() == 2 },
-                { assert b_python.collect { it[1] }.toSet() == ['tB2', 'tB3'] as Set },
-                { assert b_python.collect { it[3] }.toSet().size() == 1 },
-                { assert b_python.every { it[3] != it[4] } }
+                { assert published.findAll { it ==~ /^patient[AB]\/neoedit\/patient[AB]__t[AB][123]__(python|go)\.ssm_metrics\.tsv$/ }.size() == 10 },
+                // nothing from the removed NeoantigenEditing steps 3-4 is published anywhere
+                { assert published.findAll { it ==~ /.*\.(step4\.json|step3_clones\.tsv|tilde\.json)$/ }.isEmpty() },
+                { assert !file("${params.outdir}/neoedit_step4.tsv").exists() },
+                { assert !file("${params.outdir}/neoedit_pairs.tsv").exists() }
             )
         }
     }
@@ -254,7 +240,7 @@ nextflow_pipeline {
 
             assertAll(
                 { assert workflow.success },
-                { assert processes.every { !(it ==~ /.*(MULTISAMPLE|SELECTVIEW|CREATEINPUTMULTI|NEOEDIT_PAIR).*/) } },
+                { assert processes.every { !(it ==~ /.*(MULTISAMPLE|SELECTVIEW|CREATEINPUTMULTI).*/) } },
                 // nothing from the patient-level peptide/netMHC stage or the per-tumor post-step
                 { assert processes.every { !(it ==~ /.*(PATIENT_UNION_MAF|PEPTIDE_RENAME_IDS|PEPTIDE_RESTORE_IDS|NETMHC_SCATTER|NEOEDIT_PERTUMORCOUNTS|NEOEDIT_PRESENCEMATRIX|MAF_NORMALISE_CHROM|HLA_CHECK).*/) } },
                 // the HLA string still comes from inside GENERATE_MUTATED_PEPTIDES, not top level
