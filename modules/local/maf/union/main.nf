@@ -7,12 +7,17 @@ process PATIENT_UNION_MAF {
     // stream (same rule as PHYLOWGS_CREATEINPUTMULTI). The FIRST maf is the primary tumor:
     // its row is the representative of every shared variant. Files are staged into maf<k>/
     // so identical basenames cannot collide.
+    // fai: the .fai of params.gbcms_fasta (the FASTA GBCMS genotypes against). The GBCMS site
+    // list is written in its contig style (`chr1` or `1`), from the same representative rows
+    // as the union MAF, so the two can never drift (amendment 2026-12-17, Rulings 3-4).
     input:
     tuple val(pmeta), val(sample_ids), path(mafs, stageAs: 'maf?/*')
+    path fai
 
     output:
     tuple val(pmeta), path("${pmeta.id}.union.maf")        , emit: maf
     tuple val(pmeta), path("${pmeta.id}.union_metrics.tsv"), emit: metrics
+    tuple val(pmeta), path("${pmeta.id}.gbcms_sites.maf")  , emit: sites
     path "versions.yml"                                    , emit: versions
 
     when:
@@ -30,7 +35,9 @@ process PATIENT_UNION_MAF {
         --mafs ${maf_args} \\
         --patient ${pmeta.id} \\
         --out ${pmeta.id}.union.maf \\
-        --metrics ${pmeta.id}.union_metrics.tsv
+        --metrics ${pmeta.id}.union_metrics.tsv \\
+        --fai ${fai} \\
+        --gbcms-sites ${pmeta.id}.gbcms_sites.maf
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":
@@ -41,6 +48,7 @@ process PATIENT_UNION_MAF {
     stub:
     """
     touch ${pmeta.id}.union.maf
+    touch ${pmeta.id}.gbcms_sites.maf
     printf 'metric\\tvalue\\n' > ${pmeta.id}.union_metrics.tsv
 
     cat <<-END_VERSIONS > versions.yml

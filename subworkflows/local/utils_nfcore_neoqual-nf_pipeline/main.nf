@@ -166,6 +166,11 @@ workflow PIPELINE_COMPLETION {
 //
 def validateInputParameters() {
     genomeExistsError()
+    // Patient-level mode genotypes every union site in every BAM with GBCMS, which needs an
+    // uncompressed FASTA matching the BAMs (params.reference_fasta is bgzipped).
+    if (params.multisample && (!params.gbcms_fasta || !params.gbcms_fasta_fai)) {
+        error("--multisample requires --gbcms_fasta and --gbcms_fasta_fai (uncompressed reference FASTA matching the BAMs' contig names, and its .fai); got gbcms_fasta=${params.gbcms_fasta}, gbcms_fasta_fai=${params.gbcms_fasta_fai}")
+    }
 }
 
 //

@@ -9,6 +9,14 @@ The primary (first) tumor's row is the representative; annotation columns that m
 agree are compared across tumors and any disagreement is a hard failure with a count.
 A variant key repeated inside one tumor MAF is a hard failure (as in per_tumor_counts).
 Tumor_Sample_Barcode is rewritten to the patient key.
+
+With --fai and --gbcms-sites (both or neither), the same representative rows are also
+written as the GetBaseCountsMultiSample site list (amendment 2026-12-17, Rulings 3-4):
+canonical contigs (1-22, X, Y) only, renamed to the reference .fai's contig style,
+Tumor_Seq_Allele1 = Reference_Allele, the 14 columns GBCMS requires present and
+Hugo_Symbol / Variant_Classification non-empty on every row, no comment lines, LF only.
+Its counts (n_sites_gbcms, n_sites_noncanonical, n_multiallelic_positions) are appended to
+the metrics TSV.
 """
 import argparse
 import csv
@@ -20,6 +28,13 @@ MUST_AGREE = ["Hugo_Symbol", "Variant_Classification", "Variant_Type", "Feature"
               "HGVSc", "HGVSp_Short", "Protein_position", "Amino_acids",
               "Additional_Transcripts"]
 BARCODE = "Tumor_Sample_Barcode"
+CANONICAL = [str(i) for i in range(1, 23)] + ["X", "Y"]
+# GetBaseCountsMultiSample v1.2.5 loadVariantFileMAF exits when any of these is absent
+GBCMS_REQUIRED = ["Hugo_Symbol", "Chromosome", "Start_Position", "End_Position",
+                  "Reference_Allele", "Tumor_Seq_Allele1", "Tumor_Seq_Allele2",
+                  BARCODE, "Matched_Norm_Sample_Barcode", "t_ref_count", "t_alt_count",
+                  "n_ref_count", "n_alt_count", "Variant_Classification"]
+GBCMS_NONEMPTY = ["Hugo_Symbol", "Variant_Classification"]
 
 
 def read_maf(path):
@@ -155,6 +170,77 @@ def union_mafs(paths, patient):
     return rows, metrics
 
 
+def contig_style(fai_path):
+    """'chr' or 'bare': how the reference .fai spells the canonical contigs (1-22, X, Y).
+
+    Decided by which spelling the .fai's canonical contigs use (a test reference may hold
+    only some of them). Neither spelling present, or both, is an error naming both styles
+    and the first five .fai names: never a guess.
+    """
+    with open(fai_path) as fh:
+        names = [ln.split("\t", 1)[0].rstrip("\r\n") for ln in fh if ln.strip()]
+    present = set(names)
+    n_bare = sum(c in present for c in CANONICAL)
+    n_chr = sum("chr" + c in present for c in CANONICAL)
+    if n_bare and not n_chr:
+        return "bare"
+    if n_chr and not n_bare:
+        return "chr"
+    raise ValueError(
+        f"{fai_path}: cannot tell the contig style: {n_bare} canonical contigs named bare "
+        f"('1'...) and {n_chr} named 'chr' ('chr1'...); expected exactly one style. "
+        f"First .fai names: {names[:5]}")
+
+
+def write_gbcms_sites(rows, fai_path, out_path):
+    """Write the GBCMS site MAF from the union rows; return its counts.
+
+    rows are union_mafs() output (bare chromosome, barcode = patient); every row must carry
+    the same columns, the first row's order is the output's.
+    """
+    if not rows:
+        raise ValueError("no union rows to write as GBCMS sites")
+    style = contig_style(fai_path)
+    header = list(rows[0].keys())
+    missing = [c for c in GBCMS_REQUIRED if c not in header]
+    if missing:
+        raise ValueError(f"GBCMS site list: required column(s) {missing} missing from the union MAF")
+    out, n_noncanon, empty = [], 0, {c: 0 for c in GBCMS_NONEMPTY}
+    for r in rows:
+        chrom = norm_chrom(r["Chromosome"])
+        if chrom not in CANONICAL:
+            n_noncanon += 1
+            continue
+        for c in GBCMS_NONEMPTY:
+            empty[c] += not _clean(r[c])
+        out.append(dict(r, **{"Chromosome": "chr" + chrom if style == "chr" else chrom,
+                              "Tumor_Seq_Allele1": r["Reference_Allele"]}))
+    bad = {c: n for c, n in empty.items() if n}
+    if bad:
+        detail = ", ".join(f"{c}: {n} row(s)" for c, n in bad.items())
+        raise ValueError(f"GBCMS site list: empty {detail} (GBCMS exits on an empty value)")
+    if not out:
+        raise ValueError(f"GBCMS site list: all {n_noncanon} union rows are on non-canonical contigs")
+    n_bad_cells = sum(any(ch in (v or "") for ch in "\t\r\n") for r in out for v in r.values())
+    if n_bad_cells:
+        raise ValueError(f"GBCMS site list: {n_bad_cells} cell(s) contain a tab, CR or LF")
+    positions = {}
+    for r in out:
+        p = (r["Chromosome"], r["Start_Position"])
+        positions[p] = positions.get(p, 0) + 1
+    with open(out_path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=header, delimiter="\t",
+                           quoting=csv.QUOTE_NONE, quotechar=None,
+                           extrasaction="raise", lineterminator="\n")
+        w.writeheader()
+        w.writerows(out)
+    return {
+        "n_sites_gbcms": len(out),
+        "n_sites_noncanonical": n_noncanon,
+        "n_multiallelic_positions": sum(n > 1 for n in positions.values()),
+    }
+
+
 def write_metrics(path, m):
     with open(path, "w") as fh:
         fh.write("metric\tvalue\n")
@@ -169,12 +255,21 @@ def main(argv=None):
     ap.add_argument("--patient", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--metrics", required=True)
+    ap.add_argument("--fai", help="reference .fai (contig style of the GBCMS site list)")
+    ap.add_argument("--gbcms-sites", help="output: GBCMS site MAF (requires --fai)")
     a = ap.parse_args(argv)
+    if bool(a.fai) != bool(a.gbcms_sites):
+        ap.error("--fai and --gbcms-sites must be given together")
     try:
         comments, header, rows, m, err = _union_core(a.mafs, a.patient)
     except ValueError as e:
         print(f"union_maf: {e}", file=sys.stderr)
         return 1
+    if not err and a.gbcms_sites:
+        try:
+            m.update(write_gbcms_sites(rows, a.fai, a.gbcms_sites))
+        except ValueError as e:
+            err = str(e)
     write_metrics(a.metrics, m)
     if err:
         print(f"union_maf: {err}", file=sys.stderr)

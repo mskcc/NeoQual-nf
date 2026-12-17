@@ -9,6 +9,10 @@ description: >
   (metrics are still written). The script is stdlib-only python3; python3 availability in the
   neoantigen-utils-base:1.6.1 container was checked locally (see task report) but is otherwise
   assumed.
+  With the reference .fai it also writes the GetBaseCountsMultiSample site list from the same
+  representative rows: canonical contigs (1-22, X, Y) only, renamed to the .fai's contig style,
+  Tumor_Seq_Allele1 = Reference_Allele, the 14 GBCMS-required columns present and Hugo_Symbol /
+  Variant_Classification non-empty (else the task fails naming the column and row count).
 keywords:
   - maf
   - multisample
@@ -31,6 +35,13 @@ input:
         type: file
         description: one MAF per tumor in rank order (staged as maf<k>/, so equal basenames are fine)
         pattern: "*.maf"
+  - fai:
+      type: file
+      description: |
+        .fai index of the uncompressed reference FASTA GBCMS uses (params.gbcms_fasta_fai). Only
+        its contig names are read, to choose `chr1` vs `1` for the site list; neither style (or
+        both) among its canonical contigs fails the task.
+      pattern: "*.fai"
 output:
   - maf:
       - pmeta:
@@ -46,8 +57,16 @@ output:
           description: Groovy Map as in input
       - "*.union_metrics.tsv":
           type: file
-          description: "`metric<TAB>value`; rows n_variants_union, n_variants_per_tumor, n_private_per_tumor, n_duplicate_keys_per_tumor, n_annotation_conflicts, n_chr_prefixed_per_tumor (per-tumor values comma-joined in rank order)"
+          description: "`metric<TAB>value`; rows n_variants_union, n_variants_per_tumor, n_private_per_tumor, n_duplicate_keys_per_tumor, n_annotation_conflicts, n_chr_prefixed_per_tumor (per-tumor values comma-joined in rank order), then n_sites_gbcms, n_sites_noncanonical, n_multiallelic_positions (absent when the task failed before the site list was written)"
           pattern: "*.union_metrics.tsv"
+  - sites:
+      - pmeta:
+          type: map
+          description: Groovy Map as in input
+      - "*.gbcms_sites.maf":
+          type: file
+          description: GBCMS site list (one row per canonical union variant, contigs in the .fai's style, no comment lines, LF endings)
+          pattern: "*.gbcms_sites.maf"
   - versions:
       - versions.yml:
           type: file

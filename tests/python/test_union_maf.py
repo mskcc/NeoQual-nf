@@ -294,3 +294,139 @@ def test_cli_metrics_layout_order(tmp_path):
         "n_variants_union", "n_variants_per_tumor", "n_private_per_tumor",
         "n_duplicate_keys_per_tumor", "n_annotation_conflicts", "n_chr_prefixed_per_tumor"]
     assert lines[-1] == "n_chr_prefixed_per_tumor\t1,0"
+
+
+# ---------------------------------------------------------------- GBCMS site list (Ruling 3/4)
+GBCMS_EXTRA = ["End_Position", "Tumor_Seq_Allele1", "Matched_Norm_Sample_Barcode",
+               "t_ref_count", "n_ref_count", "n_alt_count"]
+GCOLS = COLS + GBCMS_EXTRA
+CANON = [str(i) for i in range(1, 23)] + ["X", "Y"]
+
+
+def grow(gene, pos, chrom="1", **over):
+    """A union-input row carrying all 14 columns GBCMS requires. Tumor_Seq_Allele1 is a
+    DIFFERENT alt on purpose (so the Allele1 := Reference_Allele rewrite is observable)."""
+    d = row(gene, pos, Chromosome=chrom, End_Position=str(pos), Tumor_Seq_Allele1="G",
+            Matched_Norm_Sample_Barcode="NORM", t_ref_count="10", n_ref_count="20",
+            n_alt_count="0")
+    d.update(over)
+    return d
+
+
+def fai(path, names):
+    path.write_text("".join(f"{n}\t2000\t{3 + i * 2040}\t60\t61\n" for i, n in enumerate(names)))
+    return str(path)
+
+
+def read_sites(path):
+    lines = pathlib.Path(path).read_text().split("\n")
+    assert lines[-1] == ""
+    header = lines[0].split("\t")
+    return header, [dict(zip(header, ln.split("\t"))) for ln in lines[1:-1]]
+
+
+def sites_for(tmp_path, maf_rows_a, maf_rows_b, names=CANON, cols=GCOLS):
+    a = write(tmp_path / "a.maf", maf_rows_a, cols=cols)
+    b = write(tmp_path / "b.maf", maf_rows_b, cols=cols)
+    rows, _ = um.union_mafs([a, b], "PAT")
+    out = tmp_path / "PAT.gbcms_sites.maf"
+    counts = um.write_gbcms_sites(rows, fai(tmp_path / "ref.fa.fai", names), str(out))
+    return rows, counts, out
+
+
+def test_contig_style_bare(tmp_path):
+    assert um.contig_style(fai(tmp_path / "r.fai", CANON + ["MT", "GL000192.1"])) == "bare"
+    # the two-contig test reference (contigs 1, 2) is bare too
+    assert um.contig_style(fai(tmp_path / "r2.fai", ["1", "2"])) == "bare"
+
+
+def test_contig_style_chr(tmp_path):
+    assert um.contig_style(fai(tmp_path / "r.fai", ["chr" + c for c in CANON] + ["chrM"])) == "chr"
+
+
+def test_contig_style_unrecognised_raises(tmp_path):
+    p = fai(tmp_path / "r.fai", ["contigA", "contigB", "contigC", "contigD", "contigE", "contigF"])
+    with pytest.raises(ValueError) as e:
+        um.contig_style(p)
+    msg = str(e.value)
+    assert "chr" in msg and "bare" in msg
+    assert "contigA" in msg and "contigE" in msg and "contigF" not in msg
+
+
+def test_sites_maf_has_one_row_per_variant(tmp_path):
+    rows, counts, out = sites_for(tmp_path, [grow("GA", 100), grow("GB", 200)],
+                                  [grow("GB", 200), grow("GC", 300, chrom="2")])
+    _, srows = read_sites(out)
+    assert len(srows) == len(rows) == 3
+    assert counts["n_sites_gbcms"] == 3
+    assert [(r["Chromosome"], r["Start_Position"]) for r in srows] == [("1", "100"), ("1", "200"), ("2", "300")]
+
+
+def test_sites_allele1_is_reference_allele(tmp_path):
+    _, _, out = sites_for(tmp_path, [grow("GA", 100)], [grow("GB", 200, Reference_Allele="A")])
+    _, srows = read_sites(out)
+    assert all(r["Tumor_Seq_Allele1"] == r["Reference_Allele"] for r in srows)
+    assert [r["Tumor_Seq_Allele1"] for r in srows] == ["C", "A"]
+    assert all(r["Tumor_Seq_Allele2"] == "T" for r in srows)
+
+
+def test_sites_barcode_is_patient(tmp_path):
+    _, _, out = sites_for(tmp_path, [grow("GA", 100)], [grow("GB", 200)])
+    _, srows = read_sites(out)
+    assert {r["Tumor_Sample_Barcode"] for r in srows} == {"PAT"}
+
+
+def test_sites_drops_noncanonical_and_counts_them(tmp_path):
+    _, counts, out = sites_for(
+        tmp_path, [grow("GA", 100), grow("MTG", 300, chrom="MT")],
+        [grow("GB", 200), grow("GLG", 400, chrom="GL000192.1")])
+    _, srows = read_sites(out)
+    assert [r["Hugo_Symbol"] for r in srows] == ["GA", "GB"]
+    assert counts["n_sites_noncanonical"] == 2
+    assert counts["n_sites_gbcms"] == 2
+
+
+def test_sites_renames_contigs_to_fai_style(tmp_path):
+    _, _, out = sites_for(tmp_path, [grow("GA", 100)], [grow("GB", 200, chrom="X")],
+                          names=["chr1", "chr2", "chrX"])
+    _, srows = read_sites(out)
+    assert [r["Chromosome"] for r in srows] == ["chr1", "chrX"]
+
+
+def test_sites_requires_14_gbcms_columns(tmp_path):
+    cols = [c for c in GCOLS if c != "End_Position"]
+    with pytest.raises(ValueError, match="End_Position"):
+        sites_for(tmp_path, [grow("GA", 100)], [grow("GB", 200)], cols=cols)
+
+
+def test_sites_empty_variant_classification_raises(tmp_path):
+    with pytest.raises(ValueError, match=r"Variant_Classification.*\b2\b"):
+        sites_for(tmp_path, [grow("GA", 100, Variant_Classification=""), grow("GC", 300)],
+                  [grow("GB", 200, Variant_Classification="")])
+
+
+def test_sites_metrics_counts_multiallelic_positions(tmp_path):
+    _, counts, _ = sites_for(
+        tmp_path, [grow("GA", 100), grow("GA", 100, Tumor_Seq_Allele2="A"), grow("GB", 200)],
+        [grow("GC", 300), grow("GC", 300, Tumor_Seq_Allele2="G")])
+    assert counts["n_multiallelic_positions"] == 2
+    assert counts["n_sites_gbcms"] == 5
+
+
+def test_gbcms_sites_without_fai_raises(tmp_path):
+    a = write(tmp_path / "a.maf", [grow("GA", 100)], cols=GCOLS)
+    b = write(tmp_path / "b.maf", [grow("GB", 200)], cols=GCOLS)
+    base = [sys.executable, str(BIN / "union_maf.py"), "--mafs", a, b, "--patient", "PAT",
+            "--out", str(tmp_path / "o.maf"), "--metrics", str(tmp_path / "m.tsv")]
+    r = subprocess.run(base + ["--gbcms-sites", str(tmp_path / "s.maf")], capture_output=True, text=True)
+    assert r.returncode != 0 and "--fai" in r.stderr
+    r = subprocess.run(base + ["--fai", fai(tmp_path / "r.fai", CANON)], capture_output=True, text=True)
+    assert r.returncode != 0 and "--gbcms-sites" in r.stderr
+    # both given: sites written, and the three counts are merged into union_metrics.tsv
+    r = subprocess.run(base + ["--fai", str(tmp_path / "r.fai"), "--gbcms-sites", str(tmp_path / "s.maf")],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    met = dict(ln.split("\t") for ln in (tmp_path / "m.tsv").read_text().splitlines()[1:])
+    assert (met["n_sites_gbcms"], met["n_sites_noncanonical"], met["n_multiallelic_positions"]) == ("2", "0", "0")
+    assert (tmp_path / "s.maf").read_bytes().count(b"\r") == 0
+    assert not (tmp_path / "s.maf").read_text().startswith("#")

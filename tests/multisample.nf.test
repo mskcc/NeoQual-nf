@@ -213,6 +213,34 @@ nextflow_pipeline {
         }
     }
 
+    test("multisample_requires_gbcms_reference") {
+
+        // --multisample without the GBCMS reference fails at startup, before any task runs.
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                gbcms_fasta_fai = ''
+                input = new File("${outputDir}/../samplesheet_stub_nofai.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert workflow.stdout.any { it.contains('--multisample requires --gbcms_fasta and --gbcms_fasta_fai') } }
+            )
+        }
+    }
+
     test("single_sample_unchanged") {
 
         // Guard for the default (single-sample) path: with multisample = false the

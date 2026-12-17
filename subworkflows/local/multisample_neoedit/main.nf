@@ -181,7 +181,9 @@ workflow MULTISAMPLE_NEOEDIT {
     //
     ch_patient_mafs = ch_joint_in.map { pmeta, ids, mafs, _cnvs -> [pmeta, ids, mafs] }
 
-    PATIENT_UNION_MAF(ch_patient_mafs)
+    // The GBCMS reference's .fai fixes the contig style of the site list PATIENT_UNION_MAF
+    // writes next to the union MAF (`sites`; consumed once GBCMS_MULTI is wired in).
+    PATIENT_UNION_MAF(ch_patient_mafs, channel.value(file(params.gbcms_fasta_fai, checkIfExists: true)))
     ch_versions = ch_versions.mix(PATIENT_UNION_MAF.out.versions.first())
 
     // The patient's HLA is the PRIMARY tumor's (idx == 0), released only after HLA_CHECK

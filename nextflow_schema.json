@@ -201,6 +201,17 @@
                     "description": "Path or URL to reference GFF3 annotation for Mutalyzer.",
                     "fa_icon": "fas fa-dna"
                 },
+                "gbcms_fasta": {
+                    "type": "string",
+                    "description": "Patient-level (--multisample) only, required there: uncompressed reference FASTA matching the BAMs' contig names, for GetBaseCountsMultiSample (`params.reference_fasta` is bgzipped and cannot be used).",
+                    "help_text": "GBCMS genotypes every union site of a patient in all of that patient's BAMs; it reads the FASTA as plain text and requires the MAF/BAM/FASTA contig names to match exactly. The site list is written in this reference's contig style (`chr1` or `1`, read from `gbcms_fasta_fai`).",
+                    "fa_icon": "fas fa-dna"
+                },
+                "gbcms_fasta_fai": {
+                    "type": "string",
+                    "description": "Patient-level (--multisample) only, required there: the .fai index of `gbcms_fasta` (uncompressed reference FASTA matching the BAMs' contig names; `params.reference_fasta` is bgzipped and cannot be used).",
+                    "fa_icon": "fas fa-dna"
+                },
                 "igenomes_ignore": {
                     "type": "boolean",
                     "description": "Do not load the iGenomes reference config.",

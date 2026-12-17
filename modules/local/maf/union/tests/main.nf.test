@@ -39,6 +39,7 @@ nextflow_process {
                     [ 'tumA', 'tumB' ],
                     [ file('${m1}'), file('${m2}') ]
                 ]
+                input[1] = file("${projectDir}/tests/fixtures/multisample/ref.fa.fai", checkIfExists: true)
                 """
             }
         }
@@ -81,14 +82,81 @@ nextflow_process {
                 { assert orows.every { it['Tumor_Sample_Barcode'] == 'pat' } },
                 // output chromosome names are bare (PhyloWGS drops chr-prefixed rows)
                 { assert orows.every { !it['Chromosome'].toLowerCase().startsWith('chr') } },
-                // metrics layout: header + 6 rows in fixed order
+                // metrics layout: header + 6 union rows, then the 3 GBCMS site-list rows, in fixed order
                 { assert ml[0] == 'metric\tvalue' },
-                { assert ml.drop(1).collect { it.split('\t')[0] } == ['n_variants_union', 'n_variants_per_tumor', 'n_private_per_tumor', 'n_duplicate_keys_per_tumor', 'n_annotation_conflicts', 'n_chr_prefixed_per_tumor'] },
-                { assert ml.drop(1).collectEntries { def f = it.split('\t'); [(f[0]): f[1]] } == exp },
+                { assert ml.drop(1).collect { it.split('\t')[0] } == ['n_variants_union', 'n_variants_per_tumor', 'n_private_per_tumor', 'n_duplicate_keys_per_tumor', 'n_annotation_conflicts', 'n_chr_prefixed_per_tumor', 'n_sites_gbcms', 'n_sites_noncanonical', 'n_multiallelic_positions'] },
+                { assert ml.drop(1).take(6).collectEntries { def f = it.split('\t'); [(f[0]): f[1]] } == exp },
                 // representative row of a shared variant is the primary's (s1: 6, s2: 7)
                 { assert r1.find { keyOf(it) == shared }['t_alt_count'] == '6' },
                 { assert r2.find { keyOf(it) == shared }['t_alt_count'] == '7' },
                 { assert byKey[shared]['t_alt_count'] == '6' }
+            )
+        }
+    }
+
+    test("emits_gbcms_sites") {
+
+        // The fixture MAFs (s1, s2; normalised "" -> empty as above) + the bare two-contig
+        // test reference .fai. Expected values come from the input MAFs, not module output.
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def mk = { String src, String name ->
+            def d = java.nio.file.Files.createTempDirectory('ums')
+            def lines = new File(fx + "/" + src).readLines().collect { l ->
+                l.startsWith('#') ? l : l.split('\t', -1).collect { it == '""' ? '' : it }.join('\t')
+            }
+            java.nio.file.Files.write(d.resolve(name), (lines.join('\n') + '\n').getBytes('UTF-8'))
+            d.resolve(name).toString()
+        }
+        def m1 = mk('s1.maf', 'tumor.maf'); def m2 = mk('s2.maf', 'tumor.maf')
+
+        when {
+            process {
+                """
+                input[0] = [
+                    [ id:'pat', n_samples:2 ],
+                    [ 'tumA', 'tumB' ],
+                    [ file('${m1}'), file('${m2}') ]
+                ]
+                input[1] = file("${projectDir}/tests/fixtures/multisample/ref.fa.fai", checkIfExists: true)
+                """
+            }
+        }
+
+        then {
+            def gbcms14 = ['Hugo_Symbol', 'Chromosome', 'Start_Position', 'End_Position', 'Reference_Allele',
+                           'Tumor_Seq_Allele1', 'Tumor_Seq_Allele2', 'Tumor_Sample_Barcode',
+                           'Matched_Norm_Sample_Barcode', 't_ref_count', 't_alt_count', 'n_ref_count',
+                           'n_alt_count', 'Variant_Classification']
+            def canon = ((1..22).collect { "${it}".toString() } + ['X', 'Y']) as Set
+            def keyCols = ['Chromosome', 'Start_Position', 'Reference_Allele', 'Tumor_Seq_Allele2', 'Variant_Type']
+            def load = { String f ->
+                def ls = new File(f).readLines().findAll { !it.startsWith('#') }
+                def h = ls[0].split('\t', -1) as List
+                ls.drop(1).collect { l -> def v = l.split('\t', -1) as List; [h, v].transpose().collectEntries { a, b -> [(a): b] } }
+            }
+            def keyOf = { r -> keyCols.collect { it == 'Chromosome' ? r[it].replaceFirst(/(?i)^chr/, '') : r[it] }.join('|') }
+            def union = (load("${fx}/s1.maf") + load("${fx}/s2.maf")).collectEntries { [(keyOf(it)): it] }
+            def n_noncanon = union.values().count { !(it['Chromosome'].replaceFirst(/(?i)^chr/, '') in canon) }
+
+            def text = path(process.out.sites[0][1]).text
+            def sl = text.split('\n', -1) as List
+            def sh = sl[0].split('\t', -1) as List
+            def srows = sl.drop(1).findAll { it }.collect { l -> def v = l.split('\t', -1) as List; [sh, v].transpose().collectEntries { a, b -> [(a): b] } }
+            def met = path(process.out.metrics[0][1]).readLines().drop(1).collectEntries { def f = it.split('\t'); [(f[0]): f[1]] }
+
+            assertAll(
+                { assert process.success },
+                { assert process.out.sites[0][0].id == 'pat' },
+                { assert process.out.sites[0][1].toString().endsWith('pat.gbcms_sites.maf') },
+                { assert union.size() > n_noncanon },
+                { assert srows.size() == union.size() - n_noncanon },
+                { assert sh.containsAll(gbcms14) },
+                { assert !text.contains('\r') && sl.last() == '' && !sl[0].startsWith('#') },
+                { assert srows.every { it['Tumor_Seq_Allele1'] == it['Reference_Allele'] } },
+                { assert srows.every { it['Tumor_Sample_Barcode'] == 'pat' } },
+                { assert srows.every { it['Chromosome'] in canon } },
+                { assert met['n_sites_gbcms'] == "${srows.size()}".toString() },
+                { assert met['n_sites_noncanonical'] == "${n_noncanon}".toString() }
             )
         }
     }
@@ -106,6 +174,7 @@ nextflow_process {
                     [ file("${projectDir}/tests/fixtures/multisample/s1.maf", checkIfExists: true),
                       file("${projectDir}/tests/fixtures/multisample/s2.maf", checkIfExists: true) ]
                 ]
+                input[1] = file("${projectDir}/tests/fixtures/multisample/ref.fa.fai", checkIfExists: true)
                 """
             }
         }
@@ -115,6 +184,7 @@ nextflow_process {
                 { assert process.success },
                 { assert process.out.maf[0][1].toString().endsWith('pat.union.maf') },
                 { assert process.out.metrics[0][1].toString().endsWith('pat.union_metrics.tsv') },
+                { assert process.out.sites[0][1].toString().endsWith('pat.gbcms_sites.maf') },
                 { assert path(process.out.metrics[0][1]).readLines()[0] == 'metric\tvalue' }
             )
         }
@@ -131,6 +201,7 @@ nextflow_process {
                     [ file("${projectDir}/tests/fixtures/multisample/s1.maf", checkIfExists: true),
                       file("${projectDir}/tests/fixtures/multisample/s2.maf", checkIfExists: true) ]
                 ]
+                input[1] = file("${projectDir}/tests/fixtures/multisample/ref.fa.fai", checkIfExists: true)
                 """
             }
         }
@@ -168,6 +239,7 @@ nextflow_process {
                     [ file("${projectDir}/tests/fixtures/multisample/s1.maf", checkIfExists: true),
                       file('${bad}') ]
                 ]
+                input[1] = file("${projectDir}/tests/fixtures/multisample/ref.fa.fai", checkIfExists: true)
                 """
             }
         }
