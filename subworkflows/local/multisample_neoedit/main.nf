@@ -92,7 +92,7 @@ workflow MULTISAMPLE_NEOEDIT {
     // tasks complete, nothing new is submitted for any patient), not only that patient.
     ch_hla_grouped = ch_tumors_in
         .map { meta, _maf, _facets, hla -> [meta.id, meta, hla] }
-        .join(ch_hla_string.map { meta, hla_str -> [meta.id, hla_str] })
+        .join(ch_hla_string.map { meta, hla_str -> [meta.id, hla_str] }, failOnDuplicate: true)
         .map { _id, meta, raw, hla_str -> [meta.patient, [meta.idx, meta.id, hla_str, raw]] }
         .groupTuple()
 
@@ -129,7 +129,7 @@ workflow MULTISAMPLE_NEOEDIT {
 
     ch_tumors = ch_tumors_gated
         .map { meta, _maf, facets, hla -> [meta.id, meta, facets, hla] }
-        .join(MAF_NORMALISE_CHROM.out.maf.map { meta, maf -> [meta.id, maf] })
+        .join(MAF_NORMALISE_CHROM.out.maf.map { meta, maf -> [meta.id, maf] }, failOnDuplicate: true)
         .map { _id, meta, facets, hla, maf -> [meta, maf, facets, hla] }
 
     //
@@ -145,7 +145,7 @@ workflow MULTISAMPLE_NEOEDIT {
     //
     ch_maf_cnv = ch_tumors
         .map { meta, maf, _facets, _hla -> [meta.id, meta, maf] }
-        .join(PHYLOWGS_PARSECNVS.out.cnv.map { meta, cnv -> [meta.id, cnv] })
+        .join(PHYLOWGS_PARSECNVS.out.cnv.map { meta, cnv -> [meta.id, cnv] }, failOnDuplicate: true)
         .map { _id, meta, maf, cnv -> [meta, maf, cnv] }
 
     ch_joint_in = ch_maf_cnv
@@ -180,7 +180,7 @@ workflow MULTISAMPLE_NEOEDIT {
     // is dropped here on purpose -- that run is already failing.)
     ch_primary_hla = ch_tumors
         .map { meta, _maf, _facets, hla -> [meta.id, meta, hla] }
-        .join(ch_hla_string.map { meta, hla_str -> [meta.id, hla_str.toString().trim()] })
+        .join(ch_hla_string.map { meta, hla_str -> [meta.id, hla_str.toString().trim()] }, failOnDuplicate: true)
         .filter { _id, meta, _hla_file, _hla_str -> meta.idx == 0 }
         .map { _id, meta, hla_file, hla_str -> [meta.patient, hla_file, hla_str] }
 
@@ -325,7 +325,7 @@ workflow MULTISAMPLE_NEOEDIT {
     //
     ch_pairs_tsv = ch_pairs
         .map { meta, primary_json, later_json ->
-            [meta.patient, meta.later, meta.engine, primary_json.toString(), later_json.toString()].join('\t') + '\n'
+            [meta.patient, meta.later, meta.engine, primary_json.name, later_json.name].join('\t') + '\n'
         }
         .collectFile(
             name: 'neoedit_pairs.tsv',

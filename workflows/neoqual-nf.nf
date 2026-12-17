@@ -47,6 +47,12 @@ workflow NEOQUAL_NF {
     // same neoantigens), the joint fit and the per-view/per-tumor outputs. Patient-level mode
     // therefore runs NO per-tumor GENERATE_MUTATED_PEPTIDES / NETMHCSTABANDPAN; single-sample
     // mode keeps the entire graph in the else branch unchanged.
+    // netmhc_scatter / netmhc_dedupe exist only in patient-level mode: the sample-level graph
+    // below always runs NETMHCSTABANDPAN unchanged, so setting them there would be a silent no-op.
+    if ( !params.multisample && ( params.netmhc_scatter || params.netmhc_dedupe != 'off' ) ) {
+        error "--netmhc_scatter / --netmhc_dedupe are patient-level options and need --multisample true (sample-level mode ignores them)"
+    }
+
     if ( params.multisample ) {
         if ( !params.run_phylowgs ) { log.warn "multisample mode runs the per-patient joint PhyloWGS fit itself: --run_phylowgs false is ignored" }
         MULTISAMPLE_INPUT(ch_samplesheet)

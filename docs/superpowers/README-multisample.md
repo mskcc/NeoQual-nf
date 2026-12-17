@@ -38,9 +38,9 @@ Verified against `nextflow.config` / `nextflow_schema.json` at HEAD unless marke
 | `multisample` | `false` | committed |
 | `multisample_fail_on_drop` | `true` | committed; every view gets the union MAF and union netMHC TSVs, so a dropped joint SSM is a real defect and fails the run |
 | `phylowgs_engine` | `python` | committed; `python`, `go` or `both` (`both` runs the downstream per engine) |
-| `netmhc_scatter` | `false` | committed; routes netMHCpan through `subworkflows/local/netmhc_scatter` (chunk scatter + merge) |
-| `netmhc_chunk_size` | `10000` (enumerated peptides per job) | committed; used only by the scatter route |
-| `netmhc_dedupe` | `off` (`off`, `wt`, `all`) | committed; a non-`off` value also takes the scatter route (peptide-list mode) |
+| `netmhc_scatter` | `false` | committed; patient-level only (sample-level runs with it set fail at startup); routes netMHCpan through `subworkflows/local/netmhc_scatter` (chunk scatter + merge); always netMHCpan 4, so `netmhc3` is ignored (warned) |
+| `netmhc_chunk_size` | `10000` (enumerated peptides per job) | committed; sizes the scatter FASTA chunks (`netmhc_scatter`) and, with `netmhc_dedupe` wt/all, the peptide-list chunks (lines) of the deduplicated side |
+| `netmhc_dedupe` | `off` (`off`, `wt`, `all`) | committed; patient-level only; a non-`off` value also takes the scatter route (peptide-list mode) |
 
 `top_n_trees` is not a pipeline param: it is fixed at 5 in `conf/modules.config` (`--top_n_trees 5`). Step 4 needs
 at least 2 trees (see limits).

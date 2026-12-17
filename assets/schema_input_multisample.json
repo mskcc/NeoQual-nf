@@ -4,6 +4,9 @@
     "title": "mskcc/neoqual-nf pipeline - params.input schema (multisample)",
     "description": "Schema for the file provided with params.input",
     "type": "array",
+    "uniqueEntries": [
+        "sample"
+    ],
     "items": {
         "type": "object",
         "properties": {

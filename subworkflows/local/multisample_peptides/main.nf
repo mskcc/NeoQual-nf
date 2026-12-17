@@ -110,6 +110,9 @@ workflow MULTISAMPLE_PEPTIDES {
 
     if (params.netmhc_scatter || params.netmhc_dedupe != 'off') {
         // Scatter / dedupe route (subworkflows/local/netmhc_scatter): netMHCpan only.
+        if (params.netmhc3) {
+            log.warn "netmhc3 is ignored on the scatter/dedupe route: it always runs NETMHCPAN4 (netMHCpan 4 output format). Set --netmhc3 false to silence this warning."
+        }
         // netMHCstabpan is NOT run on this route; generate_input.py consumes the netMHCpan
         // TSVs only (the stab TSVs are published artifacts, nothing reads them).
         ch_scatter_in = ch_fasta_and_hla

@@ -27,4 +27,23 @@ nextflow_workflow {
             )
         }
     }
+
+    test("duplicate_sample_id_across_patients_fails") {
+
+        // the same `sample` id under two patients would swap data in every per-tumor join
+        // (keyed on meta.id) and overwrite each other's publishDirs: schema uniqueEntries
+        when {
+            workflow {
+                """
+                input[0] = "${projectDir}/tests/fixtures/multisample/samplesheet_dup_sample.csv"
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed }
+            )
+        }
+    }
 }

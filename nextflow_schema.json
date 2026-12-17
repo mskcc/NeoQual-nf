@@ -103,8 +103,8 @@
                     "type": "boolean",
                     "default": false,
                     "fa_icon": "fas fa-random",
-                    "description": "Run netMHCpan as a scatter over peptide-FASTA chunks and merge the formatted TSVs back into the unsplit row order (subworkflows/local/netmhc_scatter).",
-                    "help_text": "Off by default: with false the netMHCpan path is unchanged. Chunks are sized by netmhc_chunk_size enumerated 9/10-mer peptides; the merge fails on a missing or duplicate chunk and refuses multi-transcript (altMUT/transcript_map) inputs."
+                    "description": "Patient-level (--multisample) only. Run netMHCpan as a scatter over peptide-FASTA chunks and merge the formatted TSVs back into the unsplit row order (subworkflows/local/netmhc_scatter).",
+                    "help_text": "Only valid with --multisample true; sample-level runs with this set fail at startup. Off by default: with false the netMHCpan path is unchanged. This route always runs netMHCpan 4 (netmhc3 is ignored, with a warning). Chunks are sized by netmhc_chunk_size enumerated 9/10-mer peptides; the merge fails on a missing or duplicate chunk and refuses multi-transcript (altMUT/transcript_map) inputs."
                 },
                 "netmhc_chunk_size": {
                     "type": "integer",
@@ -118,8 +118,8 @@
                     "default": "off",
                     "enum": ["off", "wt", "all"],
                     "fa_icon": "fas fa-compress",
-                    "description": "Score only unique 9/10-mers: off (default, FASTA mode as before), wt (deduplicate the WT run only), all (MUT as well).",
-                    "help_text": "A deduplicated run scores unique peptides in netMHCpan peptide-list mode (-p -inptype 1) and re-expands them (modules/local/netmhc/dedupe and expand). Measured against the real binary: all 16 formatted columns agree for every (allele, peptide), but row order inside printed-score ties is not reproducible, so a deduplicated run matches a plain one by values, not bytes - hence opt-in. Essentially all of the gain is in the WT run (8-71% fewer predictions; MUT 0-0.8%)."
+                    "description": "Patient-level (--multisample) only. Score only unique 9/10-mers: off (default, FASTA mode as before), wt (deduplicate the WT run only), all (MUT as well).",
+                    "help_text": "Only valid with --multisample true; sample-level runs with this set fail at startup. A deduplicated run scores unique peptides in netMHCpan peptide-list mode (-p -inptype 1) and re-expands them (modules/local/netmhc/dedupe and expand). Measured against the real binary: all 16 formatted columns agree for every (allele, peptide), but row order inside printed-score ties is not reproducible, so a deduplicated run matches a plain one by values, not bytes - hence opt-in. Essentially all of the gain is in the WT run (8-71% fewer predictions; MUT 0-0.8%)."
                 },
                 "run_phylowgs": {
                     "type": "boolean",

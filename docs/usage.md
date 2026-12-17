@@ -24,6 +24,10 @@ tumor_normal,temp_test_somatic_unfiltered.maf,facets_hisens.cncf.txt,winners.hla
 
 An [example samplesheet](../assets/samplesheet.csv) has been provided with the pipeline.
 
+## Multisample (patient-level) mode
+
+With `--multisample true` the samplesheet gains two columns, `patient` and `order` (1 = primary tumor), and each patient is analysed jointly (union MAF, joint PhyloWGS fit, primary-versus-later neoantigen editing). `sample` ids must be unique across the whole sheet. See [docs/superpowers/README-multisample.md](superpowers/README-multisample.md) for the columns, parameters (including the patient-level-only `--netmhc_scatter` / `--netmhc_dedupe`) and outputs.
+
 ## Running the pipeline
 
 The typical command for running the pipeline is as follows:

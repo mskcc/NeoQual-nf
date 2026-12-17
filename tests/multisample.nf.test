@@ -183,6 +183,7 @@ nextflow_pipeline {
             params {
                 outdir = "$outputDir"
                 phylowgs_engine = 'python'
+                netmhc_scatter = true   // MUT chunk-scatter needs it since 7218afe (plain side honours it)
                 netmhc_dedupe = 'wt'
                 netmhc_chunk_size = 50
                 input = new File("${outputDir}/../samplesheet_stub_dedupe.csv").with { f ->
@@ -257,6 +258,34 @@ nextflow_pipeline {
                 { assert processes.any { it.contains('NEOANTIGENUTILS_CONVERTANNOTJSON') } },
                 { assert all_files.every { !it.contains('neoedit') } },
                 { assert all_files.any { it.startsWith('tumor_normal/') } }
+            )
+        }
+    }
+
+    test("single_sample_rejects_netmhc_scatter") {
+
+        // netmhc_scatter / netmhc_dedupe are patient-level options: sample-level mode would
+        // silently ignore them, so it must refuse them instead.
+        config "./config/single_sample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                netmhc_scatter = true
+                run_phylowgs = true
+                reference_fasta = "${projectDir}/tests/fixtures/multisample/placeholder.maf"
+                reference_gff3  = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
+                gtf             = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
+                cdna            = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
+                iedbfasta       = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.stdout.any { it.contains('patient-level options') } }
             )
         }
     }
