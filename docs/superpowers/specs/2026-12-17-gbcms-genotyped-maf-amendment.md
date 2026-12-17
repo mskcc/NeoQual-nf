@@ -1,0 +1,456 @@
+# Amendment: genotyped patient MAF (GBCMS), no NeoantigenEditing steps 3–4
+
+Date: 2026-12-17. Branch `feat/multisample-neoedit` (worktree `wt-multisample-neoedit`).
+**Amends** `docs/superpowers/specs/2026-12-15-multisample-neoedit-design.md` ("the base spec").
+Implementation plan: `docs/superpowers/plans/2026-12-17-gbcms-genotyped-maf.md`.
+
+This amendment is authoritative where it contradicts the base spec. Nothing here changes the
+sample-level (single-sample) path: `--multisample` stays false by default and that graph is
+untouched.
+
+## 1. What John decided (2026-12-17)
+
+1. **Drop NeoantigenEditing steps 3 and 4 entirely.** No pair outputs, no `tilde_x`, no
+   `Effective_N` guard, no step-3 clone table. Kept: the joint PhyloWGS tree per patient,
+   the per-tumor views, the per-tumor neoantigen tables (Option B), the presence matrix, the
+   cBioPortal-compatible per-tumor `annotated`/`input` JSONs, the per-patient HLA gate.
+2. **Every mutation in the patient MAF must have S rows** (S = number of that patient's tumors).
+   Every position called in ANY tumor is genotyped in ALL of that patient's BAMs with
+   GetBaseCountsMultiSample (GBCMS). The pooled-MAF / imputation approach is **replaced**, with
+   no fallback.
+3. **Patient-level samplesheets carry a BAM per tumor**: new `bam` and `bai` columns.
+
+Consequence stated plainly: PhyloWGS's S-column `ssm_data.txt` now carries **measured** reference
+and alternate counts for every (variant, tumor) cell. Absence in a tumor becomes an observation
+("0 alt in N reads"), not an imputed assertion, which is the whole point of the change.
+
+## 2. Status of the base spec
+
+| Base-spec section | Status |
+|---|---|
+| §1 goal 1 (steps 3–4 per patient) | **SUPERSEDED**: dropped (Ruling 1) |
+| §1 goal 2 (test the Go port on multi-sample input) | stands |
+| §3 "run step 4 per patient; also the step 3 table" | **SUPERSEDED** |
+| §5.2 `CREATEINPUT_MULTI` "a variant absent from one MAF is imputed by the script (alt = 0 at imputed depth); accepted for the pilot, logged per patient" | **SUPERSEDED** by Rulings 6–8: real counts, imputation becomes a no-op, the (broken) imputed counter is removed |
+| §5.2 `NEOEDIT_PAIR` bullet | **SUPERSEDED**: module and script removed |
+| §5.3 `*.step4.json`, `neoedit_step4.tsv`, `*.step3_clones.tsv`, the `tilde.json` annotated JSONs | **SUPERSEDED**: removed; the dropped-SSM metric moves to `multisample_view_metrics.tsv` (Ruling 2) |
+| §5.3 per-tumor Option B outputs, presence matrix, union MAF, HLA gate, failed-patient table | stand |
+| §6 `tilde_x` | **SUPERSEDED** (historical record only; the rule and its check script stay in the vault) |
+| §7 risk 3 "imputed absent variants bias private clones" | **RETIRED** by this amendment (that is what GBCMS removes) |
+| §7 risk 9 / §5.2 chromosome normalisation | **EXTENDED** by Ruling 4 (a third naming domain, the BAM/FASTA contigs, now exists) |
+| §7 risk 10 (`Effective_N`), §8 pass criteria 1 and 3 (Δ log-likelihood, Σ) | **SUPERSEDED**: no step 4, so no Σ, no `delta_ll`, no `N_eff` |
+| §8 pass criteria 2 and 4 (Go completes, S-length `cellular_prevalence`; mode-off snapshots) | stand; the pilot's engine comparison is now tree-level only (LLH, K, clone structure, per-tumor counts) |
+| everything else | stands |
+
+## 3. Rulings
+
+Each ruling is a decision with its evidence. "Verified" means read in the source named; anything
+not verified is marked UNVERIFIED and carries a verification step in the plan.
+
+### Ruling 1 — Steps 3 and 4 are removed, not disabled
+
+No param, no dead code path. Removed: `modules/local/neoedit/pair/**`, `bin/neoedit_pair.py`,
+`tests/python/test_neoedit_pair.py`, `tests/python/fixtures/ref_pair/**`, the `NEOEDIT_PAIR`
+selector in `conf/modules.config`, the pair channel/`step4Columns`/`step4MetricColumns` code and
+the `step4`/`step3`/`tilde`/`step4_tsv`/`pairs_tsv` emissions of `MULTISAMPLE_NEOEDIT`, the
+`neoedit_step4.tsv` / `neoedit_pairs.tsv` collected tables, and every doc/test reference. Full
+checklist: plan task G0.
+
+Rationale: a disabled-by-default pair step would still have to be kept correct (contract checks,
+basinhopping, the reference fixture) for an output nobody reads. The `tilde_x` derivation and its
+550-tree reference check are recorded in the base spec §6 and in the vault, so the knowledge is
+not lost if the pair step ever returns.
+
+Consequence: the published per-view annotated JSON is now `NEOANTIGEN_EDITING`'s output directly
+(it previously also appeared with `tilde_x` added). `NEOANTIGEN_EDITING` itself stays: the
+per-tumor Option B tables and the cBioPortal export read `F_I`, `F_P`, `neoantigen_load`, `TMB`
+and clone frequencies from the annotated JSON.
+
+### Ruling 2 — Keep `view_ssm_metrics` and `multisample_fail_on_drop` (run-level, default true)
+
+Keep, as validation. With the union annotation MAF behind every view and, now, a genotyped row
+for every (variant, tumor), *every* joint SSM must resolve in *every* view. `n_ssm_dropped > 0`
+can then only mean a real defect — chromosome spelling, an id-scheme change (the 1.6.1 vs 1.6.2
+`DEL` spelling), or a mis-wired join — so the gate has a real kill, not a by-design one.
+
+Because `neoedit_step4.tsv` is removed, the metric needs a new home:
+
+- `<outdir>/<patient>/neoedit/<view>.ssm_metrics.tsv` — unchanged, still published per view.
+- `<outdir>/multisample_view_metrics.tsv` — **new** collected table, one row per view:
+  `patient`, `tumor`, `engine`, then the six `viewMetricColumns()` in the script's order
+  (`n_ssm_joint`, `n_ssm_kept`, `n_ssm_dropped`, `frac_ssm_dropped`, `n_clones_emptied`,
+  `n_clones_partial`). `readViewMetrics` / `viewMetricColumns` are kept for it; the
+  `primary_*` / `later_*` prefixing (which existed only because a step-4 row was a *pair*) goes.
+
+`bin/view_ssm_metrics.py`, `modules/local/neoedit/viewmetrics/**` and the param are otherwise
+unchanged. The param's `help_text` in `nextflow_schema.json` is reworded (it currently points at
+`neoedit_step4.tsv`).
+
+### Ruling 3 — The GBCMS site list is derived from the existing union MAF, in the same pass
+
+The "union of called sites" is not a new artifact: `PATIENT_UNION_MAF` (`bin/union_maf.py`)
+already emits exactly one row per variant key
+(`Chromosome, Start_Position, Reference_Allele, Tumor_Seq_Allele2, Variant_Type`) over all of a
+patient's tumors, with the **lowest-`order` tumor that called the variant** as the representative
+row and every must-agree annotation column compared across tumors (**annotation conflicts stay
+hard errors with a count** — unchanged; the same VEP/Genome Nexus run assumption holds).
+
+So `bin/union_maf.py` gains a second output rather than a second module: `<patient>.gbcms_sites.maf`,
+written in the same pass from the same representative rows. One pass means the site list and the
+annotation MAF can never drift.
+
+The site MAF is the union MAF's rows, with these differences, each forced by GBCMS's own parser
+(verified in `GetBaseCountsMultiSample.cpp` v1.2.5, `loadVariantFileMAF`):
+
+| Rule | Why |
+|---|---|
+| Require, and fail naming the missing one: `Hugo_Symbol, Chromosome, Start_Position, End_Position, Reference_Allele, Tumor_Seq_Allele1, Tumor_Seq_Allele2, Tumor_Sample_Barcode, Matched_Norm_Sample_Barcode, t_ref_count, t_alt_count, n_ref_count, n_alt_count, Variant_Classification` | GBCMS exits if any is absent. All 14 are present in the TEMPO MAF and in the repo's fixtures (checked against `tests/fixtures/multisample/s1.maf`) |
+| `Variant_Classification` and `Hugo_Symbol` must be non-empty on every row | GBCMS falls back to `ONCOTATOR_VARIANT_CLASSIFICATION` and then exits |
+| Write `Tumor_Seq_Allele1 = Reference_Allele` | GBCMS picks Allele1 as the ALT unless it is empty or equals the ref; forcing it to the ref makes `Tumor_Seq_Allele2` the counted allele, deterministically. A multi-allelic row whose Allele1 is a *different* alt would otherwise be genotyped for the wrong allele |
+| `Tumor_Sample_Barcode = <patient key>` | free on this path; GBCMS overwrites it per output row with the `--bam` sample name anyway |
+| No `#` lines after the header; no CRLF; no blank or short rows | GBCMS skips `#` only *before* the header and has no field-count check: a malformed row is undefined behaviour |
+| Keep only canonical contigs (`1`–`22`, `X`, `Y` after Ruling 4's renaming), count the rest as `n_sites_noncanonical` | `create_phylowgs_inputs.py:is_good_chrom` drops everything else anyway, and a short contig name (`MT`) hits an unguarded `substr(3)` in GBCMS's sort |
+| Emit `n_sites_gbcms`, `n_sites_noncanonical`, `n_multiallelic_positions` into the existing `union_metrics.tsv` | never a silent filter |
+
+GBCMS's own `--omaf` de-duplication (key = anchor-padded chrom/pos/ref/alt) is then a no-op,
+because the input already holds one row per variant. That matters: on a *pooled* MAF it would
+have silently collapsed rows and kept an arbitrary one's `Hugo_Symbol` (unstable `std::sort`).
+
+### Ruling 4 — Chromosome naming: three domains, one explicit conversion
+
+There are now three naming domains:
+
+- **(a) BAM / reference FASTA contigs.** GBCMS does no `chr` stripping or adding: the MAF
+  `Chromosome` must match the BAM header exactly (it exits otherwise) and, for indels and complex
+  variants, the FASTA/`.fai` names too.
+- **(b) PhyloWGS**: bare `1`–`22`, `X`, `Y` only (`is_good_chrom`); anything else is dropped
+  silently.
+- **(c) peptides / `generate_input`**: the union MAF, bare today (`MAF_NORMALISE_CHROM` per tumor,
+  base spec §5.2).
+
+Rule: the GBCMS site MAF is written in **(a)**'s style, detected from the reference `.fai` — if
+every canonical contig appears as `chr1…` use the `chr` prefix, if as `1…` use bare names, and if
+neither matches, **fail naming both styles and the first few `.fai` names** (never guess). The
+splitter (Ruling 6) converts back to **(b)** when it writes the per-sample MAFs, reusing
+`bin/normalise_maf_chrom.py`'s rules. `MAF_NORMALISE_CHROM` keeps running per tumor: its output
+is the "called sites" source (Ruling 5) and the union MAF's base, so (b) and (c) are unchanged.
+
+`M`/`MT` are unified as today and then excluded as non-canonical (Ruling 3).
+
+A BAM whose contigs disagree with the FASTA is a GBCMS run-level exit with its own message; we do
+not pre-flight the BAM header (that would need samtools in the container). Documented, not
+worked around.
+
+### Ruling 5 — `called` stays MAF membership, and the genotyped MAF says so in a column
+
+After genotyping, a per-tumor MAF contains every variant of the patient, so "is this variant a row
+in that tumor's MAF" — the definition `bin/per_tumor_counts.py` and `bin/presence_matrix.py` use
+for `called` — would become trivially TRUE everywhere and would silently collapse every per-tumor
+Option B output to the patient union. Two things prevent that:
+
+1. `NEOEDIT_PERTUMORCOUNTS` / `NEOEDIT_PRESENCEMATRIX` keep being handed the **pre-genotyping**
+   normalised per-tumor MAFs (`MAF_NORMALISE_CHROM.out.maf`), i.e. today's wiring, unchanged.
+2. Positively, not just by convention: every genotyped per-sample MAF carries an explicit
+   **`called`** column (`TRUE`/`FALSE`, from that tumor's membership in the union), and
+   `per_tumor_counts.called_ids()` **honours a `called` column when the MAF has one**, raising on
+   a value that is neither `TRUE` nor `FALSE` (never defaulting). Handing a genotyped MAF to
+   either consumer by mistake then yields the same answer as the original MAF instead of an
+   inflated one. This is the mis-wiring guard; the gate has a kill (plan G6 step 1).
+
+No minimum alt-count threshold is applied to `called`: `called` means "this tumor's variant
+caller called it", and nothing else. Genotype support is reported **alongside**, never folded in:
+
+- `per_tumor_counts.tsv` gains `n_variants_genotyped_support` — union variants not called in this
+  tumor whose genotyped alt count is ≥ `--min-genotyped-alt` (default **0 = column written as
+  `NA`, not 0**, so "not computed" can never read as "none found"). Descriptive only; it never
+  feeds `TMB`, `F_I`, `F_P`, `neoantigen_load_called` or the cBioPortal export.
+- The presence matrix keeps TRUE/FALSE = called. A genotype-support matrix is **not** added now
+  (open question 4).
+
+### Ruling 6 — Splitting the genotyped multi-sample MAF back into per-sample MAFs
+
+New `bin/split_genotyped_maf.py` + `modules/local/maf/splitgenotyped` (`MAF_SPLITGENOTYPED`), one
+task per patient:
+
+```
+split_genotyped_maf.py --genotyped G.maf --union <patient>.union.maf \
+    --samples <id0> <id1> ... --called <id0>=<maf0> <id1>=<maf1> ... \
+    --out-dir . --metrics <patient>.genotype_metrics.tsv [--max-zero-depth-frac 0.05]
+```
+
+Outputs `<sample_id>.genotyped.maf` per tumor, in the sample order given (= rank order), plus the
+metrics TSV. Each output row is the **union MAF's full annotation row** for that variant, with:
+
+| Column | Value |
+|---|---|
+| `t_ref_count` | GBCMS `t_ref_count` (RD) for that sample |
+| `t_alt_count` | GBCMS `t_alt_count` (AD) |
+| `t_depth` | GBCMS `t_total_count` (DP). Not read by anything on this path; carried for format sanity |
+| `Tumor_Sample_Barcode` | that tumor's sample id |
+| `FILTER` | empty (never `TRUE`; see Ruling 8) |
+| `called` | `TRUE`/`FALSE` from the union's per-tumor membership (Ruling 5) |
+| `Chromosome` | renamed to bare (Ruling 4) |
+| everything else | the union row, unchanged |
+
+Annotation must be re-attached from the union MAF because GBCMS's `--omaf` output keeps only
+`Hugo_Symbol`, `Variant_Classification` and `Caller` per row (plus `Center`/`NCBI_Build` globally)
+and **drops every other annotation column** — `HGVSc`, `HGVSp_Short`, `Feature`,
+`Protein_position`, `Amino_acids`, `Additional_Transcripts` would all be lost.
+
+Hard checks (raise with counts, never a plausible partial output):
+
+1. Exactly S rows per variant key and exactly the expected sample-id set per variant; a missing or
+   extra (variant, sample) cell is an error naming the counts.
+2. Every union variant appears in the genotyped output and vice versa (GBCMS writes zero-coverage
+   rows rather than omitting them, so a missing variant means something else went wrong).
+3. Counts parse as non-negative integers; a fractional count is an error (we do not pass
+   `--fragment_count`, so none should appear).
+4. `Hugo_Symbol` / `Variant_Classification` of the GBCMS row agree with the union row (catches a
+   silent de-duplication or a row-order assumption breaking).
+5. Zero-depth cells (`t_ref_count + t_alt_count == 0`) are counted
+   (`n_zero_depth_cells`, `frac_zero_depth_cells`) and **not** imputed (Ruling 8); the task fails
+   when `frac_zero_depth_cells > --max-zero-depth-frac` (default 0.05), which is a wrong
+   BAM / wrong capture kit / wrong contig set, not biology.
+
+Metrics: `n_variants`, `n_samples`, `n_cells`, `n_zero_depth_cells`, `frac_zero_depth_cells`,
+`n_called_cells`, `n_genotyped_only_cells`, `n_multiallelic_positions`, and per sample
+`n_called`, `median_depth`, `n_alt_support_ge1`.
+
+### Ruling 7 — What goes away in `CREATEINPUTMULTI`, and why the old counter had to go anyway
+
+`PHYLOWGS_CREATEINPUTMULTI` keeps its interface (`[pmeta, sample_ids, mafs, cnvs]` → `cnv_data.txt`,
+`ssm_data.txt`, `sample_order.tsv`) and its container, script and (absent) `ext.args`. Removed:
+the whole awk/`sort`/`comm` imputed-sites block, the `imputed` output, `PHYLOWGS_JOINT.out.imputed`
+and its `log.info` line in `MULTISAMPLE_NEOEDIT`.
+
+Two reasons, and the second matters more:
+
+1. With genotyped inputs no sample has a missing cell, so the quantity is identically zero.
+2. **The counter was already always zero.** It compares keys of the form `chr_pos_ref_alt` against
+   `cut -f2` of `ssm_data.txt` — but `VariantFormatter.format_variants` writes that column
+   (`gene`/`variant_name`) as `"%s_%s" % (CHROM, POS)`, i.e. `chrom_pos` only (the `ID` branch is
+   dead: `parse_variants` builds `VariantId(CHROM, POS, None)`). `comm -12` therefore never
+   matched a single key. A metric that cannot be non-zero is worse than none; it is removed rather
+   than fixed, since Ruling 6's `genotype_metrics.tsv` reports the same thing from real counts.
+
+The script-internal `impute_missing_total_reads` / `impute_missing_ref_reads` live in the
+`phylowgs:v1.5.2-msk` container and are **not** touched; they simply stop firing (no NaN cells).
+In their place the module gains a positive check on its own output: every `ssm_data.txt` row's `a`
+and `d` must have exactly S comma-separated values, and the task fails otherwise.
+
+### Ruling 8 — What the counts must look like for `create_phylowgs_inputs.py`
+
+Verified by reading the vendored script (`MafParser._parse_maf` / `_filter`, `parse_variants`,
+`VariantFormatter.format_variants`, `main`):
+
+- The MAF path reads **only** `Chromosome`, `Variant_Type`, `Start_Position`, `FILTER`,
+  `t_ref_count`, `t_alt_count`, `Reference_Allele`, `Tumor_Seq_Allele2`.
+- **There is no depth filter and no VAF filter.** `a = t_ref_count`, `d = t_ref_count + t_alt_count`
+  (not `t_depth`, and not GBCMS's DP). `mu_r = 1 − error_rate`, `mu_v = 0.5 − error_rate` (or
+  `error_rate` on Y/M and on X when sex is male); nothing else looks at the counts.
+- Rows are dropped only for `FILTER == "TRUE"`, a non-canonical contig, or (with the default
+  `--regions normal_and_abnormal_cn`) lying in multiple abnormal or unlisted CN regions.
+- `DEL` rows are keyed at `Start_Position − 1`; insertions use `I`/`D` allele placeholders. The
+  splitter changes neither, so the key arithmetic is unchanged.
+
+So the requirements on GBCMS counts are exactly: non-negative integers, `FILTER` not `TRUE`, a bare
+canonical contig, and a sensible `d`.
+
+**Zero-depth cells are kept as `a = 0, d = 0`, not imputed.** A site with no coverage in one tumor
+is genuinely uninformative there, and `d = 0` is the honest encoding of that; the old imputation
+instead asserted "absent at imputed depth", which is the bias this change removes. The 5% guard of
+Ruling 6 catches the pathological case. **UNVERIFIED**: that PhyloWGS's sampler tolerates a `d = 0`
+cell (the binomial term is degenerate but should contribute nothing; no division by `d` was found
+in the parser, the sampler was not read). Plan task G7 step 3 verifies it on a real container run
+with a deliberately zero-coverage cell, and the fallback if it does not — a `--min-depth` floor
+that raises `d` to 1 with `a = 1` and counts the affected cells — is specified there.
+
+### Ruling 9 — Peptides and `generate_input` keep the union annotation MAF (one row per variant)
+
+John's question was whether `generate_input` should be fed the per-sample genotyped MAF. **No.**
+
+- `generate_input.py` never reads `t_ref_count`, `t_alt_count`, `t_depth` or
+  `Tumor_Sample_Barcode` (grepped, recorded in `notes/2026-12-15-generate-input-multisample-design.md`
+  §1.1): the only MAF columns it touches are `Variant_Type`, `Variant_Classification`,
+  `Chromosome`, `Start_Position`, `Reference_Allele`, `Tumor_Seq_Allele2`, `Hugo_Symbol`,
+  `Feature`. A genotyped MAF would therefore be *annotation-identical* to the union MAF by
+  construction — the swap buys nothing.
+- It would cost the two name-based guards: `MULTISAMPLE_NEOEDIT.checkViewInputs` asserts each
+  view's MAF is `<patient>.union.maf`, which is what makes "every view sees the same clone
+  content" checkable by name rather than by a later metric.
+- One row per variant is also what `GENERATE_MUTATED_PEPTIDES` needs; since the union MAF is
+  already one row per variant, **no dedupe step is needed anywhere** (the S-row form exists only
+  between GBCMS and the splitter).
+
+So: union annotation MAF → peptides, netMHC, `generate_input` (all per patient, unchanged);
+per-sample genotyped MAFs → `create_phylowgs_inputs.py` only.
+
+### Ruling 10 — A local multi-BAM GBCMS module; upstream PR later
+
+`modules/msk/gbcms` takes **one** BAM (`--bam ${meta.sample}:${bam}`), and `modules/msk/**` is not
+edited in this repo (project rule). `modules/msk/genotypevariants/all` wraps GBCMS through
+`genotype_variants small_variants all`, which is built around DMP duplex/simplex BAM layouts and
+per-sample invocation — the wrong shape for "S BAMs, one variant list, one output".
+
+New `modules/local/gbcms/multibam` (process `GBCMS_MULTI`), container
+`ghcr.io/msk-access/gbcms:1.2.5` (the same tag as the msk module):
+
+```groovy
+input:
+tuple val(pmeta), val(sample_ids), path(bams, stageAs: 'bam?/*'), path(bais, stageAs: 'bam?/*'), path(sites_maf)
+path fasta
+path fai
+output:
+tuple val(pmeta), path("${pmeta.id}.genotyped.maf"), emit: maf
+path "versions.yml", emit: versions
+```
+
+Script: `GetBaseCountsMultiSample --fasta ${fasta} --maf ${sites_maf} --omaf --output ${pmeta.id}.genotyped.maf ${bam_args} ${args}`
+where `bam_args` is one `--bam <id>:<path>` per element of the **same rank-sorted stream** the
+union MAF and the joint input use (the interface contract of `PHYLOWGS_CREATEINPUTMULTI`, copied
+verbatim into this module's header). The module errors before running when the three lists differ
+in length, when a sample id is repeated (GBCMS exits on a duplicate sample name), or when an id
+contains `:` or whitespace (GBCMS splits `--bam` on `:` and requires exactly two pieces).
+`--omaf` is in the script, not `ext.args`: the output format is a contract with the splitter, not
+a tunable. Quality knobs stay in `ext.args` so they are part of the task hash.
+
+An upstream PR adding a repeated-`--bam` variant to `mskcc-omics-workflows/modules` is the right
+end state (route: the `contributing-msk-workflows` skill) but is **out of scope for this branch**;
+the local module is written so it can be moved with only its include path changing.
+
+### Ruling 11 — Samplesheet: `bam` and `bai`, patient-level only
+
+`assets/schema_input_multisample.json` gains two required columns; `assets/schema_input.json`
+(sample-level) is untouched, so a sample-level run cannot be asked for BAMs it does not need.
+
+| Column | Schema |
+|---|---|
+| `bam` | `format: file-path`, `exists: true`, `pattern: ^\S+\.bam$` |
+| `bai` | `format: file-path`, `exists: true`, `pattern: ^\S+\.(bai\|bam\.bai)$` |
+
+GBCMS looks for `X.bai` first, then `X.bam.bai`, so both spellings are accepted and the file is
+staged next to the BAM. The pipeline-level channel map in
+`subworkflows/local/utils_nfcore_neoqual-nf_pipeline/main.nf` becomes mode-aware (6 elements with
+`--multisample`, 4 without), and `MULTISAMPLE_INPUT` emits
+`tumors: [meta, maf, facets, hla, bam, bai]`.
+
+`make_samplesheet.py --multisample` (repo `neoantigen_reporun`, branch
+`feat/multisample-samplesheet`) gains `--bam-root` / `--bam-glob`, writes the two columns, and
+**skips and counts** rows with no BAM or no index (`no_bam`, `no_bai`) in the existing
+skip-counter style; with `--multisample` and no BAM resolvable for any row it exits non-zero
+rather than writing a sheet the pipeline will reject. The exact TEMPO BAM layout is open
+question 1.
+
+### Ruling 12 — Resources: one GBCMS job per patient
+
+`label 'process_medium'` plus, in `conf/modules.config`:
+
+```groovy
+withName: '.*MULTISAMPLE_NEOEDIT:GBCMS_MULTI' {
+    cpus   = 4
+    memory = { 12.GB * task.attempt }
+    time   = { 4.h * task.attempt }
+    ext.args = { "--thread ${task.cpus} --maq 20 --baq 0 --filter_duplicate 1" }
+    publishDir = [ path: { "${params.outdir}/${pmeta.id}/genotyped" }, ... ]
+}
+```
+
+Sizing rationale (from the source; runtime is **UNVERIFIED**): GBCMS loads the entire reference
+FASTA into a `std::map<string,string>` (~3.1 GB for GRCh37 plus any decoys), and each thread holds
+the alignments of its current ≤10 kb / ≤10 000-variant block, so 12 GB is the reference plus
+headroom. `--thread` parallelises blocks **within** one BAM; BAMs are processed sequentially, so
+wall time scales with S, not with threads, and more than ~4–8 threads gains little. WES with
+S ≤ 4 and ≤ ~5 000 sites is expected to be minutes per BAM plus a ~1-minute FASTA load; 4 h at
+attempt 1 is ~10x headroom. Defaults kept deliberately: MAPQ ≥ 20, BAQ 0, duplicates filtered,
+improper pairs **not** filtered, positive-strand counts on (free), fragment counts **off** (they
+can be fractional, and nothing reads them).
+
+New params (`nextflow.config` + `nextflow_schema.json`): `gbcms_fasta` (uncompressed, indexed
+reference FASTA matching the BAMs) and `gbcms_fasta_fai`. `params.reference_fasta` cannot be
+reused: it is a **bgzipped** Ensembl FASTA (`conf/prod.config`, `conf/juno.config`) and GBCMS reads
+plain text. Also `gbcms_max_zero_depth_frac` (default 0.05) and `multisample_min_genotyped_alt`
+(default 0 = off).
+
+### Ruling 13 — Tests: tiny synthetic BAMs, a fake GBCMS, and one real container run on Iris
+
+- **Tiny BAMs.** `samtools 1.x` and `pysam 0.23.3` are both available locally, so
+  `tests/fixtures/multisample/make_bam_fixture.py` (deterministic, seed 0) writes a ~2 kb synthetic
+  reference (`ref.fa` + `.fai`, contigs `1` and `2`) and one small coordinate-sorted BAM + index per
+  fixture tumor, covering the fixture MAFs' positions with hand-set ref/alt reads, including: a
+  variant called in `s1` only, one with **zero coverage** in `s2`, one indel, and one
+  multi-allelic position. All synthetic; no patient data, no ID-shaped names.
+- **Fake GBCMS.** `tests/fixtures/multisample/fake_gbcms.py` (same pattern as
+  `tests/fixtures/netmhc/fake_netmhcpan.py`) emits a valid `--omaf` table (39 fixed columns +
+  the three `_forward` columns, S rows per variant, `Tumor_Sample_Barcode` = the `--bam` sample
+  name) so the module, the splitter and the wiring are testable without the amd64 container.
+- **Real container.** `ghcr.io/msk-access/gbcms:1.2.5` is amd64-only; amd64 images segfault under
+  qemu on this Mac (recorded for `neoantigen-utils-base:1.6.1`), so **no local docker run is
+  attempted**. Iris has singularity; the image is **not** in
+  `/data1/core005/orgeraj/multisample_pilot/sif_cache` (only other images are) and must be pulled
+  there first. One real run on the synthetic fixture (plan G7) is the gate for the zero-depth
+  question of Ruling 8 and for the `--omaf` column assumptions of Ruling 6.
+- **UNVERIFIED**: that `ghcr.io/msk-access/gbcms:1.2.5` was built from tag `v1.2.5` (the repo has
+  no Dockerfile). G7 step 1 records `GetBaseCountsMultiSample --help`'s version string from the
+  pulled image.
+
+### Ruling 14 — Multi-allelic positions stay a counted, known defect
+
+`create_phylowgs_inputs.py` keys variants on `(CHROM, POS)` only (`VariantId(..., ID=None)`), so two
+union rows at one position with different alternate alleles collapse into **one** ssm, with the
+later row's counts winning per sample. This is pre-existing and also affects the single-sample
+path. It is not fixed here, but it gets better and visible: because every per-sample genotyped MAF
+now holds the same rows in the same order, the collapse is at least identical across samples
+(previously each tumor's own MAF could resolve it differently). `n_multiallelic_positions` is
+counted in both `union_metrics.tsv` and `genotype_metrics.tsv` and logged per patient. Reported to
+John as a separate pre-existing defect (open question 5).
+
+## 4. Flow after this amendment (patient-level mode)
+
+```
+per tumor:   MAF_NORMALISE_CHROM (bare chrom)            -> "called sites" source
+per patient: HLA_CHECK (gates everything)
+             PATIENT_UNION_MAF  -> <patient>.union.maf      (annotation, 1 row/variant)
+                                -> <patient>.gbcms_sites.maf (FASTA-style contigs)
+                                -> union_metrics.tsv
+             GBCMS_MULTI (S BAMs, one site list)          -> <patient>.genotyped.maf (S rows/variant)
+             MAF_SPLITGENOTYPED                           -> <sample>.genotyped.maf x S, genotype_metrics.tsv
+             MULTISAMPLE_PEPTIDES on the union MAF        (peptides + netMHC once per patient)
+per patient: PHYLOWGS_CREATEINPUTMULTI(<sample>.genotyped.maf x S, cnvs x S)
+             PHYLOWGS_MULTIEVOLVE(GO) + WRITERESULTS(GO)
+fan out:     PHYLOWGS_SELECTVIEW -> NEOANTIGENUTILS_NEOANTIGENINPUT (union MAF + union netMHC)
+             NEOEDIT_VIEWMETRICS (fail-on-drop) ; NEOANTIGEN_EDITING
+per tumor:   CONVERTANNOTJSON -> NEOEDIT_PERTUMORCOUNTS (called = original per-tumor MAF)
+per patient: NEOEDIT_PRESENCEMATRIX ; MULTISAMPLE_FAILED_PATIENTS
+```
+
+Terminal outputs that the failed-patient gate waits on become: the presence matrices, the
+per-tumor counts table, `multisample_view_metrics.tsv` and the restored netMHC TSVs (the step-4
+and pairs tables are gone).
+
+## 5. Risks added or changed by this amendment
+
+1. **GBCMS exits the whole run** on a contig missing from a BAM, a duplicate sample name, or a
+   non-existent BAM path. One patient's bad BAM therefore stops new submissions for all (the
+   existing `errorStrategy finish`), unlike an HLA mismatch. Accepted for now; making it a
+   per-patient failure through the existing failed-patients table is open question 3.
+2. **Malformed MAF rows are undefined behaviour in GBCMS** (no field-count check, `split()` drops a
+   trailing empty field, CRLF leaves `\r`). Mitigated by Ruling 3's writer, which controls every
+   byte of the site MAF.
+3. **`d = 0` cells** (Ruling 8) — UNVERIFIED against the sampler; G7 gates it.
+4. **Image provenance** for `gbcms:1.2.5` — UNVERIFIED (Ruling 13).
+5. **Runtime and memory** for GBCMS on real WES BAMs — UNVERIFIED (Ruling 12); the pilot measures
+   it.
+6. **Wall-clock cost per patient** grows by one sequential pass over S BAMs before PhyloWGS can
+   start. Small next to a 168 h joint fit, but it is on the critical path, and `-resume` reruns it
+   whenever the site list changes.
+7. **Multi-allelic collapse** (Ruling 14) — pre-existing, now counted.
+8. **The pilot's engine comparison loses its sharpest numbers** (Σ, `delta_ll`): Go vs Python can
+   now only be compared on trees, clone structure and per-tumor counts (base spec §8 criterion 3
+   is void).
+
+## 6. Open questions only John can answer
+
+See the plan's final section; they are: the TEMPO BAM path layout, the uncompressed indexed
+reference FASTA to use on Iris, whether a GBCMS failure should fail one patient or the run, whether
+a genotype-support presence matrix is wanted, and whether the multi-allelic collapse should be
+fixed (in both modes) or left counted.

@@ -1,5 +1,18 @@
 # Multi-sample (per-patient) neoantigen pipeline with NeoantigenEditing steps 3–4
 
+> **STATUS (2026-12-17): PARTLY SUPERSEDED.** Read
+> `docs/superpowers/specs/2026-12-17-gbcms-genotyped-maf-amendment.md` first; it is authoritative
+> wherever the two disagree, and its §2 lists section by section what still stands. In short:
+> **NeoantigenEditing steps 3 and 4 are dropped entirely** (§1 goal 1, §3, §5.2's `NEOEDIT_PAIR`
+> bullet, §5.3's step-4/step-3 outputs, §6 `tilde_x`, §7 risk 10 and §8 criteria 1 and 3 are
+> superseded), and the **pooled-MAF / imputed-absent-variant approach is replaced** by genotyping
+> every union site in every one of a patient's BAMs with GetBaseCountsMultiSample (§5.2's
+> `CREATEINPUT_MULTI` bullet and §7 risk 3 are superseded; the patient-level samplesheet gains
+> `bam` and `bai` columns, extending §5.1). Everything else — the joint fit, the per-tumor views,
+> the union annotation MAF, the peptide/netMHC stage, the per-tumor Option B tables, the presence
+> matrix and the HLA gate — stands. Implementation plan:
+> `docs/superpowers/plans/2026-12-17-gbcms-genotyped-maf.md`.
+
 Date: 2026-12-15 (updated 2026-12-16, see "Changes since 2026-12-15" at the end). Branch
 `feat/multisample-neoedit`, off `feat/phylowgs-go-native` (4db5652), which is off
 `feature/release_candidate_2.0.0` ("v2").
@@ -156,7 +169,8 @@ per pair:    NEOEDIT_PAIR (new local module): (primary view, later view i) -> ti
     ids. Multi-transcript mode (`*.altMUT.fa`, `transcript_map.tsv`) is in progress and
     not wired: merge refuses when present.
 - **NEOANTIGEN_EDITING**: unchanged (per view). Produces `Effective_N`, `F_I`, `F_P` per clone.
-- **NEOEDIT_PAIR** (new local module, Python, container with numpy/scipy/pandas — the `neoantigen-editing:1.1`
+- **NEOEDIT_PAIR** — **SUPERSEDED 2026-12-17: removed entirely** (amendment Ruling 1). Historical:
+  (new local module, Python, container with numpy/scipy/pandas — the `neoantigen-editing:1.1`
   image if it has scipy; else a small new image): one task per (patient, later tumor i, engine):
   1. Contract checks (raise, not warn): both JSONs have the same number of trees, same `score` per tree, same
      clone_id set per tree; per tree root X = 1 and x = X − Σ child X ≥ −1e-6.
@@ -170,6 +184,11 @@ per pair:    NEOEDIT_PAIR (new local module): (primary view, later view i) -> ti
   Fix a basinhopping seed for reproducibility.
 
 ### 5.3 Outputs (per patient, under `outdir/<patient>/neoedit/`)
+
+**SUPERSEDED in part 2026-12-17** (amendment Rulings 1 and 2): the `*.step4.json`,
+`*.step3_clones.tsv`, `*.tilde.json`, `neoedit_step4.tsv` and `neoedit_pairs.tsv` outputs are
+removed; the per-view dropped-SSM metric moves to `<outdir>/multisample_view_metrics.tsv`. The
+per-tumor Option B outputs, the presence matrix and the union-MAF outputs stand.
 - `<patient>__<later>__<engine>.step4.json` and a row in `neoedit_step4.tsv`: Sigma_I, Sigma_P, KL_prediction,
   KL_null, N_eff, delta_ll, n_trees, n_clones_new (zeroed by tilde_x), engine, and the per-view dropped-SSM
   metric of the pair's primary and later views as `primary_*` / `later_*` columns: `n_ssm_joint`, `n_ssm_kept`,
@@ -207,6 +226,9 @@ per pair:    NEOEDIT_PAIR (new local module): (primary view, later view i) -> ti
 - Pilot only: `engine_compare.tsv` (see §8).
 
 ## 6. tilde_x (solved 2026-12-14; not in the authors' repo)
+
+**SUPERSEDED 2026-12-17** (amendment Ruling 1): steps 3 and 4 are dropped, so nothing computes
+`tilde_x`. Kept as the record of the derivation and its 550-tree reference check.
 
 Reverse-engineered from the authors' published patient data and reproduced **exactly in all 550 reference trees**
 (275 pairs × 2 views, tol 1e-6). Kill checks: zeroing whole subtrees fits 217/275; cutoff 0.0301 fits 273/275.
