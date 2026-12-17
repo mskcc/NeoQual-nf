@@ -117,7 +117,10 @@ per pair:    NEOEDIT_PAIR (new local module): (primary view, later view i) -> ti
   order. Inputs per view (updated 2026-12-16; **supersedes** "that tumor's MAF ... netMHC TSVs"): the patient's UNION MAF
   (bare chromosome names, `PATIENT_UNION_MAF`) and the patient's union netMHC TSVs, not per-tumor ones; the view's
   summ; the patient's shared muts/mutass; and the PRIMARY tumor's HLA file (the alleles netMHC ran with --
-  HLA_CHECK has already proved every tumor of the patient carries them). Wired as built (N5).
+  HLA_CHECK has already proved every tumor of the patient carries them). Wired as built (N5). Both the union MAF and
+  the view's own summ are checked BY NAME (`MULTISAMPLE_NEOEDIT.checkViewInputs`): a view handed another tumor's MAF
+  or another view's summ fails the run there, instead of surfacing later as a dropped-SSM count or a clone mismatch,
+  so neither `PATIENT_UNION_MAF` nor `PHYLOWGS_SELECTVIEW` may be given an `ext.prefix`.
   - **Union MAF**: one row per variant key (chr/`chr` prefix and `M`/`MT` unified); annotation conflicts between
     tumors are errors (same VEP run assumed); metrics (`n_variants_union`, private/duplicate/conflict counts) written
     per patient.
@@ -139,7 +142,11 @@ per pair:    NEOEDIT_PAIR (new local module): (primary view, later view i) -> ti
     `subworkflows/local/netmhc_scatter` and netMHCstabpan is NOT run (nothing downstream reads its TSVs). The neoSV
     FASTA would be concatenated into the same netMHCpan run with IDs that are not in the sidecar, so patient-level
     mode REFUSES a non-empty SV FASTA with an explanatory error (`checkNoSvFasta`); the samplesheet has no SV column
-    today, so this is a safety net. Multi-transcript mode (`*.altMUT.fa`, `transcript_map.tsv`) is in progress and
+    today, so this is a safety net. Publishing is OFF for the whole peptide subworkflow (keyed on the
+    `MULTISAMPLE_PEPTIDES` prefix, so the dedupe route's aliases -- `PEPTIDE_DEDUPE`, `SPLIT_PEPLIST`, `NETMHCPANPEP`,
+    `FORMATNETMHCPAN_PEP`, `MERGE_NETMHC_TSV_PEP`, `PEPTIDE_EXPAND` -- are covered too) and re-enabled only for the
+    rename sidecar and `PEPTIDE_RESTORE_IDS`' legacy-id TSVs: every other artifact of that stage carries the renamed
+    ids. Multi-transcript mode (`*.altMUT.fa`, `transcript_map.tsv`) is in progress and
     not wired: merge refuses when present.
 - **NEOANTIGEN_EDITING**: unchanged (per view). Produces `Effective_N`, `F_I`, `F_P` per clone.
 - **NEOEDIT_PAIR** (new local module, Python, container with numpy/scipy/pandas — the `neoantigen-editing:1.1`

@@ -1,0 +1,80 @@
+nextflow_function {
+
+    name "Test functions of MULTISAMPLE_NEOEDIT"
+    script "../main.nf"
+
+    tag "subworkflows"
+    tag "multisample_neoedit"
+
+    // checkViewInputs: the two guards on what ONE view's generate_input is handed. The pipeline
+    // can only be mis-wired in these two ways by a code change, so the guards are tested here
+    // directly -- a stub run of a correct wiring would pass whether or not they exist.
+    // vmeta as PHYLOWGS_SELECTVIEW builds it: id = <patient>__<tumor>__<engine>.
+    test("the patient's union MAF and the view's own summ pass") {
+
+        function "checkViewInputs"
+
+        when {
+            function {
+                """
+                input[0] = [id: 'patA__tA2__python', patient: 'patA', sample_id: 'tA2', engine: 'python']
+                input[1] = 'patA.union.maf'
+                input[2] = 'patA__tA2__python.summ.json.gz'
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result == true }
+            )
+        }
+    }
+
+    test("a per-tumor MAF instead of the union MAF fails") {
+
+        function "checkViewInputs"
+
+        when {
+            function {
+                """
+                input[0] = [id: 'patA__tA2__python', patient: 'patA', sample_id: 'tA2', engine: 'python']
+                input[1] = 'tA2.bare_chrom.maf'
+                input[2] = 'patA__tA2__python.summ.json.gz'
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.failed },
+                { assert function.stdout.any { it.contains("union MAF (patA.union.maf), got tA2.bare_chrom.maf") } ||
+                         function.errorReport.contains("union MAF (patA.union.maf), got tA2.bare_chrom.maf") }
+            )
+        }
+    }
+
+    test("another view's summ fails") {
+
+        function "checkViewInputs"
+
+        when {
+            function {
+                """
+                input[0] = [id: 'patA__tA2__python', patient: 'patA', sample_id: 'tA2', engine: 'python']
+                input[1] = 'patA.union.maf'
+                input[2] = 'patA__tA1__python.summ.json.gz'
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.failed },
+                { assert function.stdout.any { it.contains("own summ (patA__tA2__python.summ.json.gz), got patA__tA1__python.summ.json.gz") } ||
+                         function.errorReport.contains("own summ (patA__tA2__python.summ.json.gz), got patA__tA1__python.summ.json.gz") }
+            )
+        }
+    }
+}

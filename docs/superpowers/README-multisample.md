@@ -67,6 +67,16 @@ Under `<outdir>`: `neoedit_step4.tsv` (one row per pair, 23 columns: keys, step-
 
 Under `<outdir>/<patient>/peptide_ids/`: the rename sidecar and collision report of the patient's peptide run.
 
+Under `<outdir>/<patient>/neoantigenutils/`: the formatted netMHCpan (and netMHCstabpan) TSVs, with the LEGACY ids
+restored -- the files `generate_input.py` consumed, readable against the union MAF.
+
+Nothing else from the peptide stage is published, deliberately: netMHC runs on the renamed FASTAs, so the raw
+`*.netmhcpan.output` / `*.xls` (and the netMHCstabpan equivalents), the per-chunk and merged TSVs of the
+scatter/dedupe routes, and the chunk/peptide-list intermediates all carry `V<idx36>` identities that cannot be read
+against the MAF. Publishing is switched off for the whole patient-level peptide subworkflow and re-enabled only for
+the sidecar and the restored TSVs; the sidecar maps every `V<idx36>` back if a renamed artifact is ever needed from
+the work directory.
+
 ### cBioPortal caveat (union-scoped clone metrics)
 
 The per-tumor `.annotated.json` / `.input.json` make the exporter's per-tumor entities (NEOANTIGEN, MUTATION,

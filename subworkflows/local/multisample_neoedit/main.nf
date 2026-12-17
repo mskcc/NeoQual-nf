@@ -246,20 +246,24 @@ workflow MULTISAMPLE_NEOEDIT {
         .map { vmeta, view -> [vmeta.patient, vmeta, view] }
         .combine(ch_patient_inputs, by: 0)
         .map { _patient, vmeta, view, maf, hla, mut_tsv, wt_tsv ->
-            // A view fed its own tumor's MAF is exactly the defect this task removed (the view
-            // would drop every joint SSM private to another tumor), and it would otherwise only
-            // show up as a dropped-SSM count after generate_input had run.
-            if (maf.name != "${vmeta.patient}.union.maf") {
-                error "MULTISAMPLE_NEOEDIT (${vmeta.id}): generate_input must be given the patient's union MAF (${vmeta.patient}.union.maf), got ${maf.name}"
-            }
+            checkViewInputs(vmeta, maf.name, view.name)
             ["${vmeta.patient}::${vmeta.engine}".toString(), vmeta, view, maf, hla, mut_tsv, wt_tsv]
         }
         .combine(ch_joint.map { patient, engine, _summ, muts, mutass -> ["${patient}::${engine}".toString(), muts, mutass] }, by: 0)
 
+    // multiMap, not three independent maps of the same channel: generate_input's three input
+    // channels are zipped POSITIONALLY by Nextflow and the module does not cross-check
+    // meta/meta2/meta3, so the three parts must visibly come from one channel in one pass.
+    ch_input_parts = ch_input_assembled.multiMap { _k, vmeta, view, maf, hla, mut, wt, muts, mutass ->
+        maf_hla: [vmeta, maf, [], hla]
+        phylo:   [vmeta, view, muts, mutass]
+        netmhc:  [vmeta, mut, wt]
+    }
+
     NEOANTIGENUTILS_NEOANTIGENINPUT(
-        ch_input_assembled.map { _k, vmeta, _view, maf, hla, _mut, _wt, _muts, _mutass -> [vmeta, maf, [], hla] },
-        ch_input_assembled.map { _k, vmeta, view, _maf, _hla, _mut, _wt, muts, mutass -> [vmeta, view, muts, mutass] },
-        ch_input_assembled.map { _k, vmeta, _view, _maf, _hla, mut, wt, _muts, _mutass -> [vmeta, mut, wt] },
+        ch_input_parts.maf_hla,
+        ch_input_parts.phylo,
+        ch_input_parts.netmhc,
         ch_gtf_and_cdna
     )
     ch_versions = ch_versions.mix(NEOANTIGENUTILS_NEOANTIGENINPUT.out.versions.first())
@@ -417,6 +421,27 @@ workflow MULTISAMPLE_NEOEDIT {
     presence  = NEOEDIT_PRESENCEMATRIX.out.presence  // channel: [ val(pmeta), <patient>__<engine>.neoantigen_presence.tsv ]
     union_maf = PATIENT_UNION_MAF.out.maf    // channel: [ val(pmeta), <patient>.union.maf ]
     versions  = ch_versions                  // channel: [ versions.yml ]
+}
+
+// The two symmetric guards on what one view's generate_input is handed, as hard errors rather
+// than as something a later metric would notice (Ruling 9):
+//   - the MAF must be the PATIENT's union MAF (`<patient>.union.maf`). A view fed its own tumor's
+//     MAF is exactly the defect this task removed -- it would drop every joint SSM private to
+//     another tumor -- and that would only show up as a dropped-SSM count after generate_input
+//     had already run.
+//   - the summ must be THIS view's (`PHYLOWGS_SELECTVIEW` writes `<view id>.summ.json.gz`). A
+//     swapped summ would give the view another tumor's clone frequencies and would surface only
+//     later, as a clone-set mismatch.
+// Both are name-based, so no `ext.prefix` may be set on PATIENT_UNION_MAF or PHYLOWGS_SELECTVIEW
+// (noted in conf/modules.config next to those selectors).
+def checkViewInputs(Map vmeta, String maf_name, String summ_name) {
+    if (maf_name != "${vmeta.patient}.union.maf") {
+        error "MULTISAMPLE_NEOEDIT (${vmeta.id}): generate_input must be given the patient's union MAF (${vmeta.patient}.union.maf), got ${maf_name}"
+    }
+    if (summ_name != "${vmeta.id}.summ.json.gz") {
+        error "MULTISAMPLE_NEOEDIT (${vmeta.id}): generate_input must be given this view's own summ (${vmeta.id}.summ.json.gz), got ${summ_name}"
+    }
+    return true
 }
 
 // Joint per-patient outputs of one engine, keyed by patient and tagged with the engine:

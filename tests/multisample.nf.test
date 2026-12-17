@@ -68,6 +68,14 @@ nextflow_pipeline {
                 { assert pan_tasks.size() == 4 },
                 { assert restore_tasks.size() == 8 },
                 { assert published.findAll { it ==~ /^patient[AB]\/neoedit\/patient[AB]\.union\.maf$/ }.size() == 2 },
+                // --- only LEGACY-id netMHC artifacts are published (Ruling 5) ---
+                // the restored TSVs (MUT/WT x pan/stab per patient) and the rename sidecars are,
+                { assert published.findAll { it ==~ /^patient[AB]\/neoantigenutils\/patient[AB]\.(MUT|WT)\.(PAN|STAB)\.tsv$/ }.size() == 8 },
+                { assert published.findAll { it ==~ /^patient[AB]\/peptide_ids\/.*\.peptide_ids\.tsv$/ }.size() == 4 },
+                // and nothing else from the peptide stage: no raw netMHCpan/stabpan output or
+                // .xls, and no merged/expanded/chunk TSV, all of which carry the renamed ids.
+                { assert published.findAll { it ==~ /.*\.(netmhcpan\.output|netmhcstabpan\.output|xls)$/ }.isEmpty() },
+                { assert published.findAll { it ==~ /^patient[AB]\/(netmhcpan|netmhcstabpan|merge|peptide|split|format)\/.*/ }.isEmpty() },
                 // --- per-tumor (Option B) outputs, published under <patient>/<tumor>/ ---
                 { assert pertumor.size() == 10 },
                 { assert presence.size() == 4 },
@@ -156,6 +164,59 @@ nextflow_pipeline {
                 // both views' generate_input ran (one engine only here)
                 { assert tasks.findAll { it.name.contains('NEOANTIGENUTILS_NEOANTIGENINPUT') }.size() == 2 },
                 { assert published.findAll { it ==~ /^patientA\/t[A][12]\/patientA__tA[12]__python_neoantigens\.tsv$/ }.size() == 2 }
+            )
+        }
+    }
+
+    test("multisample_stub_dedupe_route") {
+
+        // The opt-in dedupe route (params.netmhc_dedupe = 'wt'): WT goes through the peptide-list
+        // aliases (PEPTIDE_DEDUPE -> SPLIT_PEPLIST -> NETMHCPANPEP -> FORMATNETMHCPAN_PEP ->
+        // MERGE_NETMHC_TSV_PEP -> PEPTIDE_EXPAND) and MUT stays on the plain chunk-scatter route.
+        // Those aliases are why the publish rule is keyed on the MULTISAMPLE_PEPTIDES prefix: a
+        // `withName` selector naming MERGE_NETMHC_TSV never matched MERGE_NETMHC_TSV_PEP, so the
+        // merged/expanded TSVs (renamed ids) were published next to the restored ones.
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                phylowgs_engine = 'python'
+                netmhc_dedupe = 'wt'
+                netmhc_chunk_size = 50
+                input = new File("${outputDir}/../samplesheet_stub_dedupe.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    def fx = "${projectDir}/tests/fixtures/multisample"
+                    f.text = "sample,maf,facets_hisens_cncf,hla_file,patient,order\n" +
+                             "tA1,${fx}/s1.maf,${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientA,1\n" +
+                             "tA2,${fx}/s2.maf,${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientA,2\n"
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            def names = workflow.trace.tasks().collect { it.name }
+            def published = getAllFilesFromDir(params.outdir, relative: true, includeDir: false).collect { it.toString() }
+
+            assertAll(
+                { assert workflow.success },
+                // the WT side really took the peptide-list route, the MUT side the plain one
+                { assert names.any { it.contains('PEPTIDE_DEDUPE') } },
+                { assert names.any { it.contains('SPLIT_PEPLIST') } },
+                { assert names.any { it.contains('NETMHCPANPEP') } },
+                { assert names.any { it.contains('FORMATNETMHCPAN_PEP') } },
+                { assert names.any { it.contains('MERGE_NETMHC_TSV_PEP') } },
+                { assert names.any { it.contains('PEPTIDE_EXPAND') } },
+                { assert names.any { it.contains('SPLIT_PEPTIDES') } },
+                // restore still runs on both sides and generate_input gets both TSVs
+                { assert names.findAll { it.contains('PEPTIDE_RESTORE_IDS') }.size() == 2 },
+                { assert names.findAll { it.contains('NEOANTIGENUTILS_NEOANTIGENINPUT') }.size() == 2 },
+                // ONLY the legacy-id TSVs are published: no alias output escapes (I1/I2)
+                { assert published.findAll { it ==~ /^patientA\/neoantigenutils\/patientA\.(MUT|WT)\.PAN\.tsv$/ }.size() == 2 },
+                { assert published.findAll { it ==~ /.*\.(netmhcpan\.output|netmhcstabpan\.output|xls|pep)$/ }.isEmpty() },
+                { assert published.findAll { it ==~ /^patientA\/(netmhcpan|netmhcstabpan|merge|peptide|split|format|dedupe|expand)\/.*/ }.isEmpty() }
             )
         }
     }
