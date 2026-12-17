@@ -196,3 +196,51 @@ path and the container exited immediately after the write, so this looks like a 
 artifact of the qemu + bind-mount setup, not a netMHCpan behaviour. It is also the reason the merge
 asserts row counts against the manifest instead of trusting that each chunk's output exists and is
 non-empty: a silently truncated chunk output must fail the run.
+
+# E4: real-binary end to end, plain FASTA run vs dedupe + scatter + merge + expand (N4b Step 3)
+
+Fixture `tests/fixtures/netmhc/dedupe/real_big.fa` (6 synthetic 25-aa records, 198 enumerated
+9/10-mers, all distinct), alleles `HLA-A02:01,HLA-B07:02`, chunk size 50 -> 4 chunks of
+50/50/50/48 peptides. Every netMHCpan call is the one the modules build; the chunk calls are exactly
+`modules/local/netmhc/netmhcpanpep/main.nf`'s command line.
+
+```bash
+python3 bin/dedupe_peptides.py --fasta real_big.fa --out-pep real_big.unique.pep \
+    --expansion real_big.expansion.tsv --metrics real_big.dedupe_metrics.tsv
+#   -> 198 enumerated peptides -> 198 unique, n_short_records=0, n_ids_mangled=0
+python3 bin/split_peplist.py --chunk-size 50 --prefix S.MUT real_big.unique.pep
+#   -> chunks=4 peptides=198 blank_lines=0
+
+# in netmhctools:1.1.1 (amd64 under qemu):
+$N -s 0 -BA 1 -f real_big.fa -a $A -l 9,10 -inptype 0 -xls -xlsfile S.MUT.xls > S.MUT.netmhcpan.output
+for k in 0000 0001 0002 0003; do
+  $N -s 0 -BA 1 -p -f S.MUT.chunk_$k.pep -a $A -inptype 1 -xls -xlsfile S.chunk_$k.MUT.xls \
+     > S.chunk_$k.MUT.netmhcpan.output
+done
+# in neoantigen-utils-base:1.6.1: format each with --id S / --id S.chunk_<k>, --type_MUT
+
+# chunks handed to the merge in REVERSE order on purpose:
+python3 bin/merge_netmhc_tsv.py --manifest ../S.MUT.chunk_manifest.tsv \
+    $(ls ../S.chunk_*_netmhcpan.output.MUT.tsv | sort -r)        # -> 396 rows
+python3 bin/expand_netmhc.py --results S_netmhcpan.output.MUT.tsv \
+    --expansion ../real_big.expansion.tsv --alleles 'HLA-A02:01,HLA-B07:02' --out expanded.tsv
+```
+
+| check | result |
+|---|---|
+| fresh plain FASTA run vs the committed `dedupe/real_big.plain.tsv` | **byte-identical**, md5 `aca787306c89e676ece926794f90d354` (the formatted TSV is reproducible) |
+| merged 4-chunk peptide-list TSV vs the committed single peptide-list run | same 396 rows, row sets EQUAL, order differs (expected: each chunk sorts within itself) |
+| expanded rows vs plain rows | 396 vs 396, **row set equal on all 16 columns** |
+| byte/row-order identical | **no** - first divergence at row 23 of 396, 66 rows in printed-score tie groups (17 of 24 (record, length, allele) groups carry a tie) |
+| WTdict first-row affinity (generate_input 1.6.1 L576) | 24 keys, **all equal**, 0 mismatches |
+
+md5s: chunk TSVs `fb4d0342844530309212b9b6002542aa`, `233f6fb8d13d2c9de4ad19735f8db361`,
+`f372c0431cfa27ba4a0d86cec102ca0f`, `5c719b95491faae4a46de5a12ec0f610`; merged peptide-list TSV
+`8cc56c76a93393f5df500e30326c871a`; expanded TSV `6c5546c1ea6a84088cd8138b50bdb8fc`.
+
+The same chain is pinned in tree without Docker by
+`tests/python/test_split_peplist.py::test_real_binary_dedupe_scatter_expand_equals_plain_values`
+and `::test_real_binary_dedupe_scatter_keeps_the_wtdict_first_row_affinity`, which replay the
+per-chunk runs by slicing the committed peptide-list TSV (sound because peptide-list mode scores
+every line independently), and by `::test_one_chunk_per_peptide_still_equals_plain_values`
+(198 chunks of 1).

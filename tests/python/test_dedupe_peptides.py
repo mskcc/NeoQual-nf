@@ -495,3 +495,35 @@ def test_mode_policy_matches_the_documented_table():
     for (mode, side), applies in table.items():
         assert applies in ("yes", "no")
         assert dp.dedupe_applies(mode, side) is (applies == "yes"), (mode, side)
+
+
+# --- the restored Identity is the one netMHCpan itself prints (N4b) ------------------------
+
+def test_record_id_follows_the_netmhcpan_name_rule(tmp_path):
+    """A >15-character or odd-charactered header must reach the expansion TRUNCATED and mapped.
+
+    Otherwise the dedupe route writes an Identity the plain FASTA route never produced, and
+    generate_input matches different rows (the 16-character chr-prefixed indel name of the
+    id-encoding note, §1.2/L4). The rename route's 9-character ids are unaffected.
+    """
+    seq = "ACDEFGHIKLMNPQRST"
+    fa = tmp_path / "raw.MUT.sequences.fa"
+    fa.write_text(f">chr22_12345678_MT_M extra words here\n{seq}\n"
+                  f">has.dots|and:colons_M\n{seq}\n"
+                  f">V1_M\n{seq}\n")
+    metrics = {}
+    _unique, expansion = dp.enumerate_unique([str(fa)], metrics=metrics)
+    ids = sorted({row[0] for row in expansion})
+    assert ids == ["V1_M", "chr22_12345678_", "has_dots_and_co"]
+    assert all(len(i) <= 15 for i in ids)
+    assert metrics["n_ids_mangled"] == 2            # V1_M is already netMHCpan-safe
+    assert dp.netmhc_identity("V1_M") == "V1_M"
+
+
+def test_two_headers_colliding_under_the_name_rule_raise(tmp_path):
+    """The legacy silent mis-assignment (note §2.2) becomes a loud failure on the dedupe route."""
+    seq = "ACDEFGHIKLMNPQRST"
+    fa = tmp_path / "raw.MUT.sequences.fa"
+    fa.write_text(f">chr22_12345678_MT_M\n{seq}\n>chr22_12345678_WT_M\n{seq}\n")
+    with pytest.raises(ValueError, match=r"duplicate record id chr22_12345678_ "):
+        dp.enumerate_unique([str(fa)])

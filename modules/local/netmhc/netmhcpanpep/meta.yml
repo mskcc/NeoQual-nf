@@ -1,0 +1,82 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "netmhcpanpep"
+description: |
+  netMHCpan 4.1 in PEPTIDE-LIST mode (`-p -inptype 1`) on one `.pep` chunk: the mode the
+  `params.netmhc_dedupe` route needs. A LOCAL mirror of modules/msk/netmhcpan4 (same container
+  `netmhctools:1.1.1`, same conda environment, same `-s 0 -BA 1 -a <hla>`, same TMPDIR handling,
+  same `<prefix>.<TYPE>.netmhcpan.output` / `<prefix>.<TYPE>.xls` names and the same output meta),
+  because that module hard-codes FASTA mode (`-f combined_input.fa -l 9,10 -inptype 0`, built from
+  `cat inputFasta inputSVFasta`) and appends `ext.args` after those flags, so `-p -inptype 1` cannot
+  be passed to it. Nothing under modules/msk is edited; the upstream change goes through the proper
+  release path later.
+  `-l` is deliberately NOT passed: probed against the real binary (netmhctools:1.1.1, netMHCpan
+  4.1b; docs/superpowers/notes/2026-12-16-netmhc-scatter-evidence.md, N4b Step 1) it is IGNORED in
+  peptide-list mode - the length of each LINE decides and an 8-, 11- or 12-mer is scored - so the
+  list must already hold exactly the k-mers a FASTA run would enumerate (bin/dedupe_peptides.py).
+  Also probed: `X` peptides are accepted and scored with values identical to FASTA mode (0
+  mismatches on all 12 value columns), blank lines are skipped, a duplicate line is scored TWICE
+  (bin/split_peplist.py refuses duplicates), a missing trailing newline still yields the last
+  peptide, and an empty list prints `Error. No Peptide entries read` with no data rows and exit 0.
+  Every output row has `pos` 1 and `Identity` PEPLIST; bin/expand_netmhc.py restores both.
+  netMHCpan-4 only: netMHCstabpan's and netMHC-3's peptide-list behaviour has not been measured.
+keywords:
+  - netmhcpan
+  - peptide
+  - immune
+  - genomics
+tools:
+  - "netmhcpan":
+      description: "Predicts binding of neoantigen peptides (peptide-list mode)"
+      homepage: "https://services.healthtech.dtu.dk/services/NetMHCpan-4.1/"
+      documentation: "https://services.healthtech.dtu.dk/services/NetMHCpan-4.1/"
+      licence: ["MIT"]
+      identifier: biotools:netmhcpan
+input:
+  - - meta:
+        type: map
+        description: |
+          Groovy Map containing sample information, e.g. `[ id:'sample1.chunk_0000' ]`
+    - inputPep:
+        type: file
+        description: |
+          Peptide list, one peptide per line (a chunk of `unique.pep` from PEPTIDE_DEDUPE, split by
+          SPLIT_PEPLIST). No FASTA headers; no SV FASTA is concatenated in this mode.
+        pattern: "*.pep"
+    - hlaString:
+        type: string
+        description: |
+          HLA string from generatehlastring; a comma-separated list of alleles, passed verbatim to
+          `-a`. netMHCpan prints them as `HLA-A*02:01` while `-a` takes `HLA-A02:01`;
+          bin/expand_netmhc.py normalises both spellings.
+    - inputType:
+        type: string
+        description: "'MUT' or 'WT'; only used for the output file names and `meta.typeMut`"
+        pattern: "WT,MUT"
+output:
+  - xls:
+      - output_meta:
+          type: map
+          description: input meta plus typeMut, fromStab=false, fromPan=true (as NETMHCPAN4)
+      - "*.xls":
+          type: file
+          description: netMHCpan XLS dump (unused downstream; kept for parity with NETMHCPAN4)
+          pattern: "*.WT.xls,*.MUT.xls"
+  - netmhcpanoutput:
+      - output_meta:
+          type: map
+          description: input meta plus typeMut, fromStab=false, fromPan=true (as NETMHCPAN4)
+      - "*.netmhcpan.output":
+          type: file
+          description: |
+            Raw netMHCpan output of the peptide-list run, consumed unchanged by
+            NEOANTIGENUTILS_FORMATNETMHCPAN
+          pattern: "*.WT.netmhcpan.output,*.MUT.netmhcpan.output"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"

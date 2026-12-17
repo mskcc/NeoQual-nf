@@ -1,6 +1,6 @@
 nextflow_workflow {
 
-    name "Test Subworkflow NETMHC_SCATTER (scatter vs unsplit, fake netMHCpan)"
+    name "Test Subworkflow NETMHC_SCATTER (scatter and dedupe vs unsplit, fake netMHCpan)"
     script "./scatter_vs_unsplit.nf"
     workflow "SCATTER_VS_UNSPLIT"
     config "../../../../tests/config/netmhc_scatter_fake.config"
@@ -18,11 +18,12 @@ nextflow_workflow {
     // real formatter, produced outside Nextflow). Fixture: 8 synthetic records of length
     // 25,25,9,8,60,25,30,25 -> 33,33,1,0,103,33,43,33 enumerated 9/10-mers (279), 3 alleles.
 
-    test("scatter_equals_unsplit") {
+    test("scatter_equals_unsplit (and dedupe_off_route_unchanged)") {
 
         when {
             params {
                 netmhc_chunk_size = 50
+                netmhc_dedupe     = 'off'
                 fake_netmhcpan    = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
                 outdir            = "$outputDir"
             }
@@ -60,7 +61,10 @@ nextflow_workflow {
                 { assert lines(un.MUT[1]).size() == 1 + 279 * 3 },
                 { assert lines(sc.MUT[1]) == lines(un.MUT[1]) },
                 { assert lines(sc.WT[1])  == lines(un.WT[1]) },
-                { assert lines(un.MUT[1]) == expected }
+                { assert lines(un.MUT[1]) == expected },
+                // netmhc_dedupe = 'off': every side went through the FASTA (plain) route
+                { assert man.MUT.every { it.split('\t')[1].endsWith('.fa') } },
+                { assert man.WT.every  { it.split('\t')[1].endsWith('.fa') } }
             )
         }
     }
@@ -126,6 +130,153 @@ nextflow_workflow {
                 { assert un.size() == 1 + (279 + 43 + 7) * 3 },
                 { assert un.count { it.contains('SV1A_M') } == 43 * 3 && un.count { it.contains('SV2B_M') } == 7 * 3 },
                 { assert sc == un }
+            )
+        }
+    }
+
+    test("dedupe_scatter_equals_plain_values_on_fake") {
+
+        // netmhc_dedupe = 'all': BOTH sides go PEPTIDE_DEDUPE -> SPLIT_PEPLIST -> NETMHCPANPEP
+        // (-p -inptype 1) -> FORMATNETMHCPAN -> MERGE_NETMHC_TSV -> PEPTIDE_EXPAND. The oracle is
+        // the unsplit FASTA-mode run of the same fixture. Equivalence is by VALUES (row set on all
+        // 16 columns) plus the WT affinity generate_input keeps, NOT by bytes: inside a
+        // printed-score tie group the binary's row order cannot be reconstructed
+        // (docs/superpowers/notes/2026-12-16-netmhc-id-encoding.md section 5.2).
+        when {
+            params {
+                netmhc_chunk_size = 50
+                netmhc_dedupe     = 'all'
+                fake_netmhcpan    = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
+                outdir            = "$outputDir"
+            }
+            workflow {
+                """
+                def fx  = '${projectDir}/tests/fixtures/netmhc/scatter'
+                def hla = 'HLA-A02:01,HLA-B07:02,HLA-C07:01'
+                input[0] = Channel.of(
+                    [ [ id:'S' ], file("\${fx}/scatter.MUT.sequences.fa", checkIfExists: true), [], hla, 'MUT' ],
+                    [ [ id:'S' ], file("\${fx}/scatter.WT.sequences.fa",  checkIfExists: true), [], hla, 'WT'  ]
+                )
+                """
+            }
+        }
+
+        then {
+            def byType = { ch -> ch.collectEntries { [ (it[0].typeMut ? 'MUT' : 'WT'), it ] } }
+            def un = byType(workflow.out.unsplit)
+            def sc = byType(workflow.out.scatter)
+            def rows = { p -> path(p.toString()).readLines().findAll { it }.drop(1) }
+            def head = { p -> path(p.toString()).readLines()[0] }
+            // generate_input.py 1.6.1 L576: the FIRST row of each (record, length, allele) group
+            // fixes the WT affinity, so that mapping must survive the re-ordering.
+            def wtdict = { ls ->
+                def d = [:]
+                ls.each { ln ->
+                    def f = ln.split('\t', -1)
+                    def k = f[10][0..-3] + '_' + f[2].length() + '_' + f[1].split('-')[1].replace(':', '').replace('*', '')
+                    if (!d.containsKey(k)) { d[k] = f[15] }
+                }
+                d
+            }
+            def man = workflow.out.manifest.collectEntries { [ (it[0].scatter_type): path(it[1].toString()).readLines().drop(1) ] }
+
+            assertAll(
+                { assert workflow.success },
+                // same output meta and file name as the unsplit run: the caller sees no difference
+                { assert sc.MUT[0] == un.MUT[0] && sc.WT[0] == un.WT[0] },
+                { assert sc.MUT[1].toString().endsWith('/S_netmhcpan.output.MUT.tsv') },
+                { assert sc.WT[1].toString().endsWith('/S_netmhcpan.output.WT.tsv') },
+                { assert head(sc.MUT[1]) == head(un.MUT[1]) },
+                // both sides really took the peptide-list route
+                { assert man.MUT.every { it.split('\t')[1].endsWith('.pep') } },
+                { assert man.WT.every  { it.split('\t')[1].endsWith('.pep') } },
+                { assert man.MUT.size() > 1 },
+                // values: identical row sets and row counts on all 16 columns
+                { assert rows(sc.MUT[1]).size() == rows(un.MUT[1]).size() },
+                { assert rows(sc.MUT[1]).sort(false) == rows(un.MUT[1]).sort(false) },
+                { assert rows(sc.WT[1]).size()  == rows(un.WT[1]).size() },
+                { assert rows(sc.WT[1]).sort(false)  == rows(un.WT[1]).sort(false) },
+                // the WT affinity generate_input keeps is unchanged
+                { assert wtdict(rows(sc.MUT[1])) == wtdict(rows(un.MUT[1])) },
+                { assert wtdict(rows(sc.WT[1]))  == wtdict(rows(un.WT[1])) }
+            )
+        }
+    }
+
+    test("wt_mode_leaves_mut_on_plain_route") {
+
+        // netmhc_dedupe = 'wt': the WT side is deduped (that is where 8-71 % of the predictions
+        // are saved) and the MUT side stays on the verbatim FASTA route, so the MUT TSV must still
+        // be byte-identical to the unsplit run.
+        when {
+            params {
+                netmhc_chunk_size = 50
+                netmhc_dedupe     = 'wt'
+                fake_netmhcpan    = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
+                outdir            = "$outputDir"
+            }
+            workflow {
+                """
+                def fx  = '${projectDir}/tests/fixtures/netmhc/scatter'
+                def hla = 'HLA-A02:01,HLA-B07:02,HLA-C07:01'
+                input[0] = Channel.of(
+                    [ [ id:'S' ], file("\${fx}/scatter.MUT.sequences.fa", checkIfExists: true), [], hla, 'MUT' ],
+                    [ [ id:'S' ], file("\${fx}/scatter.WT.sequences.fa",  checkIfExists: true), [], hla, 'WT'  ]
+                )
+                """
+            }
+        }
+
+        then {
+            def byType = { ch -> ch.collectEntries { [ (it[0].typeMut ? 'MUT' : 'WT'), it ] } }
+            def un = byType(workflow.out.unsplit)
+            def sc = byType(workflow.out.scatter)
+            def lines = { p -> path(p.toString()).readLines() }
+            def man = workflow.out.manifest.collectEntries { [ (it[0].scatter_type): path(it[1].toString()).readLines().drop(1) ] }
+
+            assertAll(
+                { assert workflow.success },
+                // MUT: plain route, byte-identical to the unsplit run
+                { assert man.MUT.every { it.split('\t')[1].endsWith('.fa') } },
+                { assert lines(sc.MUT[1]) == lines(un.MUT[1]) },
+                // WT: peptide-list route, equal by values
+                { assert man.WT.every { it.split('\t')[1].endsWith('.pep') } },
+                { assert lines(sc.WT[1]).drop(1).sort(false) == lines(un.WT[1]).drop(1).sort(false) },
+                { assert lines(sc.WT[1])[0] == lines(un.WT[1])[0] }
+            )
+        }
+    }
+
+    test("sv_fasta_keeps_a_covered_side_on_the_plain_route") {
+
+        // Decision: a side whose neoSV FASTA is non-empty stays on the verbatim route whatever
+        // netmhc_dedupe says (NETMHCPAN4 runs `cat fasta svfasta` as one run; the dedupe route has
+        // only been validated for the main peptide FASTA). So the MUT TSV stays byte-identical.
+        when {
+            params {
+                netmhc_chunk_size = 50
+                netmhc_dedupe     = 'all'
+                fake_netmhcpan    = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
+                outdir            = "$outputDir"
+            }
+            workflow {
+                """
+                def fx  = '${projectDir}/tests/fixtures/netmhc/scatter'
+                input[0] = Channel.of(
+                    [ [ id:'S' ], file("\${fx}/scatter.MUT.sequences.fa", checkIfExists: true), file("\${fx}/scatter.MUT.SV.fa", checkIfExists: true), 'HLA-A02:01,HLA-B07:02,HLA-C07:01', 'MUT' ]
+                )
+                """
+            }
+        }
+
+        then {
+            def man = path(workflow.out.manifest[0][1].toString()).readLines().drop(1)
+            assertAll(
+                { assert workflow.success },
+                { assert man.every { it.split('\t')[1].endsWith('.fa') } },
+                { assert man.collect { it.split('\t')[3] as int }.sum() == 279 + 43 + 7 },
+                { assert path(workflow.out.scatter[0][1].toString()).readLines() ==
+                         path(workflow.out.unsplit[0][1].toString()).readLines() }
             )
         }
     }

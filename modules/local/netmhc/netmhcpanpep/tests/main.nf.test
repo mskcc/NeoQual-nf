@@ -1,0 +1,151 @@
+nextflow_process {
+
+    name "Test Process NETMHCPANPEP"
+    script "../main.nf"
+    process "NETMHCPANPEP"
+    config "../../../../../tests/config/netmhc_scatter_fake.config"
+
+    tag "modules"
+    tag "modules_local"
+    tag "netmhc"
+    tag "netmhc/netmhcpanpep"
+
+    // Needs Docker: the licensed binary is replaced by the deterministic fake
+    // (tests/fixtures/netmhc/fake_netmhcpan.py, which implements `-p -inptype 1` the way the real
+    // binary was probed to behave: one block per allele, pos 1, Identity PEPLIST, `-l` ignored,
+    // blank lines skipped, an empty list printing "Error. No Peptide entries  read").
+    // The real-binary evidence for all of that is in
+    // docs/superpowers/notes/2026-12-16-netmhc-scatter-evidence.md.
+
+    test("peptide_list_run") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/real_probe_pep"
+
+        when {
+            params {
+                fake_netmhcpan = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
+                outdir         = "$outputDir"
+            }
+            process {
+                """
+                input[0] = [ [ id:'S.chunk_0000' ],
+                             file('${fx}/mixed.pep', checkIfExists: true),
+                             'HLA-A02:01,HLA-B07:02',
+                             'WT' ]
+                """
+            }
+        }
+
+        then {
+            def out  = path(process.out.netmhcpanoutput[0][1].toString()).readLines()
+            def rows = out.findAll { it.trim() && it.trim()[0].isNumber() }
+            def peps = new File("${fx}/mixed.pep").readLines().findAll { it }
+
+            assertAll(
+                { assert process.success },
+                // same naming and meta as the upstream NETMHCPAN4, so FORMATNETMHCPAN is drop-in
+                { assert process.out.netmhcpanoutput[0][1].toString().endsWith('/S.chunk_0000.WT.netmhcpan.output') },
+                { assert process.out.xls[0][1].toString().endsWith('/S.chunk_0000.WT.xls') },
+                { assert process.out.netmhcpanoutput[0][0] == [ id:'S.chunk_0000', typeMut:false, fromStab:false, fromPan:true ] },
+                // one row per (allele, peptide); pos 1 and Identity PEPLIST in every row
+                { assert rows.size() == 2 * peps.size() },
+                { assert rows.every { it.trim().split(/\s+/)[0] == '1' } },
+                { assert rows.every { it.contains('PEPLIST') } },
+                { assert rows.count { it.contains('HLA-A*02:01') } == peps.size() },
+                { assert rows.count { it.contains('HLA-B*07:02') } == peps.size() },
+                { assert rows.any { it.trim().split(/\s+/)[2].contains('X') } },   // X peptides scored
+                { assert out.any { it.startsWith('Protein PEPLIST. Allele HLA-A*02:01.') } },
+                // the run really was in peptide-list mode
+                { assert out.any { it.contains('PEPTIDE format') || it.contains('-inptype 1') } },
+                // 38 of the 66 probe peptides carry an X; every one of them is scored per allele
+                { assert rows.count { it.trim().split(/\s+/)[2].contains('X') } == 2 * 38 }
+            )
+        }
+    }
+
+    test("MUT run names the output .MUT and sets typeMut") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/real_probe_pep"
+
+        when {
+            params {
+                fake_netmhcpan = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
+                outdir         = "$outputDir"
+            }
+            process {
+                """
+                input[0] = [ [ id:'S.chunk_0003' ],
+                             file('${fx}/mixed.pep', checkIfExists: true),
+                             'HLA-A02:01',
+                             'MUT' ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert process.out.netmhcpanoutput[0][1].toString().endsWith('/S.chunk_0003.MUT.netmhcpan.output') },
+                { assert process.out.netmhcpanoutput[0][0].typeMut },
+                { assert path(process.out.netmhcpanoutput[0][1].toString()).readLines()
+                         .count { it.contains('PEPLIST') && it.contains('HLA-A*02:01') } == 66 + 1 }
+            )
+        }
+    }
+
+    test("empty peptide list is a valid zero-row run") {
+
+        // Probed: the real binary prints "Error. No Peptide entries  read from <f>" and exits 0.
+        when {
+            params {
+                fake_netmhcpan = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
+                outdir         = "$outputDir"
+            }
+            process {
+                """
+                def empty = file("\${workDir}/empty_${new Random().nextInt(100000)}.pep")
+                empty.text = ''
+                input[0] = [ [ id:'S.chunk_0000' ], empty, 'HLA-A02:01', 'WT' ]
+                """
+            }
+        }
+
+        then {
+            def out = path(process.out.netmhcpanoutput[0][1].toString()).readLines()
+            assertAll(
+                { assert process.success },
+                { assert out.any { it.startsWith('Error. No Peptide entries') } },
+                { assert !out.any { it.contains('PEPLIST') } }
+            )
+        }
+    }
+
+    test("peptide_list_run - stub") {
+
+        options "-stub"
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/real_probe_pep"
+
+        when {
+            params {
+                fake_netmhcpan = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
+                outdir         = "$outputDir"
+            }
+            process {
+                """
+                input[0] = [ [ id:'S.chunk_0000' ],
+                             file('${fx}/mixed.pep', checkIfExists: true),
+                             'HLA-A02:01,HLA-B07:02',
+                             'WT' ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert process.out.netmhcpanoutput[0][0] == [ id:'S.chunk_0000', typeMut:false, fromStab:false, fromPan:true ] }
+            )
+        }
+    }
+}

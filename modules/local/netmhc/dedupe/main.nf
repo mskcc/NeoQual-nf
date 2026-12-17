@@ -52,7 +52,7 @@ process PEPTIDE_DEDUPE {
     """
     touch ${base}.unique.pep
     printf 'new_id\\tpos\\tk\\tseq\\n' > ${base}.expansion.tsv
-    printf 'n_records\\tn_short_records\\tn_records_with_nonstandard\\tn_nonstandard_residues\\tn_expansion_rows\\tn_unique_peptides\\n0\\t0\\t0\\t0\\t0\\t0\\n' > ${base}.dedupe_metrics.tsv
+    printf 'n_records\\tn_short_records\\tn_records_with_nonstandard\\tn_nonstandard_residues\\tn_ids_mangled\\tn_expansion_rows\\tn_unique_peptides\\n0\\t0\\t0\\t0\\t0\\t0\\t0\\n' > ${base}.dedupe_metrics.tsv
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":

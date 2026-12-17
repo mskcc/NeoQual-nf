@@ -1,0 +1,116 @@
+nextflow_process {
+
+    name "Test Process SPLIT_PEPLIST"
+    script "../main.nf"
+    process "SPLIT_PEPLIST"
+
+    tag "modules"
+    tag "modules_local"
+    tag "netmhc"
+    tag "netmhc/splitpeplist"
+
+    // Fixture tests/fixtures/netmhc/real_probe_pep/mixed.pep: the 66 DISTINCT peptides the real
+    // netMHCpan scored in peptide-list mode (9- and 10-mers, 38 of them containing X). Expected
+    // chunking is computed HERE from the input lines, never from the module output.
+
+    test("split_by_line_count") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/real_probe_pep"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'S.WT' ], file('${fx}/mixed.pep', checkIfExists: true), 30 ]
+                """
+            }
+        }
+
+        then {
+            def want = new File("${fx}/mixed.pep").readLines().findAll { it }
+            def chunks = (process.out.chunks[0][1] instanceof List ? process.out.chunks[0][1] : [process.out.chunks[0][1]])
+            def names  = chunks.collect { it.toString().tokenize('/')[-1] }.sort()
+            def lines  = names.collect { n -> path(chunks.find { it.toString().endsWith(n) }.toString()).readLines().findAll { it } }
+            def man    = path(process.out.manifest[0][1].toString()).readLines()
+            def met    = path(process.out.metrics[0][1].toString()).readLines()
+
+            assertAll(
+                { assert process.success },
+                { assert want.size() == 66 },
+                { assert names == ['S.WT.chunk_0000.pep', 'S.WT.chunk_0001.pep', 'S.WT.chunk_0002.pep'] },
+                { assert lines.collect { it.size() } == [30, 30, 6] },
+                { assert lines.flatten() == want },                       // order and content kept
+                { assert man[0] == 'chunk_index\tfile\tn_records\tn_peptides' },
+                { assert man.drop(1).collect { it.split('\t', -1)[3] as int } == [30, 30, 6] },
+                { assert man.drop(1).collect { it.split('\t', -1)[1] } == names },
+                { assert met[0] == 'n_peptides\tn_blank_lines\tn_chunks' },
+                { assert met[1] == '66\t0\t3' },
+                { assert lines.flatten().any { it.contains('X') } }       // X peptides are kept
+            )
+        }
+    }
+
+    test("one chunk when the chunk size exceeds the list") {
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/real_probe_pep"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'S.MUT' ], file('${fx}/mixed.pep', checkIfExists: true), 10000 ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert path(process.out.manifest[0][1].toString()).readLines().size() == 2 },
+                { assert path(process.out.chunks[0][1].toString()).readLines().findAll { it }.size() == 66 }
+            )
+        }
+    }
+
+    test("a duplicated peptide fails the task") {
+
+        // The real binary scores a repeated line TWICE (probed), which expand_netmhc.py then
+        // refuses; the split must fail first, where it is cheap.
+        def fx = "${projectDir}/tests/fixtures/netmhc/real_probe_pep"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'S.MUT' ], file('${fx}/dups.pep', checkIfExists: true), 10 ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert !process.success },
+                { assert process.stdout.join('\n').contains('duplicate') || process.errorReport.contains('duplicate') }
+            )
+        }
+    }
+
+    test("split_by_line_count - stub") {
+
+        options "-stub"
+
+        def fx = "${projectDir}/tests/fixtures/netmhc/real_probe_pep"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'S.WT' ], file('${fx}/mixed.pep', checkIfExists: true), 30 ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert path(process.out.manifest[0][1].toString()).readLines()[0] == 'chunk_index\tfile\tn_records\tn_peptides' }
+            )
+        }
+    }
+}

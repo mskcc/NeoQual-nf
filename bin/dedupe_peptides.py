@@ -34,12 +34,20 @@ sidecar is used only to check that every record id is known (a FASTA/sidecar mix
 rather than in the expansion). MUT/WT pairing happens downstream through ``legacy_id``; this
 script never pairs them.
 
+The record id written to the expansion (and therefore to the expanded ``Identity`` column) is the
+id netMHCpan ITSELF would print: first header token, non ``[A-Za-z0-9_-]`` mapped to ``_``,
+truncated to 15 characters (``netmhc_identity``). For a renamed FASTA that is the identity function;
+for a raw ``generateMutFasta`` FASTA it is what keeps the dedupe route's TSV identical to the plain
+route's, and a pair of headers that collide under the rule fails the run instead of being
+mis-assigned the way the legacy path does.
+
 Outputs: ``unique.pep`` (one peptide per line, sorted, deduplicated - a netMHCpan ``-p`` input) and
 ``expansion.tsv`` (new_id, pos, k, seq: one row per (record, length, position), i.e. exactly the
 rows a FASTA-mode run would have produced).
 """
 import argparse
 import os
+import re
 import sys
 
 LENGTHS = (9, 10)
@@ -48,7 +56,9 @@ MODES = ("off", "wt", "all")
 DEFAULT_MODE = "off"
 STANDARD_AA = frozenset("ACDEFGHIKLMNPQRSTVWY")
 METRIC_COLS = ("n_records", "n_short_records", "n_records_with_nonstandard",
-               "n_nonstandard_residues", "n_expansion_rows", "n_unique_peptides")
+               "n_nonstandard_residues", "n_ids_mangled", "n_expansion_rows", "n_unique_peptides")
+ID_MAX = 15
+NON_ID_CHARS = re.compile(r"[^A-Za-z0-9_-]")
 
 
 def normalise_residues(seq):
@@ -80,6 +90,19 @@ def dedupe_applies(mode, wt_or_mut):
     if mode == "wt":
         return side == "W"
     return True
+
+
+def netmhc_identity(name):
+    """The Identity netMHCpan itself would print for a FASTA header (measured, note §1.2).
+
+    netMHCpan takes the first whitespace-delimited header token, maps every character outside
+    ``[A-Za-z0-9_-]`` to ``_`` and truncates to 15 characters. The expansion restores ``Identity``
+    by hand, so it must apply the SAME rule, otherwise the dedupe route emits full-length ids where
+    the plain FASTA route emits truncated ones and ``generate_input`` matches different rows
+    (a 16-character chr-prefixed indel name is exactly that case). For the renamed ids this route is
+    built for (``V<idx36>_<M|W>``, 9 characters) the rule is the identity function.
+    """
+    return NON_ID_CHARS.sub("_", str(name))[:ID_MAX]
 
 
 def read_fasta(path):
@@ -129,10 +152,15 @@ def enumerate_unique(fastas, lengths=LENGTHS, sidecar=None, metrics=None):
     expansion, seen, unique = [], set(), set()
     counts = dict.fromkeys(METRIC_COLS, 0)
     for path in fastas:
-        for name, raw in read_fasta(path):
+        for header_name, raw in read_fasta(path):
+            name = netmhc_identity(header_name)
+            if name != header_name:
+                counts["n_ids_mangled"] += 1
             if name in seen:
-                raise ValueError(f"duplicate record id {name} (in {path}): record ids must be "
-                                 "unique across all FASTAs of one dedupe")
+                raise ValueError(f"duplicate record id {name} (in {path}, FASTA header "
+                                 f"{header_name}): record ids must be unique across all FASTAs of "
+                                 "one dedupe, after netMHCpan's own name rule (non [A-Za-z0-9_-] "
+                                 f"mapped to _, truncated to {ID_MAX} characters)")
             seen.add(name)
             if known is not None and name not in known:
                 raise ValueError(f"record id {name} (in {path}) is not in the sidecar: "

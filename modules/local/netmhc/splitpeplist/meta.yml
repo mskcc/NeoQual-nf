@@ -1,0 +1,77 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "split_peplist"
+description: |
+  Split a netMHCpan peptide list (PEPTIDE_DEDUPE's `unique.pep`) into chunks by LINE count, for a
+  scatter of NETMHCPANPEP (`-p -inptype 1`). Peptide-list mode has no block structure - every line
+  is an independent prediction - so a chunk is simply `chunkSize` lines and the merge of the chunk
+  outputs is a row-set operation (bin/expand_netmhc.py re-sorts into the FASTA-mode layout anyway).
+  The manifest carries exactly SPLIT_PEPTIDES' columns (chunk_index, file, n_records, n_peptides,
+  with n_records == n_peptides here), so bin/merge_netmhc_tsv.py merges these chunks unchanged: its
+  closed form `rows(chunk, allele) == n_peptides(chunk)` is what peptide-list mode produces exactly.
+  bin/split_peplist.py, stdlib-only python3.
+  Real-binary behaviour it respects (N4b Step 1 probe,
+  docs/superpowers/notes/2026-12-16-netmhc-scatter-evidence.md): blank lines are SKIPPED by the
+  binary (dropped and counted here, because counting them would break the closed form), a DUPLICATE
+  line is scored twice and would then be refused by bin/expand_netmhc.py (so it is a loud error
+  here), `-l` is ignored so the script never filters by length, and an empty list is one empty
+  chunk whose formatted TSV is header-only.
+keywords:
+  - netmhcpan
+  - peptide
+  - scatter
+  - split
+tools:
+  - "split_peplist":
+      description: "line-count split of a netMHCpan peptide list (bin/split_peplist.py)"
+      homepage: "https://github.com/mskcc-omics-workflows/neoantigen-nf"
+      identifier: ""
+input:
+  - - meta:
+        type: map
+        description: Groovy Map, e.g. `[ id:'sample.WT' ]`; passed through unchanged
+    - pep:
+        type: file
+        description: one peptide list, one peptide per line (PEPTIDE_DEDUPE `pep` output)
+        pattern: "*.pep"
+    - chunkSize:
+        type: integer
+        description: |
+          peptides per chunk; a VALUE input (not ext.args) so the caller can pass
+          params.netmhc_chunk_size without a conf/modules.config entry. Must be >= 1.
+output:
+  - chunks:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.chunk_[0-9]*.pep":
+          type: file
+          description: |
+            chunk k as `<prefix>.chunk_<k>.pep`, 0-based and zero-padded to at least 4 digits so
+            lexical order is numeric order; concatenating them in index order reproduces the input
+            without blank lines
+          pattern: "*.chunk_*.pep"
+  - manifest:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.chunk_manifest.tsv":
+          type: file
+          description: "chunk_index, file, n_records, n_peptides (one row per chunk)"
+          pattern: "*.chunk_manifest.tsv"
+  - metrics:
+      - meta:
+          type: map
+          description: Groovy Map as in input
+      - "*.peplist_metrics.tsv":
+          type: file
+          description: "one row: n_peptides, n_blank_lines (skipped), n_chunks"
+          pattern: "*.peplist_metrics.tsv"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"
