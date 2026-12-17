@@ -527,3 +527,24 @@ def test_two_headers_colliding_under_the_name_rule_raise(tmp_path):
     fa.write_text(f">chr22_12345678_MT_M\n{seq}\n>chr22_12345678_WT_M\n{seq}\n")
     with pytest.raises(ValueError, match=r"duplicate record id chr22_12345678_ "):
         dp.enumerate_unique([str(fa)])
+
+
+def test_identity_rule_matches_the_real_binary_on_whitespace_headers(tmp_path):
+    """Real netMHCpan 4.1b (tests/fixtures/netmhc/real_probe/hdr.fa): Identity is the WHOLE header
+    line mangled (spaces and tabs -> _) and truncated to 15, NOT the first whitespace token."""
+    fa = PROBE / "hdr.fa"
+    real = [ln.split("\t") for ln in (PROBE / "hdr_netmhcpan.output.MUT.tsv").read_text()
+            .splitlines()[1:] if ln]
+    _u, expansion = dp.enumerate_unique([str(fa)])
+    got = [r[0] for r in expansion]                 # one 9-mer per record, file order
+    want = [r[10] for r in real]
+    assert sorted(got) == sorted(want)
+    assert "ab_cdefghijklmn" in got and "x_y_z_extra_wor" in got   # first-token rule would differ
+
+
+@pytest.mark.parametrize("header", [" lead_M", "trail_M ", "trail_M\t"])
+def test_header_with_edge_whitespace_is_refused(tmp_path, header):
+    fa = tmp_path / "e.fa"
+    fa.write_text(f">{header}\nMYPLMSFVR\n")
+    with pytest.raises(ValueError, match="leading or trailing whitespace"):
+        dp.enumerate_unique([str(fa)])

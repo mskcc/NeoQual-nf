@@ -13,8 +13,8 @@ description: |
   requested length are skipped and counted, both measured against the real binary
   (tests/fixtures/netmhc/real_probe). The dedupe route is netMHCpan-4 only: netMHCstabpan's and
   netMHC-3's peptide-list behaviour has not been measured.
-  The record id written to the expansion is the Identity netMHCpan itself would print (first header
-  token, non `[A-Za-z0-9_-]` mapped to `_`, truncated to 15 characters), so the expanded TSV carries
+  The record id written to the expansion is the Identity netMHCpan itself would print (the WHOLE header
+  line, non `[A-Za-z0-9_-]` incl. whitespace mapped to `_`, truncated to 15 characters), so the expanded TSV carries
   the same ids the plain FASTA route produces; two headers that collide under that rule fail the
   task (counted as `n_ids_mangled`).
   Policy table for `netmhc_dedupe` (mode | side | dedupe applies), authoritative for the Step 3

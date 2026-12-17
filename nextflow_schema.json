@@ -111,7 +111,7 @@
                     "default": 10000,
                     "minimum": 1,
                     "fa_icon": "fas fa-cut",
-                    "description": "netMHCpan scatter: maximum enumerated 9/10-mer peptides per chunk (a FASTA record is never split; a larger record is its own chunk). Used only with netmhc_scatter."
+                    "description": "Chunk size for netMHCpan. With netmhc_scatter: maximum enumerated 9/10-mer peptides per FASTA chunk (a record is never split; a larger record is its own chunk). With netmhc_dedupe wt/all: peptides (lines) per peptide-list chunk of the deduplicated side, whether or not netmhc_scatter is set."
                 },
                 "netmhc_dedupe": {
                     "type": "string",

@@ -1,5 +1,8 @@
 # netMHCpan peptide-name encoding: what it loses, and an ID scheme safe for chunked/union runs
 
+> **Corrected 2026-12-16 (N4b review fix):** netMHCpan names a record from the WHOLE header line
+> (whitespace mapped to `_`), not its first token. See the correction box in §1.2.
+
 Date: 2026-12-16. Branch `feat/multisample-neoedit`. **Evaluation + design only**: no production
 code changed, nothing in `neoantigen-utils` touched, nothing run on Iris. Everything below was
 measured locally on synthetic fixtures (no patient data).
@@ -19,7 +22,8 @@ on synthetic FASTAs.
 ## 0. Summary
 
 1. **The limit is 15 characters, measured, for both tools.** netMHCpan-4.1 and netMHCstabpan-1.0
-   rewrite every non-`[A-Za-z0-9_-]` character of the FASTA header's first token to `_` and then
+   rewrite every non-`[A-Za-z0-9_-]` character of the WHOLE FASTA header line (whitespace
+   included; corrected 2026-12-16, see §1.2) to `_` and then
    truncate to **15 characters**. Not 12. They do **not** uniquify duplicate names.
 2. **The legacy name is a lossy hash of (chromosome, position, class, first 3 bases of the alt).**
    `1KER_MT_M` = chrom `1` + position code `KER` + `_` + class `M` (missense) + alt `T` + `_M`
@@ -95,8 +99,27 @@ Run in the pinned container on a FASTA with deliberately hostile headers:
 | `a.b\|c:d-e_f g(h)` | `a_b_c_d-e_f_g_h` (replace-then-truncate; `-` and `_` survive) |
 | `12345678901234567890` | `123456789012345` |
 
-Same 15-char truncation in `netMHCstabpan-1.0` and in the `-xls` `ID` column. Only the first
-whitespace-delimited token of the header is used. `Pos` is 1-based in the netMHCpan `.output`,
+Same 15-char truncation in `netMHCstabpan-1.0` and in the `-xls` `ID` column.
+
+> **Correction (2026-12-16, N4b review fix).** An earlier version of this paragraph said "only the
+> first whitespace-delimited token of the header is used". That contradicted the table row above
+> (`a.b|c:d-e_f g(h)` → `a_b_c_d-e_f_g_h`: the space became `_`), and a dedicated real-binary probe
+> settles it for the TABLE: netMHCpan-4.1b mangles the **whole header line**, whitespace included,
+> then truncates to 15 (`netmhctools:1.1.1`, `-l 9,10 -inptype 0`, committed as
+> `tests/fixtures/netmhc/real_probe/hdr.fa` + `hdr_netmhcpan.output.MUT.tsv`, md5s
+> `046ecdda00a68331581d55d888abf69d` / `a5f67e538cedb949fdaa395c0c6d3df5`):
+>
+> | header | Identity |
+> |---|---|
+> | `a.b\|c d:e_M` | `a_b_c_d_e_M` |
+> | `ab cdefghijklmnopq` | `ab_cdefghijklmn` (first-token rule would give `ab`) |
+> | `tab<TAB>here_M` | `tab_here_M` |
+> | `x(y)z extra words here` | `x_y_z_extra_wor` |
+> | `chr22_12345678_MT_M` | `chr22_12345678_` |
+>
+> `bin/dedupe_peptides.py::netmhc_identity` and the test fake follow this rule; headers with
+> leading/trailing whitespace (unmeasured) are refused by `dedupe_peptides.py`. No producing path
+> (`generateMutFasta`, `PEPTIDE_RENAME_IDS`) writes whitespace into headers today. `Pos` is 1-based in the netMHCpan `.output`,
 0-based in the `.xls` and in the netMHCstabpan `.output` — the pipeline consumes the `.output`.
 
 ### 1.3 `format_netmhcpan_output.py`

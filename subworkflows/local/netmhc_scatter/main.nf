@@ -4,8 +4,11 @@
 //
 // Two routes, chosen per (sample, MUT|WT) side:
 //
-// 1. PLAIN (always, and the only route when params.netmhc_dedupe = 'off'), shape from
-//    docs/superpowers/notes/2026-12-16-netmhc-id-encoding.md section 4:
+// 1. PLAIN (always, and the only route when params.netmhc_dedupe = 'off'). It honours
+//    params.netmhc_scatter (ruling 2026-12-16): with netmhc_scatter = false the side runs as ONE
+//    unchunked NETMHCPAN4 + FORMATNETMHCPAN call, exactly the legacy unsplit path (this happens
+//    when the caller enters the subworkflow only because netmhc_dedupe is on). With
+//    netmhc_scatter = true, shape from docs/superpowers/notes/2026-12-16-netmhc-id-encoding.md §4:
 //      SPLIT_PEPTIDES (chunks by enumerated 9/10-mer count, params.netmhc_chunk_size, never
 //      splitting a record) -> the UNMODIFIED upstream NETMHCPAN4 per chunk (same -a/-l/-BA/-s flags
 //      as the unsplit run) -> the UNMODIFIED upstream NEOANTIGENUTILS_FORMATNETMHCPAN per chunk ->
@@ -15,7 +18,7 @@
 //
 // 2. DEDUPE (params.netmhc_dedupe = 'wt' for the WT side, 'all' for both), section 5:
 //      PEPTIDE_DEDUPE (unique 9/10-mers + expansion table) -> SPLIT_PEPLIST (line-count chunks,
-//      same params.netmhc_chunk_size) -> NETMHCPANPEP per chunk (local mirror of NETMHCPAN4 in
+//      same params.netmhc_chunk_size, applied whether or not netmhc_scatter is set) -> NETMHCPANPEP per chunk (local mirror of NETMHCPAN4 in
 //      peptide-list mode, `-p -inptype 1`, all alleles in one -a) -> FORMATNETMHCPAN per chunk ->
 //      MERGE_NETMHC_TSV -> PEPTIDE_EXPAND (restores `pos` and `Identity`, canonical row order,
 //      closed-form row count against the HLA string's allele count).
@@ -77,10 +80,12 @@ def dedupeApplies(mode, type) {
     if (!(m in ['off', 'wt', 'all'])) {
         error "netmhc_dedupe must be one of off|wt|all, got '${mode}'"
     }
-    def side = type.toString().toUpperCase().startsWith('M') ? 'M' : (
-               type.toString().toUpperCase().startsWith('W') ? 'W' : null)
-    if (side == null) { return false }           // neither MUT nor WT: keep the legacy behaviour
-    return m == 'all' || (m == 'wt' && side == 'W')
+    if (m == 'off') { return false }
+    def t = type.toString()
+    if (!(t in ['MUT', 'WT'])) {
+        error "NETMHC_SCATTER: netmhc_dedupe='${m}' needs the input type to be MUT or WT, got '${type}'"
+    }
+    return m == 'all' || (m == 'wt' && t == 'WT')
 }
 
 // Gather per-chunk formatted TSVs of one (parent meta, side) and join the split's manifest.
@@ -118,14 +123,20 @@ workflow NETMHC_SCATTER {
         def (meta, fasta, sv_fasta, hla, type) = tup
         def has_sv = ![sv_fasta].flatten().findAll { it }.isEmpty()
         if (dedupeApplies(dedupe_mode, type) && has_sv) {
-            log.info "NETMHC_SCATTER (${meta.id} ${type}): netmhc_dedupe='${dedupe_mode}' covers " +
+            log.warn "NETMHC_SCATTER (${meta.id} ${type}): netmhc_dedupe='${dedupe_mode}' covers " +
                      "this side, but its neoSV FASTA is not empty, so it stays on the plain " +
                      "(verbatim) netMHCpan route."
         }
     }
 
     // ---------------------------------------------------------------- plain (FASTA) route
-    ch_split_in = ch_routed.plain.map { meta, fasta, sv_fasta, hla, type ->
+    // netmhc_scatter = false: the side goes to NETMHCPAN4 as-is (no SPLIT, no MERGE).
+    def scatter_on = params.netmhc_scatter.toString().toBoolean()
+    ch_plain = ch_routed.plain.branch { meta, fasta, sv_fasta, hla, type ->
+        chunked: scatter_on
+        whole:   true
+    }
+    ch_split_in = ch_plain.chunked.map { meta, fasta, sv_fasta, hla, type ->
         def files = ([fasta] + [sv_fasta]).flatten().findAll { it }
         [ [ id: "${meta.id}.${type}", scatter_parent: meta, scatter_type: type, scatter_hla: hla ], files ]
     }
@@ -143,7 +154,7 @@ workflow NETMHC_SCATTER {
             [ cmeta, chunk, [], smeta.scatter_hla, smeta.scatter_type ]
         }
     }
-    NETMHCPAN4( ch_chunks )
+    NETMHCPAN4( ch_chunks.mix(ch_plain.whole) )
     ch_versions = ch_versions.mix(NETMHCPAN4.out.versions.first())
 
     NEOANTIGENUTILS_FORMATNETMHCPAN( NETMHCPAN4.out.netmhcpanoutput )
@@ -151,8 +162,12 @@ workflow NETMHC_SCATTER {
 
     // Gather: groupTuple emits as soon as all scatter_n chunks of a (meta, type) arrived, in
     // ARRIVAL order; MERGE_NETMHC_TSV re-orders by the chunk index in each file name.
-    MERGE_NETMHC_TSV( mergeInputs(NEOANTIGENUTILS_FORMATNETMHCPAN.out.netMHCpanreformatted,
-                                 SPLIT_PEPTIDES.out.manifest) )
+    // Chunk outputs carry scatter_* keys in their meta; whole-side outputs do not and are final.
+    ch_plain_fmt = NEOANTIGENUTILS_FORMATNETMHCPAN.out.netMHCpanreformatted.branch { m, tsv ->
+        chunked: m.containsKey('scatter_parent')
+        whole:   true
+    }
+    MERGE_NETMHC_TSV( mergeInputs(ch_plain_fmt.chunked, SPLIT_PEPTIDES.out.manifest) )
     ch_versions = ch_versions.mix(MERGE_NETMHC_TSV.out.versions.first())
 
     // ---------------------------------------------------------------- dedupe (peptide-list) route
@@ -199,7 +214,7 @@ workflow NETMHC_SCATTER {
     ch_versions = ch_versions.mix(PEPTIDE_EXPAND.out.versions.first())
 
     emit:
-    tsv      = MERGE_NETMHC_TSV.out.tsv.mix(PEPTIDE_EXPAND.out.tsv)   // [ val(meta), path(<id>_netmhcpan.output.<TYPE>.tsv) ]
+    tsv      = MERGE_NETMHC_TSV.out.tsv.mix(ch_plain_fmt.whole, PEPTIDE_EXPAND.out.tsv)   // [ val(meta), path(<id>_netmhcpan.output.<TYPE>.tsv) ]
     manifest = SPLIT_PEPTIDES.out.manifest.mix(SPLIT_PEPLIST.out.manifest)  // [ val(split meta), path(chunk_manifest.tsv) ]
     versions = ch_versions                                            // [ path(versions.yml) ]
 }

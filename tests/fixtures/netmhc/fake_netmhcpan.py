@@ -22,7 +22,7 @@ empty or blank-only list prints ``Error. No Peptide entries  read from <file>`` 
 and exit 0. The fake reproduces all of that.
 
 Row columns are those ``format_netmhcpan_output.py`` reads (Pos is 1-based, MHC printed as
-``HLA-A*02:01``, Identity is the first header token with non ``[A-Za-z0-9_-]`` characters mapped to
+``HLA-A*02:01``, Identity is the WHOLE header line with non ``[A-Za-z0-9_-]`` characters mapped to
 ``_`` and truncated to 15 characters, optional ``<= SB``/``<= WB`` BindLevel). As the real binary
 does, non-standard residues (``X``, ``*``, U, B, Z, J, O) are printed as ``X`` and their windows are
 still scored, and a record shorter than every ``-l`` length prints only a ``No peptides derived``
@@ -62,7 +62,7 @@ def read_fasta(path):
         for line in fh:
             line = line.strip()
             if line.startswith(">"):
-                name = re.sub(r"[^A-Za-z0-9_-]", "_", line[1:].split()[0])[:15]
+                name = re.sub(r"[^A-Za-z0-9_-]", "_", line[1:])[:15]   # whole line
                 recs.append([name, ""])
             elif line and recs:
                 recs[-1][1] += line

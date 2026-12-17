@@ -35,7 +35,7 @@ rather than in the expansion). MUT/WT pairing happens downstream through ``legac
 script never pairs them.
 
 The record id written to the expansion (and therefore to the expanded ``Identity`` column) is the
-id netMHCpan ITSELF would print: first header token, non ``[A-Za-z0-9_-]`` mapped to ``_``,
+id netMHCpan ITSELF would print: the WHOLE header line, non ``[A-Za-z0-9_-]`` (whitespace included) mapped to ``_``,
 truncated to 15 characters (``netmhc_identity``). For a renamed FASTA that is the identity function;
 for a raw ``generateMutFasta`` FASTA it is what keeps the dedupe route's TSV identical to the plain
 route's, and a pair of headers that collide under the rule fails the run instead of being
@@ -95,8 +95,11 @@ def dedupe_applies(mode, wt_or_mut):
 def netmhc_identity(name):
     """The Identity netMHCpan itself would print for a FASTA header (measured, note §1.2).
 
-    netMHCpan takes the first whitespace-delimited header token, maps every character outside
-    ``[A-Za-z0-9_-]`` to ``_`` and truncates to 15 characters. The expansion restores ``Identity``
+    netMHCpan takes the WHOLE header line (not its first token), maps every character outside
+    ``[A-Za-z0-9_-]`` - spaces and tabs included - to ``_`` and truncates to 15 characters.
+    Measured on the real binary (netmhctools:1.1.1, tests/fixtures/netmhc/real_probe/hdr.fa):
+    ``a.b|c d:e_M`` -> ``a_b_c_d_e_M``, ``ab cdefghijklmnopq`` -> ``ab_cdefghijklmn``,
+    ``tab<TAB>here_M`` -> ``tab_here_M``, ``x(y)z extra words here`` -> ``x_y_z_extra_wor``. The expansion restores ``Identity``
     by hand, so it must apply the SAME rule, otherwise the dedupe route emits full-length ids where
     the plain FASTA route emits truncated ones and ``generate_input`` matches different rows
     (a 16-character chr-prefixed indel name is exactly that case). For the renamed ids this route is
@@ -106,17 +109,28 @@ def netmhc_identity(name):
 
 
 def read_fasta(path):
-    """[(id, sequence)] in file order; the id is the first whitespace-delimited header token."""
+    """[(header, sequence)] in file order; header is the WHOLE header line without ``>``.
+
+    netMHCpan derives Identity from the whole line (``netmhc_identity``). Leading or trailing
+    whitespace in a header has NOT been measured against the binary, so it is refused loudly
+    rather than guessed.
+    """
     records = []
     with open(path) as fh:
-        for n, line in enumerate(fh, start=1):
-            line = line.strip()
+        for n, raw in enumerate(fh, start=1):
+            line = raw.rstrip("\r\n")
             if line.startswith(">"):
-                name = line[1:].split()[0] if line[1:].split() else ""
-                if not name:
+                name = line[1:]
+                if not name.strip():
                     raise ValueError(f"{path} line {n}: empty FASTA header")
+                if name != name.strip():
+                    raise ValueError(f"{path} line {n}: FASTA header {name!r} has leading or "
+                                     "trailing whitespace; how netMHCpan names such a record is "
+                                     "unmeasured, so it is refused")
                 records.append([name, ""])
-            elif line:
+                continue
+            line = line.strip()
+            if line:
                 if not records:
                     raise ValueError(f"{path} line {n}: sequence before the first header")
                 records[-1][1] += line

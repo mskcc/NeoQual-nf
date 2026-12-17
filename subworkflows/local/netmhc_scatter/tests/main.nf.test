@@ -22,6 +22,7 @@ nextflow_workflow {
 
         when {
             params {
+                netmhc_scatter    = true
                 netmhc_chunk_size = 50
                 netmhc_dedupe     = 'off'
                 fake_netmhcpan    = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
@@ -73,6 +74,7 @@ nextflow_workflow {
 
         when {
             params {
+                netmhc_scatter    = true
                 netmhc_chunk_size = 100
                 fake_netmhcpan    = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
                 outdir            = "$outputDir"
@@ -105,6 +107,7 @@ nextflow_workflow {
         // scatter.MUT.SV.fa adds 2 synthetic records (30 aa -> 43, 12 aa -> 7 peptides).
         when {
             params {
+                netmhc_scatter    = true
                 netmhc_chunk_size = 50
                 fake_netmhcpan    = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
                 outdir            = "$outputDir"
@@ -144,6 +147,7 @@ nextflow_workflow {
         // (docs/superpowers/notes/2026-12-16-netmhc-id-encoding.md section 5.2).
         when {
             params {
+                netmhc_scatter    = false
                 netmhc_chunk_size = 50
                 netmhc_dedupe     = 'all'
                 fake_netmhcpan    = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
@@ -210,6 +214,7 @@ nextflow_workflow {
         // be byte-identical to the unsplit run.
         when {
             params {
+                netmhc_scatter    = true
                 netmhc_chunk_size = 50
                 netmhc_dedupe     = 'wt'
                 fake_netmhcpan    = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
@@ -254,6 +259,7 @@ nextflow_workflow {
         // only been validated for the main peptide FASTA). So the MUT TSV stays byte-identical.
         when {
             params {
+                netmhc_scatter    = true
                 netmhc_chunk_size = 50
                 netmhc_dedupe     = 'all'
                 fake_netmhcpan    = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
@@ -277,6 +283,55 @@ nextflow_workflow {
                 { assert man.collect { it.split('\t')[3] as int }.sum() == 279 + 43 + 7 },
                 { assert path(workflow.out.scatter[0][1].toString()).readLines() ==
                          path(workflow.out.unsplit[0][1].toString()).readLines() }
+            )
+        }
+    }
+
+    test("dedupe_wt_with_scatter_off_runs_mut_unchunked") {
+
+        // Ruling (2026-12-16): the plain side honours netmhc_scatter. With netmhc_dedupe = 'wt' and
+        // netmhc_scatter = false the caller enters this subworkflow only for the dedupe, so MUT
+        // must run as ONE unchunked NETMHCPAN4 call (no SPLIT_PEPTIDES manifest), byte-identical
+        // to the unsplit run; WT still goes through the peptide-list route and its chunks.
+        when {
+            params {
+                netmhc_scatter    = false
+                netmhc_chunk_size = 50
+                netmhc_dedupe     = 'wt'
+                fake_netmhcpan    = "${projectDir}/tests/fixtures/netmhc/fake_netmhcpan.py"
+                outdir            = "$outputDir"
+            }
+            workflow {
+                """
+                def fx  = '${projectDir}/tests/fixtures/netmhc/scatter'
+                def hla = 'HLA-A02:01,HLA-B07:02,HLA-C07:01'
+                input[0] = Channel.of(
+                    [ [ id:'S' ], file("\${fx}/scatter.MUT.sequences.fa", checkIfExists: true), [], hla, 'MUT' ],
+                    [ [ id:'S' ], file("\${fx}/scatter.WT.sequences.fa",  checkIfExists: true), [], hla, 'WT'  ]
+                )
+                """
+            }
+        }
+
+        then {
+            def byType = { ch -> ch.collectEntries { [ (it[0].typeMut ? 'MUT' : 'WT'), it ] } }
+            def un = byType(workflow.out.unsplit)
+            def sc = byType(workflow.out.scatter)
+            def lines = { p -> path(p.toString()).readLines() }
+            def mans = workflow.out.manifest.collect { [ it[0].scatter_type, path(it[1].toString()).readLines().drop(1) ] }
+
+            assertAll(
+                { assert workflow.success },
+                // only the WT (peptide-list) side was split; MUT produced no manifest at all
+                { assert mans.collect { it[0] } == ['WT'] },
+                { assert mans[0][1].every { it.split('\t')[1].endsWith('.pep') } && mans[0][1].size() > 1 },
+                // MUT: one whole run, same meta, name and bytes as the unsplit run
+                { assert sc.MUT[0] == un.MUT[0] },
+                { assert sc.MUT[1].toString().endsWith('/S_netmhcpan.output.MUT.tsv') },
+                { assert lines(sc.MUT[1]) == lines(un.MUT[1]) },
+                // WT: equal by values
+                { assert sc.WT[0] == un.WT[0] },
+                { assert lines(sc.WT[1]).drop(1).sort(false) == lines(un.WT[1]).drop(1).sort(false) }
             )
         }
     }
