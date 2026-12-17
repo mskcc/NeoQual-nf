@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "multisample_failed_patients"
+description: >
+  Run-exit gate of patient-level mode. Reads multisample_failed_patients.tsv (header
+  `patient<TAB>check<TAB>reason`, one row per failed patient) and fails (exit 1) when it has any
+  row, so the run exits non-zero after every other patient has finished; a header-only table
+  passes. An unexpected header fails too (never read as "no failures"). errorStrategy 'finish',
+  never retried.
+keywords:
+  - multisample
+  - qc
+tools:
+  - "bash":
+      description: "row count of the failure table"
+      homepage: "https://www.gnu.org/software/bash/"
+      identifier: ""
+input:
+  - failed_tsv:
+      type: file
+      description: multisample_failed_patients.tsv written by MULTISAMPLE_NEOEDIT
+      pattern: "multisample_failed_patients.tsv"
+output:
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"

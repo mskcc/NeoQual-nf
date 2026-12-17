@@ -114,3 +114,48 @@ def test_cli_raw_warns_and_writes_metrics(tmp_path):
                           "--metrics", str(m), "--sample-ids", "tA", "tB"], capture_output=True, text=True)
     assert out.returncode == 0 and "WARNING" in out.stderr
     assert m.read_text() == "metric\tvalue\nn_raw_only_differences\t2\n"
+
+
+def test_locus_differences_per_locus_rows(tmp_path):
+    b = A.replace("HLA-C*07:02", "HLA-C*07:01").replace("HLA-A*24:02", "HLA-A*24:03")
+    rows = ch.locus_differences([write(tmp_path, "a", A), write(tmp_path, "b", b)], sample_ids=["tA", "tB"])
+    assert rows == [
+        (1, "tB", "HLA-A", "HLA-A*24:02", "HLA-A*24:03"),
+        (1, "tB", "HLA-C", "HLA-C*07:02", "HLA-C*07:01"),
+    ]
+
+
+def test_locus_differences_equal_is_empty(tmp_path):
+    assert ch.locus_differences([write(tmp_path, "a", A), write(tmp_path, "b", A)]) == []
+
+
+def test_cli_failed_report_mismatch_exits_zero_and_writes_report(tmp_path):
+    b = A.replace("HLA-B*44:02", "HLA-B*44:03")
+    rep, m = tmp_path / "FAILED.tsv", tmp_path / "m.tsv"
+    out = subprocess.run([sys.executable, str(BIN / "check_hla_equal.py"),
+                          "--hla", write(tmp_path, "a", A), write(tmp_path, "b", b),
+                          "--sample-ids", "tA", "tB", "--metrics", str(m), "--failed-report", str(rep)],
+                         capture_output=True, text=True)
+    assert out.returncode == 0 and "HLA mismatch" in out.stderr
+    assert rep.read_text().splitlines() == [
+        "tumor_index\tsample_id\tprimary_sample_id\tlocus\tonly_in_primary\tonly_in_tumor",
+        "1\ttB\ttA\tHLA-B\tHLA-B*44:02\tHLA-B*44:03",
+    ]
+    assert m.read_text() == "metric\tvalue\nn_raw_only_differences\t0\n"
+
+
+def test_cli_failed_report_not_written_when_equal(tmp_path):
+    rep = tmp_path / "FAILED.tsv"
+    out = subprocess.run([sys.executable, str(BIN / "check_hla_equal.py"),
+                          "--hla", write(tmp_path, "a", A), write(tmp_path, "b", A),
+                          "--failed-report", str(rep)], capture_output=True, text=True)
+    assert out.returncode == 0 and not rep.exists()
+
+
+def test_cli_failed_report_does_not_swallow_empty_input(tmp_path):
+    # unreadable input is never a per-patient "mismatch": still a hard error, no report
+    rep = tmp_path / "FAILED.tsv"
+    out = subprocess.run([sys.executable, str(BIN / "check_hla_equal.py"),
+                          "--hla", write(tmp_path, "a", A), write(tmp_path, "b", ""),
+                          "--failed-report", str(rep)], capture_output=True, text=True)
+    assert out.returncode == 1 and "empty" in out.stderr and not rep.exists()

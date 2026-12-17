@@ -29,6 +29,7 @@ nextflow_process {
         then {
             assertAll(
                 { assert process.success },
+                { assert process.out.failed.isEmpty() },
                 { assert process.out.ok[0][0].id == 'pat' },
                 { assert process.out.ok[0][1].toString().endsWith('pat.hla_check.txt') },
                 { assert path(process.out.ok[0][1]).text.contains('hla_equal=true') }
@@ -36,7 +37,9 @@ nextflow_process {
         }
     }
 
-    test("one allele differs fails and names the patient - stub") {
+    // A mismatch fails the PATIENT, not the task: exit 0, `failed` emitted with the per-locus
+    // report, `ok` NOT emitted (the caller gates all patient-level work on `ok`).
+    test("one allele differs fails the patient, not the task - stub") {
 
         options "-stub"
 
@@ -50,10 +53,14 @@ nextflow_process {
 
         then {
             assertAll(
-                { assert process.failed },
-                { assert process.errorReport.contains("patient 'pat'") },
-                { assert process.errorReport.contains('2 differing alleles') },
-                { assert process.errorReport.contains('only in tumB: HLA-C*07:01') }
+                { assert process.success },
+                { assert process.out.ok.isEmpty() },
+                { assert process.out.failed.size() == 1 },
+                { assert process.out.failed[0][0].id == 'pat' },
+                { assert process.out.failed[0][1].toString().endsWith('pat.hla_check_FAILED.tsv') },
+                { assert path(process.out.failed[0][1]).readLines() == [
+                    'tumor_index\tsample_id\tprimary_sample_id\tlocus\tonly_in_primary\tonly_in_tumor',
+                    '1\ttumB\ttumA\tHLA-C\tHLA-C*07:02\tHLA-C*07:01'] }
             )
         }
     }

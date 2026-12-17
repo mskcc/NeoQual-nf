@@ -17,6 +17,29 @@ union of the tumors' SSMs) and the netMHC cost is one run per patient instead of
 are renamed to collision-safe ids (`V<idx36>_<M|W>`) with a sidecar before netMHC and restored to the legacy ids
 afterwards; a non-empty collision report fails the run.
 
+### Failed patients (HLA mismatch)
+
+An HLA mismatch between a patient's tumors fails **that patient only**; every other patient runs unchanged.
+`HLA_CHECK` compares the tumors' `GENERATEHLASTRING` strings as per-locus allele multisets before any other
+patient-level work, so a failed patient gets **no** CNVs, union MAF, peptides/netMHC, joint PhyloWGS fit or
+downstream outputs. What it does get, and how the run reports it:
+
+- `<outdir>/<patient>/hla_check_FAILED.tsv`: one row per differing locus per later tumor, against the primary
+  (`tumor_index`, `sample_id`, `primary_sample_id`, `locus`, `only_in_primary`, `only_in_tumor`). The locus is the
+  allele text before `*`.
+- `<outdir>/multisample_failed_patients.tsv` (`patient`, `check`, `reason`): always written, header-only when no
+  patient failed. Every input patient must end either with outputs (a presence matrix) or in this table; a patient in
+  neither (a silent drop) fails the run.
+- A `WARN` when the check fails, and `ERROR` lines at the end of the run listing each failed patient.
+- **The run exits non-zero** (`MULTISAMPLE_FAILED_PATIENTS` fails) when the table has any row. That task is released
+  only after every other patient's terminal outputs (pairs, step 4, per-tumor counts, presence matrices) are written,
+  so it stops nothing; the other patients' results are complete in `<outdir>`. With `-resume` the same failure
+  repeats until the patient's samplesheet rows are fixed or removed.
+
+The other hard gates are still **run-level**: a union-MAF annotation conflict, a peptide-id collision and
+`multisample_fail_on_drop` fail the task and so stop new submissions for every patient (`errorStrategy finish`).
+An empty or unreadable HLA input is also still a run-level error, not a patient failure.
+
 ## Samplesheet
 
 Per-tumor rows (schema `assets/schema_input_multisample.json`): `sample`, `maf`, `facets_hisens_cncf`, `hla_file`
@@ -110,7 +133,8 @@ go negative. Fixing that needs a change in neoantigen-utils (`cbioportal_summari
 - `chr`-prefixed MAFs are dropped by PhyloWGS; normalised only in patient-level mode.
 - ALIGNTOIEDB on the Go path: diagnosed, not fixed or confirmed.
 - Pilot: `select_pilot.py` and `engine_compare.py` exist in the `neoantigen_reporun` repo; the pilot has not run.
-- HLA mismatch between a patient's tumors aborts the whole run.
+- HLA mismatch fails only that patient (see "Failed patients"); the union-annotation, collision and fail-on-drop
+  gates still abort the whole run.
 
 ## Notes (evidence and design)
 

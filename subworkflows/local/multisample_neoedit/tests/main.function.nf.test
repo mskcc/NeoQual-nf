@@ -77,4 +77,81 @@ nextflow_function {
             )
         }
     }
+
+    // failedPatientsTable: the failed-patient accounting. A patient that is neither done (has a
+    // presence matrix) nor failed is a SILENT DROP and must fail, never be left out of the table.
+    test("failed patients are listed, done patients are not") {
+
+        function "failedPatientsTable"
+
+        when {
+            function {
+                """
+                input[0] = [['all', 'patA', []], ['all', 'patB', []], ['done', 'patB', []], ['done', 'patB', []],
+                            ['failed', 'patA', ['HLA_CHECK', 'HLA mismatch']]]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result == 'patient\tcheck\treason\npatA\tHLA_CHECK\tHLA mismatch\n' }
+            )
+        }
+    }
+
+    test("no failed patient gives a header-only table") {
+
+        function "failedPatientsTable"
+
+        when {
+            function {
+                """
+                input[0] = [['all', 'patA', []], ['done', 'patA', []]]
+                """
+            }
+        }
+
+        then {
+            assert function.result == 'patient\tcheck\treason\n'
+        }
+    }
+
+    test("a patient neither done nor failed (silent drop) fails") {
+
+        function "failedPatientsTable"
+
+        when {
+            function {
+                """
+                input[0] = [['all', 'patA', []], ['all', 'patB', []], ['done', 'patB', []]]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.failed },
+                { assert function.stdout.join('\n').contains('silent drop') || function.errorReport?.contains('silent drop') }
+            )
+        }
+    }
+
+    test("a patient both done and failed fails") {
+
+        function "failedPatientsTable"
+
+        when {
+            function {
+                """
+                input[0] = [['all', 'patA', []], ['done', 'patA', []], ['failed', 'patA', ['HLA_CHECK', 'x']]]
+                """
+            }
+        }
+
+        then {
+            assert function.failed
+        }
+    }
 }

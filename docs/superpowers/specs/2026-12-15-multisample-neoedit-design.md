@@ -126,7 +126,14 @@ per pair:    NEOEDIT_PAIR (new local module): (primary view, later view i) -> ti
     per patient.
   - **HLA check** (`HLA_CHECK`), runs BEFORE netMHC because netMHC runs once per patient on one HLA set: a
     string-set (per-locus multiset) difference between a patient's tumors fails that patient; a difference only in the
-    raw POLYSOLVER files warns; a mismatch aborts the whole run (`errorStrategy finish`; John may revisit).
+    raw POLYSOLVER files warns. A mismatch fails THAT PATIENT ONLY (decided 2026-12-17): `HLA_CHECK` exits 0 and
+    emits `failed` (`<patient>.hla_check_FAILED.tsv`, per-locus differences vs the primary, published as
+    `<outdir>/<patient>/hla_check_FAILED.tsv`) instead of `ok`; tumors are released only from `ok`, so the patient
+    gets no CNVs, union MAF, peptides/netMHC or joint fit, and other patients proceed. Patients are accounted for in
+    `<outdir>/multisample_failed_patients.tsv` (`patient`, `check`, `reason`; header-only when none failed); a
+    patient with neither outputs nor a failure row fails the run. `MULTISAMPLE_FAILED_PATIENTS`, released after every
+    other patient's terminal outputs, fails (run exits non-zero) when that table has a row. Empty/unreadable HLA input
+    is still a task (run-level) error. The union-annotation, collision and fail-on-drop gates remain run-level.
   - **Chromosome normalisation**: PhyloWGS's `create_phylowgs_inputs.py` accepts only bare `1`-`22`,`X`,`Y` on the
     MAF path, so a `chr`-prefixed row is silently DROPPED and tree ssm names are bare. Each per-tumor MAF is
     normalised (`MAF_NORMALISE_CHROM`) before `CREATEINPUT_MULTI`, and the union MAF writes bare names, so
@@ -323,6 +330,8 @@ John asked Claude to settle the builder's open questions itself. Each is a call,
   Go write-results S=2 verified (risk 11).
 - 2026-12-16 (John): union-MAF design: patient-level views get the union MAF and union netMHC TSVs (§5.2); same VEP
   run assumed, conflicts are errors; HLA mismatch FAILS (check before netMHC).
+- 2026-12-17 (John): an HLA mismatch fails only that patient (per-patient report, run-level failure summary,
+  non-zero exit after the other patients finish); the other hard gates stay run-level (final review I4).
 - 2026-12-16 (John): byte-identity is NOT required, value equivalence is; sample-level path stays unchanged.
 - 2026-12-16 (John): peptide dedupe matters for runtime (target < 6 h); chunk size is a param, default 10000;
   scatter/dedupe are opt-in params; option B for peptide IDs (sidecar), `chr` prefixes accommodated, collisions

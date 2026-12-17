@@ -10,30 +10,41 @@ nextflow_workflow {
     tag "subworkflows"
     tag "multisample_neoedit"
 
-    // Only the HLA gate is exercised: tumor B of one patient carries a different allele, so
-    // HLA_CHECK fails and nothing downstream may start -- neither PHYLOWGS_PARSECNVS nor, and
-    // this is why the check moved ahead of it (U5 carry-forward), any peptide or netMHC task:
-    // netMHC runs once per patient and needs ONE HLA string, so it must never start for a
-    // patient whose tumors disagree. The reference inputs are placeholders, never read.
-    test("hla_mismatch_fails_and_gates_downstream") {
+    // HLA gate, two patients: patA's tumor tA2 carries a different allele, patB's tumors agree.
+    // A mismatch fails THAT PATIENT ONLY: patA gets the per-locus report and nothing else -- no
+    // CNVs, union MAF, peptides/netMHC (netMHC runs once per patient on ONE HLA string, so it
+    // must never start for a patient whose tumors disagree) and no joint fit -- while patB runs
+    // the whole chain. The run still exits non-zero (MULTISAMPLE_FAILED_PATIENTS), and only
+    // after patB's outputs are written. -stub: every other module is stubbed, but HLA_CHECK's
+    // and MULTISAMPLE_FAILED_PATIENTS' stubs run the real checks. References are placeholders.
+    test("hla_mismatch_fails_only_that_patient") {
 
-        // -stub: every other module is stubbed, but HLA_CHECK's stub deliberately runs the real
-        // check (stdlib python), so the gate is exercised for real while the rest of the graph
-        // can run on placeholder references.
         options "-stub"
 
         when {
+            params {
+                outdir = "$outputDir"
+            }
             workflow {
                 """
                 def fx = "${projectDir}/tests/fixtures/multisample"
-                def mA = [id: 'tA', patient: 'patA', order: 1, idx: 0]
-                def mB = [id: 'tB', patient: 'patA', order: 2, idx: 1]
+                def a1 = [id: 'tA1', patient: 'patA', order: 1, idx: 0]
+                def a2 = [id: 'tA2', patient: 'patA', order: 2, idx: 1]
+                def b1 = [id: 'tB1', patient: 'patB', order: 1, idx: 0]
+                def b2 = [id: 'tB2', patient: 'patB', order: 2, idx: 1]
                 input[0] = channel.of(
-                    [mA, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")],
-                    [mB, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")]
+                    [a1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")],
+                    [a2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")],
+                    [b1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")],
+                    [b2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")]
                 )
-                input[1] = channel.of([[id: 'patA', n_samples: 2], [mA, mB]])
-                input[2] = channel.of([mA, 'HLA-A*02:01,HLA-A*24:02'], [mB, 'HLA-A*02:01,HLA-A*24:01'])
+                input[1] = channel.of([[id: 'patA', n_samples: 2], [a1, a2]], [[id: 'patB', n_samples: 2], [b1, b2]])
+                input[2] = channel.of(
+                    [a1, 'HLA-A*02:01,HLA-A*24:02,HLA-B*07:02,HLA-B*44:02'],
+                    [a2, 'HLA-A*02:01,HLA-A*24:01,HLA-B*07:02,HLA-B*44:02'],
+                    [b1, 'HLA-A*02:01,HLA-A*24:02'],
+                    [b2, 'HLA-A*24:02,HLA-A*02:01']
+                )
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
                 input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
@@ -43,17 +54,46 @@ nextflow_workflow {
         }
 
         then {
-            def names = workflow.trace.tasks().collect { it.name }
+            def tasks     = workflow.trace.tasks()
+            def names     = tasks.collect { it.name }
+            def failed    = workflow.trace.failed().collect { it.name }
+            def published = getAllFilesFromDir(params.outdir, relative: true, includeDir: false).collect { it.toString() }
+            def report    = file("${params.outdir}/patA/hla_check_FAILED.tsv").readLines()
+            def summary   = file("${params.outdir}/multisample_failed_patients.tsv").readLines()
+            // every task that names a patA patient/tumor (tags carry the patient or tumor id)
+            def patA_tasks = names.findAll { it =~ /patA|tA[12]/ }
+            def count     = { String p -> names.findAll { it.contains(p) }.size() }
+
             assertAll(
+                // the run fails, and ONLY through the run-level gate
                 { assert workflow.failed },
-                { assert names.any { it.contains('HLA_CHECK (patA)') } },
-                { assert !names.any { it.contains('PHYLOWGS_PARSECNVS') } },
-                // no netMHC work at all for a mismatched patient
-                { assert !names.any { it.contains('GENERATEMUTFASTA') } },
-                { assert !names.any { it.contains('NETMHCPAN4') } },
-                { assert !names.any { it.contains('NETMHCSTABPAN') } },
-                { assert !names.any { it.contains('PEPTIDE_RENAME_IDS') } },
-                { assert !names.any { it.contains('PATIENT_UNION_MAF') } }
+                { assert failed.size() == 1 && failed[0].contains('MULTISAMPLE_FAILED_PATIENTS') },
+                // patA: its HLA_CHECK is the ONLY patA task (no CNVs, union, peptides, netMHC, joint fit)
+                { assert patA_tasks.size() == 1 && patA_tasks[0].contains('HLA_CHECK (patA)') },
+                { assert published.findAll { it.startsWith('patA/') }.toSet() == ['patA/hla_check_FAILED.tsv', 'patA/hla/patA.hla_check_metrics.tsv'] as Set },
+                { assert report == ['tumor_index\tsample_id\tprimary_sample_id\tlocus\tonly_in_primary\tonly_in_tumor',
+                                    '1\ttA2\ttA1\tHLA-A\tHLA-A*24:02\tHLA-A*24:01'] },
+                { assert summary.size() == 2 },
+                { assert summary[0] == 'patient\tcheck\treason' },
+                { assert summary[1].startsWith('patA\tHLA_CHECK\tHLA mismatch between tumors (tA2 HLA-A: primary HLA-A*24:02 vs HLA-A*24:01)') },
+                // patB: the whole patient-level chain ran, once per patient
+                { assert count('HLA_CHECK (patB)') == 1 },
+                { assert count('PATIENT_UNION_MAF') == 1 },
+                { assert count('GENERATEMUTFASTA') == 1 },
+                { assert count('PEPTIDE_RENAME_IDS') == 2 },
+                { assert count('PHYLOWGS_PARSECNVS') == 2 },
+                { assert count('PHYLOWGS_CREATEINPUTMULTI') == 1 },
+                { assert names.findAll { it.contains('PHYLOWGS_JOINT:') }.every { it.endsWith('(patB)') } },
+                { assert count('MUTALYZER_RETRIEVER') == 1 },
+                { assert count('NEOEDIT_PAIR') == 2 },
+                { assert count('NEOEDIT_PERTUMORCOUNTS') == 4 },
+                { assert count('NEOEDIT_PRESENCEMATRIX') == 2 },
+                { assert published.contains('patB/neoedit/patB.union.maf') },
+                { assert published.findAll { it ==~ /^patB\/neoedit\/patB__(python|go)\.neoantigen_presence\.tsv$/ }.size() == 2 },
+                { assert published.findAll { it ==~ /^patB\/tB[12]\/patB__tB[12]__(python|go)_neoantigens\.tsv$/ }.size() == 4 },
+                { assert published.findAll { it ==~ /^patB\/neoedit\/patB__tB2__(python|go)\.step4\.json$/ }.size() == 2 },
+                { assert file("${params.outdir}/neoedit_step4.tsv").readLines().drop(1).every { it.startsWith('patB\t') } },
+                { assert file("${params.outdir}/neoedit_step4.tsv").readLines().size() == 3 }
             )
         }
     }
@@ -63,6 +103,9 @@ nextflow_workflow {
         options "-stub"
 
         when {
+            params {
+                outdir = "$outputDir"
+            }
             workflow {
                 """
                 def fx = "${projectDir}/tests/fixtures/multisample"
@@ -93,52 +136,11 @@ nextflow_workflow {
                 { assert names.findAll { it.contains('PATIENT_UNION_MAF') }.size() == 1 },
                 { assert names.findAll { it.contains('GENERATEMUTFASTA') }.size() == 1 },
                 { assert names.findAll { it.contains('PEPTIDE_RENAME_IDS') }.size() == 2 },
-                { assert names.findAll { it.contains('PEPTIDE_RESTORE_IDS') }.size() == 4 }
-            )
-        }
-    }
-
-    // The channel GATE on its own: with HLA_CHECK's failure made non-fatal (errorStrategy
-    // ignore), the only thing that can keep the patient's peptide/netMHC work from starting is
-    // that ch_tumors is released from HLA_CHECK.out.ok. Under the default 'finish' strategy a
-    // failing check already stops new submissions, so that run cannot tell a gated wiring from
-    // an ungated one -- this one can.
-    test("hla_mismatch_starts_no_netmhc_even_when_not_fatal") {
-
-        options "-stub"
-        config "../../../../tests/config/multisample_hla_gate.config"
-
-        when {
-            workflow {
-                """
-                def fx = "${projectDir}/tests/fixtures/multisample"
-                def mA = [id: 'tA', patient: 'patA', order: 1, idx: 0]
-                def mB = [id: 'tB', patient: 'patA', order: 2, idx: 1]
-                input[0] = channel.of(
-                    [mA, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")],
-                    [mB, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")]
-                )
-                input[1] = channel.of([[id: 'patA', n_samples: 2], [mA, mB]])
-                input[2] = channel.of([mA, 'HLA-A*02:01,HLA-A*24:02'], [mB, 'HLA-A*02:01,HLA-A*24:01'])
-                input[3] = channel.value(file("\${fx}/placeholder.maf"))
-                input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
-                input[6] = file("\${fx}/placeholder_cncf.txt")
-                """
-            }
-        }
-
-        then {
-            def names = workflow.trace.tasks().collect { it.name }
-            assertAll(
-                { assert names.any { it.contains('HLA_CHECK (patA)') } },
-                { assert workflow.trace.failed().collect { it.name }.any { it.contains('HLA_CHECK (patA)') } },
-                { assert !names.any { it.contains('PATIENT_UNION_MAF') } },
-                { assert !names.any { it.contains('GENERATEMUTFASTA') } },
-                { assert !names.any { it.contains('PEPTIDE_RENAME_IDS') } },
-                { assert !names.any { it.contains('NETMHCPAN4') } },
-                { assert !names.any { it.contains('NETMHCSTABPAN') } },
-                { assert !names.any { it.contains('PHYLOWGS_PARSECNVS') } }
+                { assert names.findAll { it.contains('PEPTIDE_RESTORE_IDS') }.size() == 4 },
+                // no failed patient: the table is written header-only and the run gate passes
+                { assert file("${params.outdir}/multisample_failed_patients.tsv").readLines() == ['patient\tcheck\treason'] },
+                { assert names.findAll { it.contains('MULTISAMPLE_FAILED_PATIENTS') }.size() == 1 },
+                { assert !file("${params.outdir}/patA/hla_check_FAILED.tsv").exists() }
             )
         }
     }

@@ -12,6 +12,7 @@ include { MULTISAMPLE_PEPTIDES            } from '../multisample_peptides/main'
 include { NEOANTIGENUTILS_CONVERTANNOTJSON } from '../../../modules/msk/neoantigenutils/convertannotjson/main'
 include { NEOEDIT_PERTUMORCOUNTS          } from '../../../modules/local/neoedit/pertumorcounts/main'
 include { NEOEDIT_PRESENCEMATRIX          } from '../../../modules/local/neoedit/presencematrix/main'
+include { MULTISAMPLE_FAILED_PATIENTS     } from '../../../modules/local/multisample/failedpatients/main'
 
 // Columns of neoedit_step4.tsv after (patient, later, engine): the keys fit_step4 writes
 // into <prefix>.step4.json (bin/neoedit_pair.py), spec section 5.3. A key the JSON does not
@@ -82,14 +83,16 @@ workflow MULTISAMPLE_NEOEDIT {
 
     //
     // Per patient, before anything else: all tumors must carry the same HLA alleles (as per-locus
-    // multisets). A mismatch (possible contamination or sample mismatch) fails HLA_CHECK and
-    // so the run, naming the patient; there is no fallback to the primary's HLA. Compared
-    // on the GENERATEHLASTRING strings, i.e. exactly what netMHC was run with. ch_tumors
-    // is released per patient only after its check passed, so no downstream work starts
-    // for a patient with different HLA.
+    // multisets). Compared on the GENERATEHLASTRING strings, i.e. exactly what netMHC is run
+    // with; there is no fallback to the primary's HLA.
     //
-    // A mismatch aborts the WHOLE RUN (HLA_CHECK exits 1 -> errorStrategy finish: in-flight
-    // tasks complete, nothing new is submitted for any patient), not only that patient.
+    // A mismatch (possible contamination or sample mismatch) fails THAT PATIENT ONLY: HLA_CHECK
+    // exits 0 and emits `failed` (<patient>.hla_check_FAILED.tsv, published as
+    // <outdir>/<patient>/hla_check_FAILED.tsv) instead of `ok`. ch_tumors is released per
+    // patient only from `ok`, so a failed patient starts NO downstream work (no CNVs, union MAF,
+    // peptides/netMHC or joint fit); every other patient proceeds unchanged. The failed
+    // patient is listed in <outdir>/multisample_failed_patients.tsv and, once every other
+    // patient has finished, MULTISAMPLE_FAILED_PATIENTS makes the run exit non-zero.
     ch_hla_grouped = ch_tumors_in
         .map { meta, _maf, _facets, hla -> [meta.id, meta, hla] }
         .join(ch_hla_string.map { meta, hla_str -> [meta.id, hla_str] }, failOnDuplicate: true)
@@ -114,9 +117,30 @@ workflow MULTISAMPLE_NEOEDIT {
     HLA_CHECK(ch_hla_in)
     ch_versions = ch_versions.mix(HLA_CHECK.out.versions.first())
 
+    // Exactly one HLA outcome per patient of ch_patients: a patient with neither (or both) is a
+    // wiring error, never a silent drop.
+    ch_hla_status = ch_patients
+        .map { pmeta, _metas -> [pmeta.id] }
+        .join(HLA_CHECK.out.ok.map { pmeta, _ok -> [pmeta.id, pmeta, 'ok', []] }
+                .mix(HLA_CHECK.out.failed.map { pmeta, report -> [pmeta.id, pmeta, 'failed', report] }),
+              failOnMismatch: true, failOnDuplicate: true)
+        .branch { _patient, _pmeta, status, _report ->
+            ok:     status == 'ok'
+            failed: true
+        }
+
+    ch_patients_ok = ch_hla_status.ok.map { patient, pmeta, _status, _report -> [patient, pmeta] }
+
+    ch_hla_failed = ch_hla_status.failed.map { patient, _pmeta, _status, report ->
+        [patient, 'HLA_CHECK', hlaFailureReason(patient, report)]
+    }
+    ch_hla_failed.subscribe { patient, _check, reason ->
+        log.warn "multisample: ${patient}: HLA_CHECK FAILED, patient dropped (other patients continue): ${reason}"
+    }
+
     ch_tumors_gated = ch_tumors_in
         .map { meta, maf, facets, hla -> [meta.patient, meta, maf, facets, hla] }
-        .combine(HLA_CHECK.out.ok.map { pmeta, _ok -> pmeta.id }, by: 0)
+        .combine(ch_patients_ok.map { patient, _pmeta -> patient }, by: 0)
         .map { _patient, meta, maf, facets, hla -> [meta, maf, facets, hla] }
 
     //
@@ -151,7 +175,9 @@ workflow MULTISAMPLE_NEOEDIT {
     ch_joint_in = ch_maf_cnv
         .map { meta, maf, cnv -> [meta.patient, [meta.idx, meta.id, maf, cnv]] }
         .groupTuple()
-        .join(ch_patients.map { pmeta, _metas -> [pmeta.id, pmeta] })
+        // only HLA-passed patients; failOnMismatch: a passed patient that lost all its tumors
+        // on the way here is an error, not a silent drop
+        .join(ch_patients_ok, failOnMismatch: true, failOnDuplicate: true)
         .map { patient, recs, pmeta ->
             def ranked = recs.sort(false) { it[0] }
             if (ranked.size() != pmeta.n_samples) {
@@ -177,7 +203,7 @@ workflow MULTISAMPLE_NEOEDIT {
     // passed, so netMHC runs with alleles every tumor of the patient shares. generate_input
     // gets that same file for every view, i.e. exactly the alleles netMHC was run with.
     // (plain join: ch_tumors is the gated side, so a tumor of a patient whose HLA_CHECK failed
-    // is dropped here on purpose -- that run is already failing.)
+    // is dropped here on purpose -- that patient is already in ch_hla_failed.)
     ch_primary_hla = ch_tumors
         .map { meta, _maf, _facets, hla -> [meta.id, meta, hla] }
         .join(ch_hla_string.map { meta, hla_str -> [meta.id, hla_str.toString().trim()] }, failOnDuplicate: true)
@@ -407,7 +433,40 @@ workflow MULTISAMPLE_NEOEDIT {
             sort: true
         )
 
+    //
+    // Failed-patient accounting. Every patient of ch_patients must end EITHER with a presence
+    // matrix (its last patient-level output) OR in the failure list; a patient in neither, or
+    // in both, fails the run here. The table is written even when empty (header only), so its
+    // presence affirms "no patient failed" rather than "never written".
+    //
+    ch_failed_tsv = ch_patients.map { pmeta, _metas -> ['all', pmeta.id, []] }
+        .mix(NEOEDIT_PRESENCEMATRIX.out.presence.map { pmeta, _tsv -> ['done', pmeta.patient, []] })
+        .mix(ch_hla_failed.map { patient, check, reason -> ['failed', patient, [check, reason]] })
+        .collect(flat: false)
+        .map { recs -> failedPatientsTable(recs) }
+        .collectFile(name: 'multisample_failed_patients.tsv', storeDir: "${params.outdir}")
+
+    ch_failed_tsv.subscribe { tsv ->
+        def rows = tsv.readLines().drop(1)
+        rows.each { row -> log.error "multisample: patient FAILED (no patient-level outputs): ${row.replace('\t', ' | ')}" }
+        if (rows) {
+            log.error "multisample: ${rows.size()} patient(s) failed, see ${params.outdir}/multisample_failed_patients.tsv; the run exits non-zero"
+        }
+    }
+
+    // Run exit status: MULTISAMPLE_FAILED_PATIENTS fails (exit 1) on a non-empty table. It is
+    // released only after every terminal output of every other patient (pairs, step4, per-tumor
+    // counts, presence via ch_failed_tsv) has been written, so failing it stops nothing.
+    ch_terminal_done = ch_step4_tsv
+        .mix(ch_pairs_tsv, ch_per_tumor_counts_tsv)
+        .collect()
+        .ifEmpty([])
+        .map { _files -> true }
+
+    MULTISAMPLE_FAILED_PATIENTS(ch_failed_tsv.combine(ch_terminal_done).map { tsv, _done -> tsv })
+
     emit:
+    failed_patients_tsv = ch_failed_tsv      // channel: multisample_failed_patients.tsv (header-only when none failed)
     annotated = ch_annotated                 // channel: [ val(vmeta), annotated json ]  (one per patient x tumor x engine)
     step4     = NEOEDIT_PAIR.out.step4       // channel: [ val(meta), step4.json ]
     step3     = NEOEDIT_PAIR.out.step3       // channel: [ val(meta), step3_clones.tsv ]
@@ -451,4 +510,42 @@ def tagJointOutputs(ch_summ, ch_muts, ch_mutass, engine) {
         .join(ch_muts)
         .join(ch_mutass)
         .map { pmeta, summ, muts, mutass -> [pmeta.id, engine, summ, muts, mutass] }
+}
+
+// One line of multisample_failed_patients.tsv's `reason` column for a patient whose HLA_CHECK
+// failed: every differing locus per tumor vs the primary, read from the per-patient report.
+def hlaFailureReason(String patient, report) {
+    def lines = report.readLines()
+    if (lines.size() < 2) {
+        error "MULTISAMPLE_NEOEDIT (${patient}): HLA_CHECK emitted a failure report with no difference rows: ${report}"
+    }
+    def diffs = lines.drop(1).collect { ln ->
+        def c = ln.split('\t', -1)
+        "${c[1]} ${c[3]}: primary ${c[4]} vs ${c[5]}".toString()
+    }
+    return "HLA mismatch between tumors (${diffs.join('; ')}); see ${patient}/hla_check_FAILED.tsv".toString()
+}
+
+// multisample_failed_patients.tsv from tagged records: ['all', patient, []] per input
+// patient, ['done', patient, []] per presence matrix, ['failed', patient, [check, reason]] per
+// failed patient. Fails on a patient that is neither done nor failed (a silent drop), on one
+// that is both, and on a done/failed patient that was never an input.
+def failedPatientsTable(List recs) {
+    def all    = recs.findAll { it[0] == 'all' }.collect { it[1] } as Set
+    def done   = recs.findAll { it[0] == 'done' }.collect { it[1] } as Set
+    def failed = recs.findAll { it[0] == 'failed' }.collectEntries { [(it[1]): it[2]] }
+    def unaccounted = all - done - failed.keySet()
+    if (unaccounted) {
+        error "MULTISAMPLE_NEOEDIT: patient(s) ${unaccounted.sort()} produced no patient-level outputs and are not in the failure list (silent drop)"
+    }
+    def both = done.intersect(failed.keySet())
+    if (both) {
+        error "MULTISAMPLE_NEOEDIT: patient(s) ${both.sort()} both failed and produced outputs"
+    }
+    def unknown = (done + failed.keySet()) - all
+    if (unknown) {
+        error "MULTISAMPLE_NEOEDIT: patient(s) ${unknown.sort()} are not in ch_patients"
+    }
+    def rows = failed.keySet().sort().collect { p -> ([p] + failed[p]).join('\t') + '\n' }
+    return 'patient\tcheck\treason\n' + rows.join('')
 }

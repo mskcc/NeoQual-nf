@@ -58,6 +58,11 @@ nextflow_pipeline {
 
             assertAll(
                 { assert workflow.success },
+                // no patient failed: the failure table is written header-only, the gate passed
+                { assert file("${params.outdir}/multisample_failed_patients.tsv").readLines() == ['patient\tcheck\treason'] },
+                { assert tasks.findAll { it.name.contains('MULTISAMPLE_FAILED_PATIENTS') }.size() == 1 },
+                { assert published.findAll { it.endsWith('hla_check_FAILED.tsv') }.isEmpty() },
+                { assert published.findAll { it ==~ /^patient[AB]\/hla\/patient[AB]\.hla_check\.txt$/ }.size() == 2 },
                 { assert norm_tasks.size() == 5 },
                 { assert hla_checks.size() == 2 },
                 // --- patient-level peptide / netMHC stage: once per patient, on the union MAF ---

@@ -14,6 +14,11 @@ equal; that is probably polysolver noise, so it only WARNS and is counted in
 ``--metrics`` (n_raw_only_differences). A string difference always fails.
 
 A file with no alleles is an error, never "equal because empty".
+
+``--failed-report PATH`` (patient-level mode): a string-level mismatch is a per-PATIENT
+outcome, not a run error. The script then writes PATH (one row per differing locus per tumor,
+against the primary) and exits 0, so the caller can drop only that patient. Without it a
+mismatch exits 1 as before. Input errors (empty HLA, length mismatch) always exit 1.
 """
 import argparse
 import re
@@ -62,6 +67,40 @@ def raw_difference_count(raw):
     return sum(sum((sets[0] - s).values()) + sum((s - sets[0]).values()) for s in sets[1:])
 
 
+class HlaMismatch(ValueError):
+    """String-level allele difference between tumors (as opposed to unreadable input)."""
+
+
+def _locus(token):
+    return token.split("*", 1)[0]
+
+
+def locus_differences(paths, sample_ids=None):
+    """Per (tumor index >= 1, locus) differences against the primary (index 0):
+    a list of (index, label, locus, only_in_primary, only_in_tumor), loci sorted. Empty when
+    every tumor's per-locus multiset equals the primary's."""
+    sets = hla_multisets(paths)
+    rows = []
+    for i, s in enumerate(sets[1:], start=1):
+        a, b = sets[0] - s, s - sets[0]
+        for locus in sorted({_locus(t) for t in list(a) + list(b)}):
+            la = Counter({t: n for t, n in a.items() if _locus(t) == locus})
+            lb = Counter({t: n for t, n in b.items() if _locus(t) == locus})
+            rows.append((i, _label(sample_ids, i), locus, _fmt(la), _fmt(lb)))
+    return rows
+
+
+FAILED_REPORT_HEADER = ["tumor_index", "sample_id", "primary_sample_id", "locus",
+                        "only_in_primary", "only_in_tumor"]
+
+
+def write_failed_report(path, rows, sample_ids=None):
+    with open(path, "w") as fh:
+        fh.write("\t".join(FAILED_REPORT_HEADER) + "\n")
+        for i, label, locus, only_p, only_t in rows:
+            fh.write("\t".join([str(i), label, _label(sample_ids, 0), locus, only_p, only_t]) + "\n")
+
+
 def check_hla_equal(paths, raw=None, sample_ids=None):
     """Raise ValueError on any string-level difference; return a list of WARNING strings
     (raw-only differences)."""
@@ -80,7 +119,7 @@ def check_hla_equal(paths, raw=None, sample_ids=None):
                 f"only in {_label(sample_ids, i)}: {_fmt(b)}"
             )
     if problems:
-        raise ValueError("HLA mismatch: " + "; ".join(problems))
+        raise HlaMismatch("HLA mismatch: " + "; ".join(problems))
     warnings = []
     if raw_sets is not None:
         for i, s in enumerate(raw_sets[1:], start=1):
@@ -101,9 +140,23 @@ def main(argv=None):
     ap.add_argument("--raw", nargs="+", help="raw POLYSOLVER files, same order as --hla")
     ap.add_argument("--sample-ids", nargs="+", help="sample ids, same order as --hla (messages only)")
     ap.add_argument("--metrics", help="write metric<TAB>value with n_raw_only_differences")
+    ap.add_argument("--failed-report",
+                    help="on a string-level mismatch write this per-locus report and exit 0 "
+                         "(the patient fails, not the run); nothing is written when equal")
     args = ap.parse_args(argv)
     try:
-        warnings = check_hla_equal(args.hla, raw=args.raw, sample_ids=args.sample_ids)
+        try:
+            warnings = check_hla_equal(args.hla, raw=args.raw, sample_ids=args.sample_ids)
+        except HlaMismatch as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            if args.failed_report is None:
+                return 1
+            # per-patient failure: the report is the outcome, the input itself was readable
+            rows = locus_differences(args.hla, sample_ids=args.sample_ids)
+            if not rows:
+                raise AssertionError("HLA mismatch raised but no per-locus difference found") from e
+            write_failed_report(args.failed_report, rows, sample_ids=args.sample_ids)
+            warnings = []
         n_raw = raw_difference_count(args.raw) if args.raw else 0
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
@@ -114,7 +167,6 @@ def main(argv=None):
         with open(args.metrics, "w") as fh:
             fh.write(f"metric\tvalue\nn_raw_only_differences\t{n_raw}\n")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

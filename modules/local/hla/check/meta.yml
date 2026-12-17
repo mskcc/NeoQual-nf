@@ -1,13 +1,14 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
 name: "hla_check"
 description: >
-  Fails a patient whose tumors do not all carry the same HLA alleles (bin/check_hla_equal.py).
-  Compares the GENERATEHLASTRING strings as sets of alleles (order-insensitive). An empty HLA
-  string is an error. A mismatch (possible contamination or sample mismatch) fails the task and
-  so ABORTS THE RUN (errorStrategy finish: in-flight tasks complete, nothing new is submitted
-  for any patient), not only that patient. Raw POLYSOLVER files are compared too, but a
-  raw-only difference (strings equal, e.g. 02_01_01 vs 02_01_02) only warns and is counted in
-  hla_check_metrics.tsv (n_raw_only_differences). Per-locus allele multisets are compared.
+  Checks that one patient's tumors all carry the same HLA alleles (bin/check_hla_equal.py).
+  Compares the GENERATEHLASTRING strings as per-locus allele multisets (order-insensitive). A
+  mismatch (possible contamination or sample mismatch) fails THE PATIENT, not the task: the task
+  exits 0 and emits `failed` (one row per differing locus per tumor vs the primary) instead of
+  `ok`, so the caller can drop only that patient. Exactly one of ok/failed is emitted. An empty
+  HLA string or a list-length mismatch is unreadable input and still fails the task. Raw
+  POLYSOLVER files are compared too, but a raw-only difference (strings equal, e.g. 02_01_01 vs
+  02_01_02) only warns and is counted in hla_check_metrics.tsv (n_raw_only_differences).
 keywords:
   - hla
   - multisample
@@ -36,8 +37,18 @@ output:
           description: Groovy Map as in input
       - "*.hla_check.txt":
           type: file
-          description: marker written only when all tumors' HLA sets are equal
+          description: marker written only when all tumors' HLA sets are equal (optional)
           pattern: "*.hla_check.txt"
+  - failed:
+      - pmeta:
+          type: map
+          description: Groovy Map as in input
+      - "*.hla_check_FAILED.tsv":
+          type: file
+          description: >
+            written only on a mismatch (optional): tumor_index, sample_id, primary_sample_id,
+            locus, only_in_primary, only_in_tumor; one row per differing locus per later tumor
+          pattern: "*.hla_check_FAILED.tsv"
   - metrics:
       - pmeta:
           type: map

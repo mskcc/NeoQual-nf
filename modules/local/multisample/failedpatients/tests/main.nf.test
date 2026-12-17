@@ -1,0 +1,77 @@
+nextflow_process {
+
+    name "Test Process MULTISAMPLE_FAILED_PATIENTS"
+    script "../main.nf"
+    process "MULTISAMPLE_FAILED_PATIENTS"
+
+    tag "modules"
+    tag "modules_local"
+    tag "multisample/failedpatients"
+
+    // The run-exit gate of patient-level mode: a header-only table passes, a table with a
+    // failed-patient row fails the task (and so the run), and an unexpected header is never
+    // read as "no failures". Synthetic patient names only.
+    test("no failed patient passes - stub") {
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                def f = new File("${outputDir}/../ok.tsv"); f.parentFile.mkdirs()
+                f.text = 'patient\\tcheck\\treason\\n'
+                input[0] = file(f.path)
+                """
+            }
+        }
+
+        then {
+            assert process.success
+        }
+    }
+
+    test("one failed patient fails the task - stub") {
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                def f = new File("${outputDir}/../bad.tsv"); f.parentFile.mkdirs()
+                f.text = 'patient\\tcheck\\treason\\npatA\\tHLA_CHECK\\tHLA mismatch\\n'
+                input[0] = file(f.path)
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('1 patient(s) FAILED') },
+                { assert process.errorReport.contains('patA') }
+            )
+        }
+    }
+
+    test("unexpected header fails - stub") {
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                def f = new File("${outputDir}/../hdr.tsv"); f.parentFile.mkdirs()
+                f.text = ''
+                input[0] = file(f.path)
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('unexpected header') }
+            )
+        }
+    }
+}
