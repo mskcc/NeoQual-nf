@@ -14,6 +14,7 @@ explicitly. tilde_x itself is not in the authors' repo; see the design doc secti
 import argparse
 import copy
 import json
+import math
 import sys
 
 import numpy as np
@@ -254,8 +255,8 @@ def optimize_weights(prim_json, rec_json, seed=0):
 def fit_step4(prim, rec, seed: int = 0) -> dict:
     """Fit weights and compute the BIC-corrected delta log-likelihood. Inputs are not modified."""
     N = rec.get("Effective_N")
-    if N is None or not N > 0:
-        raise ValueError(f"Effective_N missing or not positive: {N}")
+    if N is None or isinstance(N, bool) or not math.isfinite(N) or N <= 0:
+        raise ValueError(f"Effective_N missing, non-finite or not positive: {N}")
     prim, rec = copy.deepcopy(prim), copy.deepcopy(rec)
     check_pair(prim, rec)
     n_new = set_tilde_x(prim, rec)
@@ -272,7 +273,7 @@ def fit_step4(prim, rec, seed: int = 0) -> dict:
     return {
         "Sigma_I": float(w["Sigma_I"]), "Sigma_P": float(min(max(w["Sigma_P"], 0.0), 10.0)),
         "KL_prediction": float(kl_pred), "KL_null": float(kl_null), "N_eff": float(N),
-        "delta_ll": float(delta_ll), "n_trees": len(prim["sample_trees"]), "n_clones_new": int(n_new),
+        "delta_ll": float(delta_ll), "Sigma_P_raw": float(w["Sigma_P"]), "n_trees": len(prim["sample_trees"]), "n_clones_new": int(n_new),
     }
 
 
@@ -321,7 +322,7 @@ def main(argv=None) -> int:
     res["engine"] = a.engine
     with open(f"{a.prefix}.step4.json", "w") as f:
         json.dump(res, f, indent=1)
-    tab = step3_table(prim, rec, {"Sigma_I": res["Sigma_I"], "Sigma_P": res["Sigma_P"]})
+    tab = step3_table(prim, rec, {"Sigma_I": res["Sigma_I"], "Sigma_P": res["Sigma_P_raw"]})
     tab.to_csv(f"{a.prefix}.step3_clones.tsv", sep="\t", index=False)
     return 0
 

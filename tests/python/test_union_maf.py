@@ -188,18 +188,32 @@ def test_ragged_row_raises_naming_file_and_count(tmp_path):
         um.union_mafs([a, str(b)], "PAT")
 
 
-def test_duplicate_keys_counted(tmp_path):
+def test_duplicate_key_within_one_tumor_fails(tmp_path):
+    # was test_duplicate_keys_counted: duplicates were only counted; now a hard failure
     a = write(tmp_path / "a.maf", [row("GA", 100), row("GA", 100), row("GB", 200)])
     b = write(tmp_path / "b.maf", [row("GB", 200)])
+    with pytest.raises(ValueError, match=r"duplicate variant key.*a\.maf: 1"):
+        um.union_mafs([a, b], "PAT")
+    out, met = tmp_path / "u.maf", tmp_path / "m.tsv"
+    rc = um.main(["--mafs", a, b, "--patient", "PAT", "--out", str(out), "--metrics", str(met)])
+    assert rc == 1 and not out.exists()
+    assert "n_duplicate_keys_per_tumor\t1,0" in met.read_text()
+
+
+def test_literal_double_quote_cell_equals_empty(tmp_path):
+    a = write(tmp_path / "a.maf", [row("GA", 100, Additional_Transcripts="")])
+    b = write(tmp_path / "b.maf", [row("GA", 100, Additional_Transcripts='""')])
     _, m = um.union_mafs([a, b], "PAT")
-    assert m["n_duplicate_keys_per_tumor"] == [1, 0]
-    assert m["n_variants_per_tumor"] == [2, 1]
+    assert m["n_annotation_conflicts"] == 0
+    c = write(tmp_path / "c.maf", [row("GA", 100, Additional_Transcripts="TX9")])
+    with pytest.raises(ValueError, match="Additional_Transcripts: 1"):
+        um.union_mafs([a, c], "PAT")
 
 
 def test_duplicate_with_different_annotation_is_conflict(tmp_path):
     a = write(tmp_path / "a.maf", [row("GA", 100), row("GZ", 100)])
     b = write(tmp_path / "b.maf", [row("GA", 100)])
-    with pytest.raises(ValueError, match=r"Hugo_Symbol: 1"):
+    with pytest.raises(ValueError, match=r"Hugo_Symbol: 1.*duplicate variant key"):
         um.union_mafs([a, b], "PAT")
 
 

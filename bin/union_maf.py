@@ -7,6 +7,7 @@ M/MT/chrM unified). Output rows carry the NORMALISED bare chromosome ("chr1" -> 
 M/chrM -> "MT"), because PhyloWGS drops "chr"-prefixed rows and names its ssms bare.
 The primary (first) tumor's row is the representative; annotation columns that must
 agree are compared across tumors and any disagreement is a hard failure with a count.
+A variant key repeated inside one tumor MAF is a hard failure (as in per_tumor_counts).
 Tumor_Sample_Barcode is rewritten to the patient key.
 """
 import argparse
@@ -46,6 +47,12 @@ def read_maf(path):
     if missing:
         raise ValueError(f"{path}: missing key columns {missing}")
     return comments, header, rows
+
+
+def _clean(v):
+    """A MAF cell with the literal `""` some exports write treated as empty (as per_tumor_counts)."""
+    v = (v or "").strip()
+    return "" if v == '""' else v
 
 
 def norm_chrom(c):
@@ -99,7 +106,7 @@ def _union_core(paths, patient):
                 reps[k] = r
             else:
                 for c in checked:
-                    if r[c] != reps[k][c]:
+                    if _clean(r[c]) != _clean(reps[k][c]):
                         conflicts[c] += 1
             if not is_dup:
                 seen_in.setdefault(k, []).append(i)
@@ -121,12 +128,17 @@ def _union_core(paths, patient):
         "n_annotation_conflicts": sum(conflicts.values()),
         "n_chr_prefixed_per_tumor": chr_pref,
     }
-    err = None
+    msgs = []
     bad = {c: n for c, n in conflicts.items() if n}
     if bad:
         detail = ", ".join(f"{c}: {n}" for c, n in bad.items())
-        err = (f"{metrics['n_annotation_conflicts']} annotation conflicts "
-               f"across tumors ({detail})")
+        msgs.append(f"{metrics['n_annotation_conflicts']} annotation conflicts "
+                    f"across tumors ({detail})")
+    if any(dups):
+        # per_tumor_counts rejects these too, but only after the multi-day joint fit
+        detail = ", ".join(f"{paths[i]}: {n}" for i, n in enumerate(dups) if n)
+        msgs.append(f"duplicate variant key(s) within one tumor MAF ({detail})")
+    err = "; ".join(msgs) or None
     return mafs[0][0], mafs[0][1], out, metrics, err
 
 

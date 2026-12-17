@@ -16,8 +16,12 @@ def select_view(summ, index):
     if index < 0:
         raise IndexError(f"sample index must be >= 0, got {index}")
     view = copy.deepcopy(summ)
-    for tid, tree in view.get("trees", {}).items():
+    if not view.get("trees"):
+        raise ValueError("summ has no (or empty) 'trees': refusing to pass the joint values through")
+    for tid, tree in view["trees"].items():
         for cid, pop in tree.get("populations", {}).items():
+            if "cellular_prevalence" not in pop:
+                raise ValueError(f"tree {tid} clone {cid} has no cellular_prevalence")
             for key in PER_SAMPLE_KEYS:
                 if key not in pop:
                     continue

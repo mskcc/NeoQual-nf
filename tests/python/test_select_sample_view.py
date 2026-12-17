@@ -79,3 +79,15 @@ def test_cli_roundtrip_gz(summ, tmp_path):
     with gzip.open(out, "rt") as f:
         got = json.load(f)
     assert got == ssv.select_view(summ, 1)
+
+
+@pytest.mark.parametrize("mutate", ["no_trees", "empty_trees", "no_cp"])
+def test_missing_trees_or_cellular_prevalence_raises(summ, mutate):
+    if mutate == "no_trees":
+        del summ["trees"]
+    elif mutate == "empty_trees":
+        summ["trees"] = {}
+    else:
+        del summ["trees"]["0"]["populations"]["1"]["cellular_prevalence"]
+    with pytest.raises(ValueError):
+        ssv.select_view(summ, 1)

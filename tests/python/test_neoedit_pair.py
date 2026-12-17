@@ -207,7 +207,7 @@ def test_cli_writes_outputs(tmp_path, monkeypatch):
         assert all("tilde_x" in n for t in j["sample_trees"] for n in _nodes(t))
 
 
-@pytest.mark.parametrize("bad", [None, 0, -5.0])
+@pytest.mark.parametrize("bad", [None, 0, -5.0, float("inf"), float("nan"), float("-inf")])
 def test_fit_step4_requires_positive_effective_n(ref, bad):
     prim, rec, _ = ref
     if bad is None:
@@ -223,3 +223,22 @@ def test_fit_step4_clamps_sigma_p(ref):
     res = nep.fit_step4(prim, rec)
     assert 0.0 <= res["Sigma_P"] <= 10.0
     assert 0.0 <= res["Sigma_I"] <= 10.0
+
+
+def test_cli_never_writes_nonfinite_json(ref, tmp_path):
+    prim, rec, _ = ref
+    rec["Effective_N"] = float("inf")
+    (tmp_path / "p.json").write_text(json.dumps(prim))
+    (tmp_path / "r.json").write_text(json.dumps(rec))  # writes Infinity
+    with pytest.raises(ValueError, match="Effective_N"):
+        nep.main(["--primary", str(tmp_path / "p.json"), "--later", str(tmp_path / "r.json"),
+                  "--engine", "python", "--prefix", str(tmp_path / "o")])
+    assert not (tmp_path / "o.step4.json").exists()
+
+
+def test_step3_uses_unclamped_sigma_p(ref, monkeypatch):
+    prim, rec, _ = ref
+    monkeypatch.setattr(nep, "optimize_weights",
+                        lambda p, r, seed=0: {"Sigma_I": 1.0, "Sigma_P": -8e-17})
+    res = nep.fit_step4(prim, rec)
+    assert res["Sigma_P"] == 0.0 and res["Sigma_P_raw"] == -8e-17
