@@ -89,11 +89,61 @@ nextflow_workflow {
                 { assert count('NEOEDIT_PERTUMORCOUNTS') == 4 },
                 { assert count('NEOEDIT_PRESENCEMATRIX') == 2 },
                 { assert published.contains('patB/neoedit/patB.union.maf') },
+                // patB's restored netMHC TSVs, stab included, are published (the gate waits on them)
+                { assert count('PEPTIDE_RESTORE_IDS') == 4 },
+                { assert published.findAll { it ==~ /^patB\/neoantigenutils\/patB\.(MUT|WT)\.(PAN|STAB)\.tsv$/ }.size() == 4 },
                 { assert published.findAll { it ==~ /^patB\/neoedit\/patB__(python|go)\.neoantigen_presence\.tsv$/ }.size() == 2 },
                 { assert published.findAll { it ==~ /^patB\/tB[12]\/patB__tB[12]__(python|go)_neoantigens\.tsv$/ }.size() == 4 },
                 { assert published.findAll { it ==~ /^patB\/neoedit\/patB__tB2__(python|go)\.step4\.json$/ }.size() == 2 },
                 { assert file("${params.outdir}/neoedit_step4.tsv").readLines().drop(1).every { it.startsWith('patB\t') } },
                 { assert file("${params.outdir}/neoedit_step4.tsv").readLines().size() == 3 }
+            )
+        }
+    }
+
+    // Starvation path: the ONLY patient fails, so every downstream channel is empty. The gate
+    // must still fire (collect().ifEmpty), and it must be the run's only failure.
+    test("only_patient_fails") {
+
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+            }
+            workflow {
+                """
+                def fx = "${projectDir}/tests/fixtures/multisample"
+                def a1 = [id: 'tA1', patient: 'patA', order: 1, idx: 0]
+                def a2 = [id: 'tA2', patient: 'patA', order: 2, idx: 1]
+                input[0] = channel.of(
+                    [a1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")],
+                    [a2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")]
+                )
+                input[1] = channel.of([[id: 'patA', n_samples: 2], [a1, a2]])
+                input[2] = channel.of([a1, 'HLA-A*02:01,HLA-A*24:02'], [a2, 'HLA-A*02:01,HLA-A*24:01'])
+                input[3] = channel.value(file("\${fx}/placeholder.maf"))
+                input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[6] = file("\${fx}/placeholder_cncf.txt")
+                """
+            }
+        }
+
+        then {
+            def names   = workflow.trace.tasks().collect { it.name }
+            def failed  = workflow.trace.failed().collect { it.name }
+            def summary = file("${params.outdir}/multisample_failed_patients.tsv").readLines()
+            assertAll(
+                { assert workflow.failed },
+                { assert failed.size() == 1 && failed[0].contains('MULTISAMPLE_FAILED_PATIENTS') },
+                // MUTALYZER_RETRIEVER is keyed on the reference inputs only (storeDir cache), not on
+                // any patient, so it runs even here; every other task is the check or the gate
+                { assert names.findAll { !it.contains('MUTALYZER_RETRIEVER') }.toSet() == ['MULTISAMPLE_NEOEDIT:HLA_CHECK (patA)', 'MULTISAMPLE_NEOEDIT:MULTISAMPLE_FAILED_PATIENTS (multisample_failed_patients)'] as Set },
+                { assert summary.size() == 2 && summary[1].startsWith('patA\tHLA_CHECK\t') },
+                { assert file("${params.outdir}/patA/hla_check_FAILED.tsv").exists() },
+                { assert !file("${params.outdir}/neoedit_step4.tsv").exists() },
+                { assert !file("${params.outdir}/neoedit_pairs.tsv").exists() }
             )
         }
     }

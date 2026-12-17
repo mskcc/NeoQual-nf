@@ -33,6 +33,8 @@
 // emit:
 //   mut_tsv / wt_tsv  [ pmeta + netMHC meta flags, formatted netMHCpan TSV with legacy ids ]
 //   sidecar           [ pmeta + peptide_side, peptide_ids.tsv ]  (published)
+//   restored          every PEPTIDE_RESTORE_IDS output (pan AND stab; the stab TSVs are published
+//                     leaves nothing else reads, so MULTISAMPLE_NEOEDIT's run-exit gate waits on them)
 //
 
 include { GENERATE_MUTATED_PEPTIDES } from '../../msk/generate_mutated_peptides/main'
@@ -151,6 +153,7 @@ workflow MULTISAMPLE_PEPTIDES {
     mut_tsv  = ch_pan_tsv.filter { meta, _tsv -> meta.typeMut }   // channel: [ val(meta), tsv ]
     wt_tsv   = ch_pan_tsv.filter { meta, _tsv -> !meta.typeMut }  // channel: [ val(meta), tsv ]
     sidecar  = PEPTIDE_RENAME_IDS.out.sidecar                     // channel: [ val(meta), peptide_ids.tsv ]
+    restored = PEPTIDE_RESTORE_IDS.out.tsv                        // channel: [ val(meta), tsv ]  every restored TSV, netMHCstabpan included (published leaves)
     versions = ch_versions                                        // channel: [ versions.yml ]
 }
 

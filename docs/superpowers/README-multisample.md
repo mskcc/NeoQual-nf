@@ -30,9 +30,12 @@ downstream outputs. What it does get, and how the run reports it:
 - `<outdir>/multisample_failed_patients.tsv` (`patient`, `check`, `reason`): always written, header-only when no
   patient failed. Every input patient must end either with outputs (a presence matrix) or in this table; a patient in
   neither (a silent drop) fails the run.
+  This table is **authoritative** for the run that wrote it: publishing never deletes, so a stale
+  `<patient>/hla_check_FAILED.tsv` from an earlier run survives a fixed re-run into the same `<outdir>`.
 - A `WARN` when the check fails, and `ERROR` lines at the end of the run listing each failed patient.
 - **The run exits non-zero** (`MULTISAMPLE_FAILED_PATIENTS` fails) when the table has any row. That task is released
-  only after every other patient's terminal outputs (pairs, step 4, per-tumor counts, presence matrices) are written,
+  only after every other patient's terminal outputs (pairs, step 4, per-tumor counts, presence matrices and every
+  restored netMHCpan/netMHCstabpan TSV) are written,
   so it stops nothing; the other patients' results are complete in `<outdir>`. With `-resume` the same failure
   repeats until the patient's samplesheet rows are fixed or removed.
 

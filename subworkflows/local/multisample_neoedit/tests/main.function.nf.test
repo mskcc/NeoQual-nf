@@ -133,7 +133,7 @@ nextflow_function {
         then {
             assertAll(
                 { assert function.failed },
-                { assert function.stdout.join('\n').contains('silent drop') || function.errorReport?.contains('silent drop') }
+                { assert function.stdout.any { it.contains("patient(s) [patA] produced no patient-level outputs and are not in the failure list (silent drop)") } }
             )
         }
     }

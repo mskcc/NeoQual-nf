@@ -456,14 +456,16 @@ workflow MULTISAMPLE_NEOEDIT {
 
     // Run exit status: MULTISAMPLE_FAILED_PATIENTS fails (exit 1) on a non-empty table. It is
     // released only after every terminal output of every other patient (pairs, step4, per-tumor
-    // counts, presence via ch_failed_tsv) has been written, so failing it stops nothing.
+    // counts, presence via ch_failed_tsv, and every restored netMHC TSV -- the netMHCstabpan ones
+    // are published leaves nothing else waits on) has been written, so failing it stops nothing.
     ch_terminal_done = ch_step4_tsv
-        .mix(ch_pairs_tsv, ch_per_tumor_counts_tsv)
+        .mix(ch_pairs_tsv, ch_per_tumor_counts_tsv, MULTISAMPLE_PEPTIDES.out.restored.map { _meta, tsv -> tsv })
         .collect()
         .ifEmpty([])
         .map { _files -> true }
 
     MULTISAMPLE_FAILED_PATIENTS(ch_failed_tsv.combine(ch_terminal_done).map { tsv, _done -> tsv })
+    ch_versions = ch_versions.mix(MULTISAMPLE_FAILED_PATIENTS.out.versions)
 
     emit:
     failed_patients_tsv = ch_failed_tsv      // channel: multisample_failed_patients.tsv (header-only when none failed)
@@ -531,9 +533,10 @@ def hlaFailureReason(String patient, report) {
 // failed patient. Fails on a patient that is neither done nor failed (a silent drop), on one
 // that is both, and on a done/failed patient that was never an input.
 def failedPatientsTable(List recs) {
-    def all    = recs.findAll { it[0] == 'all' }.collect { it[1] } as Set
-    def done   = recs.findAll { it[0] == 'done' }.collect { it[1] } as Set
-    def failed = recs.findAll { it[0] == 'failed' }.collectEntries { [(it[1]): it[2]] }
+    // keys as String: a GString key would never equal a String one inside a Set
+    def all    = recs.findAll { it[0] == 'all' }.collect { it[1].toString() } as Set
+    def done   = recs.findAll { it[0] == 'done' }.collect { it[1].toString() } as Set
+    def failed = recs.findAll { it[0] == 'failed' }.collectEntries { [(it[1].toString()): it[2]] }
     def unaccounted = all - done - failed.keySet()
     if (unaccounted) {
         error "MULTISAMPLE_NEOEDIT: patient(s) ${unaccounted.sort()} produced no patient-level outputs and are not in the failure list (silent drop)"

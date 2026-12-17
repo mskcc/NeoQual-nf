@@ -74,4 +74,27 @@ nextflow_process {
             )
         }
     }
+
+    // A table that starts with a data row (header lost) must never read as "no failures".
+    test("non-empty wrong header fails - stub") {
+
+        options "-stub"
+
+        when {
+            process {
+                """
+                def f = new File("${outputDir}/../nohdr.tsv"); f.parentFile.mkdirs()
+                f.text = 'patA\\tHLA_CHECK\\tHLA mismatch\\n'
+                input[0] = file(f.path)
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('unexpected header') }
+            )
+        }
+    }
 }
