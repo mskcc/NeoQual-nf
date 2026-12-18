@@ -1,0 +1,68 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "gbcms_multi"
+description: >
+  Genotype one patient's site list in every tumor BAM with GetBaseCountsMultiSample in one call
+  (one `--bam <sample_id>:<bam>` per tumor, `--omaf` output). The output holds S rows per variant,
+  Tumor_Sample_Barcode = the sample id, and keeps only GBCMS's own columns (annotation is
+  re-attached from the union MAF by MAF_SPLITGENOTYPED). Fails before running when the three
+  per-tumor lists differ in length, a sample id repeats, or an id is empty or contains ':' or
+  whitespace (GBCMS splits `--bam` on ':').
+keywords:
+  - gbcms
+  - genotyping
+  - multisample
+  - maf
+tools:
+  - "GetBaseCountsMultiSample":
+      description: "Calculate base counts in multiple BAM files for variants in VCF/MAF files"
+      homepage: "https://github.com/msk-access/GetBaseCountsMultiSample"
+      tool_dev_url: "https://github.com/msk-access/GetBaseCountsMultiSample"
+      identifier: ""
+input:
+  - - pmeta:
+        type: map
+        description: |
+          Groovy Map with the patient id, e.g. `[ id:'pat' ]`; the output is `<id>.genotyped.maf`
+    - sample_ids:
+        type: list
+        description: |
+          Sample ids, one per tumor, in rank order. sample_ids, bams and bais are parallel lists
+          and MUST be built from one rank-sorted stream of per-tumor tuples.
+    - bams:
+        type: file
+        description: tumor BAMs, same order (staged as bam<k>/, so equal basenames are fine)
+        pattern: "*.bam"
+    - bais:
+        type: file
+        description: BAM indexes, same order, staged next to their BAM (`X.bai` or `X.bam.bai`)
+        pattern: "*.bai"
+    - sites_maf:
+        type: file
+        description: GBCMS site list (PATIENT_UNION_MAF `<patient>.gbcms_sites.maf`)
+        pattern: "*.maf"
+  - fasta:
+      type: file
+      description: uncompressed reference FASTA matching the BAMs (params.gbcms_fasta)
+      pattern: "*.{fa,fasta}"
+  - fai:
+      type: file
+      description: its .fai index (params.gbcms_fasta_fai)
+      pattern: "*.fai"
+output:
+  - maf:
+      - pmeta:
+          type: map
+          description: Groovy Map as in input
+      - ${pmeta.id}.genotyped.maf:
+          type: file
+          description: GBCMS `--omaf` table (39 fixed columns + 3 `_forward` columns), S rows per variant
+          pattern: "*.genotyped.maf"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"

@@ -1,0 +1,237 @@
+nextflow_process {
+
+    name "Test Process GBCMS_MULTI"
+    script "../main.nf"
+    process "GBCMS_MULTI"
+    config "../../../../../tests/config/gbcms_fake.config"
+
+    tag "modules"
+    tag "modules_local"
+    tag "gbcms"
+    tag "gbcms/multibam"
+
+    // Containerless: GetBaseCountsMultiSample is the fake (tests/fixtures/multisample/fake_gbcms.py,
+    // symlinked onto PATH), fed the designed counts of the synthetic BAM fixture
+    // (make_bam_fixture.py -> gbcms_expected_counts.tsv). The real binary is only run in plan G7
+    // (Iris); nothing here verifies the real --omaf layout or real counts.
+
+    // A directory holding `GetBaseCountsMultiSample` -> fake_gbcms.py.
+    def fakeBin = { String fx ->
+        def d = java.nio.file.Files.createTempDirectory('gbcms_bin')
+        java.nio.file.Files.createSymbolicLink(d.resolve('GetBaseCountsMultiSample'),
+            java.nio.file.Paths.get("${fx}/fake_gbcms.py"))
+        d.toString()
+    }
+
+    // Copy a fixture BAM and its index under a fresh dir as `tumor.bam` + the given index name,
+    // so every BAM has the same basename (worst-case staging) and both index spellings are used.
+    def stageBam = { String fx, String sample, String baiName ->
+        def d = java.nio.file.Files.createTempDirectory('gbcms_bam')
+        def src = java.nio.file.Paths.get("${fx}/bams")
+        java.nio.file.Files.copy(src.resolve("${sample}.bam"), d.resolve('tumor.bam'))
+        java.nio.file.Files.copy(src.resolve("${sample}.bam.bai"), d.resolve(baiName))
+        [ d.resolve('tumor.bam').toString(), d.resolve(baiName).toString() ]
+    }
+
+    test("three_bams_fake") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = stageBam(fx, 's1', 'tumor.bam.bai')
+        def b2 = stageBam(fx, 's2', 'tumor.bai')
+        def b3 = stageBam(fx, 's3', 'tumor.bam.bai')
+        def bin = fakeBin(fx)
+
+        when {
+            params {
+                fake_gbcms_bin  = bin
+                fake_gbcms_args = "--counts ${fx}/gbcms_expected_counts.tsv --thread 4 --maq 20 --baq 0 --filter_duplicate 1"
+            }
+            process {
+                """
+                input[0] = [
+                    [ id:'pat' ],
+                    [ 's1', 's2', 's3' ],
+                    [ file('${b1[0]}'), file('${b2[0]}'), file('${b3[0]}') ],
+                    [ file('${b1[1]}'), file('${b2[1]}'), file('${b3[1]}') ],
+                    file('${fx}/gbcms_sites.maf', checkIfExists: true)
+                ]
+                input[1] = file('${fx}/ref.fa', checkIfExists: true)
+                input[2] = file('${fx}/ref.fa.fai', checkIfExists: true)
+                """
+            }
+        }
+
+        then {
+            // Expected numbers come from the fixture files, never from module output.
+            def sites = new File("${fx}/gbcms_sites.maf").readLines().drop(1).findAll { it }
+            def nVariants = sites.size()
+            def outPath = process.out.maf[0][1].toString()
+            def lines = path(outPath).readLines()
+            def header = lines[0].split('\t', -1) as List
+            def rows = lines.drop(1).collect { it.split('\t', -1) as List }
+            def col = { String c -> header.indexOf(c) }
+            def cell = { String pos, String alt, String s, String c ->
+                rows.find { it[col('Start_Position')] == pos && it[col('Tumor_Seq_Allele2')] == alt &&
+                            it[col('Tumor_Sample_Barcode')] == s }[col(c)]
+            }
+            def perVariant = rows.groupBy { [it[col('Chromosome')], it[col('Start_Position')], it[col('Tumor_Seq_Allele2')]] }
+            assertAll(
+                { assert process.success },
+                { assert process.out.maf[0][0] == [ id:'pat' ] },
+                { assert outPath.endsWith('/pat.genotyped.maf') },
+                { assert nVariants == 6 },
+                { assert header.size() == 42 },
+                { assert header[0] == 'Hugo_Symbol' && header[38] == 't_variant_frequency' },
+                { assert header[39..41] == ['t_total_count_forward', 't_ref_count_forward', 't_alt_count_forward'] },
+                { assert rows.size() == 3 * nVariants },
+                { assert rows.every { it.size() == 42 } },
+                { assert rows.collect { it[col('Tumor_Sample_Barcode')] }.toSet() == ['s1', 's2', 's3'] as Set },
+                { assert perVariant.size() == nVariants },
+                { assert perVariant.values().every { g -> g.collect { it[col('Tumor_Sample_Barcode')] } == ['s1', 's2', 's3'] } },
+                // designed cases (gbcms_expected_counts.tsv): V1 called in s1 only, ref-only in s2
+                { assert cell('200', 'A', 's1', 't_alt_count') == '4' },
+                { assert cell('200', 'A', 's2', 't_alt_count') == '0' && cell('200', 'A', 's2', 't_ref_count') == '10' },
+                // V2: zero reads in s2
+                { assert cell('600', 'C', 's2', 't_total_count') == '0' },
+                // multi-allelic 2:500 stays two variants
+                { assert perVariant.keySet().count { it[0] == '2' && it[1] == '500' } == 2 },
+                { assert path(process.out.versions[0]).text.contains('gbcms: 1.2.5 (fake)') }
+            )
+        }
+    }
+
+    test("duplicate_sample_id_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = stageBam(fx, 's1', 'tumor.bam.bai')
+        def b2 = stageBam(fx, 's2', 'tumor.bam.bai')
+        def bin = fakeBin(fx)
+
+        when {
+            params { fake_gbcms_bin = bin }
+            process {
+                """
+                input[0] = [
+                    [ id:'pat' ],
+                    [ 's1', 's1' ],
+                    [ file('${b1[0]}'), file('${b2[0]}') ],
+                    [ file('${b1[1]}'), file('${b2[1]}') ],
+                    file('${fx}/gbcms_sites.maf', checkIfExists: true)
+                ]
+                input[1] = file('${fx}/ref.fa', checkIfExists: true)
+                input[2] = file('${fx}/ref.fa.fai', checkIfExists: true)
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('[s1] repeated') }
+            )
+        }
+    }
+
+    test("colon_in_sample_id_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = stageBam(fx, 's1', 'tumor.bam.bai')
+        def b2 = stageBam(fx, 's2', 'tumor.bam.bai')
+        def bin = fakeBin(fx)
+
+        when {
+            params { fake_gbcms_bin = bin }
+            process {
+                """
+                input[0] = [
+                    [ id:'pat' ],
+                    [ 's1', 'tum:B' ],
+                    [ file('${b1[0]}'), file('${b2[0]}') ],
+                    [ file('${b1[1]}'), file('${b2[1]}') ],
+                    file('${fx}/gbcms_sites.maf', checkIfExists: true)
+                ]
+                input[1] = file('${fx}/ref.fa', checkIfExists: true)
+                input[2] = file('${fx}/ref.fa.fai', checkIfExists: true)
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains("'tum:B'") },
+                { assert process.errorReport.contains("containing ':' or whitespace") }
+            )
+        }
+    }
+
+    test("list_length_mismatch_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = stageBam(fx, 's1', 'tumor.bam.bai')
+        def b2 = stageBam(fx, 's2', 'tumor.bam.bai')
+        def bin = fakeBin(fx)
+
+        when {
+            params { fake_gbcms_bin = bin }
+            process {
+                """
+                input[0] = [
+                    [ id:'pat' ],
+                    [ 's1', 's2' ],
+                    [ file('${b1[0]}'), file('${b2[0]}') ],
+                    [ file('${b1[1]}') ],
+                    file('${fx}/gbcms_sites.maf', checkIfExists: true)
+                ]
+                input[1] = file('${fx}/ref.fa', checkIfExists: true)
+                input[2] = file('${fx}/ref.fa.fai', checkIfExists: true)
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('sample_ids=2 bams=2 bais=1 differ in length') }
+            )
+        }
+    }
+
+    test("stub") {
+
+        options "-stub"
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = stageBam(fx, 's1', 'tumor.bam.bai')
+        def b2 = stageBam(fx, 's2', 'tumor.bam.bai')
+        def bin = fakeBin(fx)
+
+        when {
+            params { fake_gbcms_bin = bin }
+            process {
+                """
+                input[0] = [
+                    [ id:'pat' ],
+                    [ 's1', 's2' ],
+                    [ file('${b1[0]}'), file('${b2[0]}') ],
+                    [ file('${b1[1]}'), file('${b2[1]}') ],
+                    file('${fx}/gbcms_sites.maf', checkIfExists: true)
+                ]
+                input[1] = file('${fx}/ref.fa', checkIfExists: true)
+                input[2] = file('${fx}/ref.fa.fai', checkIfExists: true)
+                """
+            }
+        }
+
+        then {
+            def lines = path(process.out.maf[0][1].toString()).readLines()
+            assertAll(
+                { assert process.success },
+                { assert process.out.maf[0][1].toString().endsWith('/pat.genotyped.maf') },
+                { assert lines.size() == 1 },
+                { assert lines[0].split('\t').size() == 42 },
+                { assert lines[0].startsWith('Hugo_Symbol\tEntrez_Gene_Id\t') }
+            )
+        }
+    }
+}
