@@ -372,7 +372,8 @@ the alignments of its current ≤10 kb / ≤10 000-variant block, so 12 GB is th
 headroom. `--thread` parallelises blocks **within** one BAM; BAMs are processed sequentially, so
 wall time scales with S, not with threads, and more than ~4–8 threads gains little. WES with
 S ≤ 4 and ≤ ~5 000 sites is expected to be minutes per BAM plus a ~1-minute FASTA load; 4 h at
-attempt 1 is ~10x headroom. Defaults kept deliberately: MAPQ ≥ 20, BAQ 0, duplicates filtered,
+attempt 1 is ~10x headroom. Defaults kept deliberately: MAPQ ≥ 20, BAQ 0 *(superseded by Ruling 17:
+`--baq ${params.gbcms_min_base_quality}`, default 15)*, duplicates filtered,
 improper pairs **not** filtered, positive-strand counts on (free), fragment counts **off** (they
 can be fractional, and nothing reads them).
 
@@ -380,7 +381,7 @@ New params (`nextflow.config` + `nextflow_schema.json`): `gbcms_fasta` (uncompre
 reference FASTA matching the BAMs) and `gbcms_fasta_fai`. `params.reference_fasta` cannot be
 reused: it is a **bgzipped** Ensembl FASTA (`conf/prod.config`, `conf/juno.config`) and GBCMS reads
 plain text. Also `gbcms_max_zero_depth_frac` (default 0.05) and `multisample_min_genotyped_alt`
-(default 0 = off).
+(default 0 = off), and `gbcms_min_base_quality` (default 15, Ruling 17).
 
 ### Ruling 13 — Tests: tiny synthetic BAMs, a fake GBCMS, and one real container run on Iris
 
@@ -477,6 +478,27 @@ On a failed patient's directory: the union MAF, its metrics and the GBCMS site l
 GBCMS) are published, and for a splitter failure also the GBCMS table; nothing downstream is.
 `multisample_failed_patients.tsv` is authoritative; a stale `genotyping_FAILED.tsv` survives a
 fixed re-run into the same outdir.
+
+### Ruling 17 — Base-quality parity with the sample-level counts (2026-12-18)
+
+The sample-level pipeline's per-tumor counts come from bam-readcount with `-b 15` (minimum base
+quality 15); GBCMS_MULTI ran with `--baq 0`, so the two count sources used different read sets.
+
+Semantics, read from GetBaseCountsMultiSample v1.2.4's source (`GetBaseCountsMultiSample.cpp`, tag
+`v1.2.4` on GitHub msk-access; the pilot image's binary reports 1.2.4) and its `--help` in the pilot
+image (`--baq <int> Base quality threshold, Default 0`):
+- `--baq` is the minimum Phred base quality at the variant position: after parsing,
+  `base_quality_threshold += 33`, and a read is counted at a site only when
+  `Qualities[pos] >= base_quality_threshold` (the SNV, DNP and indel counting paths). A read whose
+  alignment has a deletion over the site is counted without the base-quality check.
+- `--maq` drops the whole read when `MapQuality < maq` (default 20), next to the duplicate /
+  improper-pair / QC / non-primary filters.
+
+So `--baq 15` matches bam-readcount `-b 15` (count bases with quality ≥ 15). New param
+`gbcms_min_base_quality` (integer ≥ 0, default 15; `nextflow_schema.json` and
+`validateInputParameters`), passed as `--baq` in `conf/modules.config`. `--maq 20` and
+`--filter_duplicate 1` stay fixed. Not verified: that the old pipeline's mapping-quality setting
+was 20 too (only `-b 15` is recorded here).
 
 ### Correction to Rulings 7 and 14 (2026-12-18, task G5)
 

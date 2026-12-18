@@ -116,8 +116,11 @@ process GBCMS_MULTI {
     """
 
     stub:
+    def args = task.ext.args ?: ''
     gbcmsBamArgs(pmeta, sample_ids, bams, bais)
     """
+    # the resolved ext.args, for tests (stub-only, not an output)
+    printf '%s\\n' '${args}' > .stub_ext_args
     printf '%s\\n' '${gbcmsOmafHeader()}' > ${pmeta.id}.genotyped.maf
 
     cat <<-END_VERSIONS > versions.yml

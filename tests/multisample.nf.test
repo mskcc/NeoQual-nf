@@ -311,6 +311,7 @@ nextflow_pipeline {
                 outdir = "$outputDir"
                 gbcms_max_zero_depth_frac = 0.2
                 multisample_min_genotyped_alt = 3
+                gbcms_min_base_quality = 20
                 input = new File("${outputDir}/../samplesheet_stub_params.csv").with { f ->
                     f.parentFile.mkdirs()
                     f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
@@ -336,6 +337,8 @@ nextflow_pipeline {
             assertAll(
                 { assert workflow.success },
                 { assert extArgs(':MAF_SPLITGENOTYPED') == ['--max-zero-depth-frac 0.2'] * 2 },
+                // gbcms_min_base_quality -> GBCMS_MULTI --baq (Ruling 17); --maq/--filter_duplicate fixed
+                { assert extArgs(':GBCMS_MULTI') == ['--thread 4 --maq 20 --baq 20 --filter_duplicate 1'] * 2 },
                 { assert extArgs(':NEOEDIT_PERTUMORCOUNTS').size() == 10 },
                 { assert extArgs(':NEOEDIT_PERTUMORCOUNTS').every { it == '--min-genotyped-alt 3' } }
             )
@@ -374,6 +377,8 @@ nextflow_pipeline {
             assertAll(
                 { assert workflow.success },
                 { assert extArgs(':MAF_SPLITGENOTYPED') == ['--max-zero-depth-frac 0.05'] * 2 },
+                // default --baq 15 = the sample-level bam-readcount -b 15 (Ruling 17)
+                { assert extArgs(':GBCMS_MULTI') == ['--thread 4 --maq 20 --baq 15 --filter_duplicate 1'] * 2 },
                 { assert extArgs(':NEOEDIT_PERTUMORCOUNTS').toSet() == ['--min-genotyped-alt 0'] as Set }
             )
         }
@@ -486,6 +491,62 @@ nextflow_pipeline {
                 { assert workflow.failed },
                 { assert workflow.trace.tasks().isEmpty() },
                 { assert (workflow.stdout + workflow.stderr).any { it.contains('--multisample_min_genotyped_alt must be an integer >= 0; got -1') } }
+            )
+        }
+    }
+
+    test("negative_min_base_quality_fails_schema") {
+
+        // schema layer (nf-schema validateParameters)
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                gbcms_min_base_quality = -1
+                input = new File("${outputDir}/../samplesheet_stub_bq_pn1.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('--gbcms_min_base_quality (-1)') } }
+            )
+        }
+    }
+    test("negative_min_base_quality_fails_without_schema") {
+
+        // pipeline layer: validateInputParameters, reached with --validate_params false
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                gbcms_min_base_quality = -1
+                validate_params = false
+                input = new File("${outputDir}/../samplesheet_stub_bq_pn2.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('--gbcms_min_base_quality must be an integer >= 0; got -1') } }
             )
         }
     }

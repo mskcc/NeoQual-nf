@@ -80,6 +80,14 @@
                     "description": "Multisample mode: MAF_SPLITGENOTYPED fails a patient when more than this fraction of its (variant, tumor) cells have zero GBCMS depth (wrong BAM, capture kit or contig set).",
                     "help_text": "Passed to split_genotyped_maf.py as --max-zero-depth-frac. Must be a finite number in [0, 1]."
                 },
+                "gbcms_min_base_quality": {
+                    "type": "integer",
+                    "default": 15,
+                    "minimum": 0,
+                    "fa_icon": "fas fa-filter",
+                    "description": "Multisample mode: GetBaseCountsMultiSample --baq, the minimum Phred base quality at the variant position for a read to be counted (default 15, as the sample-level bam-readcount -b 15).",
+                    "help_text": "GBCMS counts a read at a site only when its base quality there is >= this value (GBCMS's own default is 0). Mapping quality (--maq 20) and duplicate filtering stay fixed in conf/modules.config (spec amendment 2026-12-17, Ruling 17)."
+                },
                 "kd_cutoff": {
                     "type": "number",
                     "default": 2000,

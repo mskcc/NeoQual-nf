@@ -189,6 +189,10 @@ def validateInputParameters() {
     if (!(ma instanceof Integer || ma instanceof Long) || ma < 0) {
         error("--multisample_min_genotyped_alt must be an integer >= 0; got ${ma}")
     }
+    def bq = params.gbcms_min_base_quality
+    if (!(bq instanceof Integer || bq instanceof Long) || bq < 0) {
+        error("--gbcms_min_base_quality must be an integer >= 0; got ${bq}")
+    }
 }
 
 //
