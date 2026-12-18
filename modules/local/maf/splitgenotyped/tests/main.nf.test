@@ -57,7 +57,7 @@ nextflow_process {
         def bams = ids.collect { stageBam(fx, it) }
         def bin  = fakeBin(fx)
         def fai  = java.nio.file.Files.createTempDirectory('sgf').resolve('chr.fa.fai')
-        java.nio.file.Files.write(fai, (((1..22).collect { "chr${it}" } + ['chrX', 'chrY']).collect { "${it}\t1000\t0\t60\t61" }.join('\n') + '\n').getBytes('UTF-8'))
+        java.nio.file.Files.write(fai, (((1..22).collect { "chr${it}" } + ['chrX', 'chrY']).collect { "${it}\t250000000\t0\t60\t61" }.join('\n') + '\n').getBytes('UTF-8'))
         def mafList = ids.collect { "file('${mafs[it]}')" }.join(', ')
 
         setup {
@@ -67,6 +67,7 @@ nextflow_process {
                     """
                     input[0] = [ [ id:'pat' ], [ ${ids.collect(q).join(', ')} ], [ ${mafList} ] ]
                     input[1] = file('${fai}')
+                    input[2] = []
                     """
                 }
             }
