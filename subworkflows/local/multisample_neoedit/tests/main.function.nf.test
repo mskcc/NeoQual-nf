@@ -315,4 +315,64 @@ nextflow_function {
             )
         }
     }
+
+    test("a patient listed as failed twice fails") {
+
+        function "failedPatientsTable"
+
+        when {
+            function {
+                """
+                input[0] = [['all', 'patA', []], ['failed', 'patA', ['HLA_CHECK', 'r1']], ['failed', 'patA', ['GBCMS_MULTI', 'r2']]]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.failed },
+                { assert function.stdout.any { it.contains('patient(s) [patA] listed as failed more than once') } }
+            )
+        }
+    }
+
+    test("run-wide hint: every patient that entered GBCMS failed there") {
+
+        function "allGenotypingFailedAtGbcms"
+
+        when {
+            function {
+                """
+                input[0] = [['in', 'patA'], ['in', 'patB']]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result == true }
+            )
+        }
+    }
+
+    test("run-wide hint: not when any patient got a GBCMS table") {
+
+        function "allGenotypingFailedAtGbcms"
+
+        when {
+            function {
+                """
+                input[0] = [['in', 'patA'], ['in', 'patB'], ['gbcms', 'patB']]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result == false }
+            )
+        }
+    }
 }

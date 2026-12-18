@@ -54,6 +54,10 @@ dir (an ignored task emits nothing): look for the `Error is ignored` line for `<
 `.nextflow.log`, or the error block on the console. The failed patient's union MAF, union metrics and GBCMS site list
 (and, for a splitter failure, its GBCMS table) are still published. GBCMS_MULTI's Groovy input checks (index pairing,
 repeated or malformed sample ids) stay run-level configuration errors.
+After a fixed re-run (or `-resume`) into the same `<outdir>`, a `<patient>/genotyping_FAILED.tsv` or
+`hla_check_FAILED.tsv` from the earlier run is not deleted (publishing never deletes): the run's
+`multisample_failed_patients.tsv` wins. If one run lists every patient that entered GBCMS as failed there, an
+`ERROR` line points at a likely run-wide cause (reference build/contig style, BAM access, container).
 
 The other hard gates are still **run-level**: a union-MAF annotation conflict, a peptide-id collision and
 `multisample_fail_on_drop` fail the task and so stop new submissions for every patient (`errorStrategy finish`).

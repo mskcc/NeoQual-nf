@@ -289,6 +289,8 @@ nextflow_workflow {
                 { assert summary.size() == 2 && summary[0] == 'patient\tcheck\treason' },
                 { assert summary[1].startsWith('patA\tGBCMS_MULTI\tGBCMS_MULTI failed after its retries') },
                 { assert summary[1].contains("'Error is ignored' line for GBCMS_MULTI (patA)") },
+                // patB's GBCMS succeeded: no run-wide-cause hint
+                { assert !workflow.stdout.any { it.contains('GBCMS_MULTI failed for EVERY patient') } },
                 { assert file("${params.outdir}/patA/genotyping_FAILED.tsv").readLines() == summary },
                 // patA's only outputs: the HLA marker, the union MAF/site list (made before GBCMS) and the report
                 { assert published.findAll { it.startsWith('patA/') }.toSet() == ['patA/genotyping_FAILED.tsv', 'patA/hla/patA.hla_check.txt',
@@ -483,6 +485,51 @@ nextflow_workflow {
                 { assert workflow.stdout.any { it.contains('index not named for its BAM') } },
                 { assert !names.any { it.contains('MULTISAMPLE_FAILED_PATIENTS') || it.contains('MULTISAMPLE_GENOTYPING_FAILED') } },
                 { assert !file("${params.outdir}/patB/genotyping_FAILED.tsv").exists() }
+            )
+        }
+    }
+
+    // Ruling 16, the ONLY patient fails at GBCMS: the run still exits non-zero, the table has its
+    // row, and the run-wide-cause hint is logged (every patient that entered GBCMS failed there).
+    test("only_patient_fails_at_gbcms") {
+
+        options "-stub"
+        config "../../../../tests/config/multisample_stub_genotyping_fail.config"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                fail_gbcms_patients = 'patA'
+            }
+            workflow {
+                """
+                def fx = "${projectDir}/tests/fixtures/multisample"
+                def a1 = [id: 'tA1', patient: 'patA', order: 1, idx: 0]
+                def a2 = [id: 'tA2', patient: 'patA', order: 2, idx: 1]
+                input[0] = channel.of(
+                    [a1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [a2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")]
+                )
+                input[1] = channel.of([[id: 'patA', n_samples: 2], [a1, a2]])
+                input[2] = channel.of([a1, 'HLA-A*02:01,HLA-A*24:02'], [a2, 'HLA-A*24:02,HLA-A*02:01'])
+                input[3] = channel.value(file("\${fx}/placeholder.maf"))
+                input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[6] = file("\${fx}/placeholder_cncf.txt")
+                """
+            }
+        }
+
+        then {
+            def failed  = workflow.trace.failed().collect { it.name }
+            def summary = file("${params.outdir}/multisample_failed_patients.tsv").readLines()
+            assertAll(
+                { assert workflow.failed },
+                { assert failed.toSet() == ['MULTISAMPLE_NEOEDIT:GBCMS_MULTI (patA)', 'MULTISAMPLE_NEOEDIT:MULTISAMPLE_FAILED_PATIENTS (multisample_failed_patients)'] as Set },
+                { assert summary.size() == 2 && summary[1].startsWith('patA\tGBCMS_MULTI\t') },
+                { assert file("${params.outdir}/patA/genotyping_FAILED.tsv").exists() },
+                { assert workflow.stdout.any { it.contains('GBCMS_MULTI failed for EVERY patient (1): likely a run-wide cause') } },
+                { assert !file("${params.outdir}/multisample_view_metrics.tsv").exists() }
             )
         }
     }

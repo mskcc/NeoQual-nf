@@ -456,6 +456,15 @@ workflow MULTISAMPLE_NEOEDIT {
     ch_genotyping_failed.subscribe { patient, check, reason ->
         log.warn "multisample: ${patient}: ${check} FAILED, patient dropped (other patients continue): ${reason}"
     }
+    // Every patient that entered GBCMS failed there: most likely a run-wide cause, not the patients
+    ch_gbcms_in.map { pmeta, _ids, _bams, _bais, _sites -> ['in', pmeta.id] }
+        .mix(ch_gbcms_ok.map { patient -> ['gbcms', patient] })
+        .collect(flat: false)
+        .subscribe { recs ->
+            if (allGenotypingFailedAtGbcms(recs)) {
+                log.error "multisample: GBCMS_MULTI failed for EVERY patient (${taggedIds(recs, 'in').size()}): likely a run-wide cause -- check params.gbcms_fasta / gbcms_fasta_fai (build and contig style vs the BAMs), BAM/index access from the compute nodes, and the GBCMS container"
+            }
+        }
 
     MULTISAMPLE_GENOTYPING_FAILED(ch_genotyping_failed)
 
@@ -579,6 +588,12 @@ def genotypingFailures(List recs) {
     }
 }
 
+// True when at least one patient entered GBCMS_MULTI (['in', p]) and none got a GBCMS table
+// (['gbcms', p]): the run-wide-cause hint.
+def allGenotypingFailedAtGbcms(List recs) {
+    return !taggedIds(recs, 'in').isEmpty() && taggedIds(recs, 'gbcms').isEmpty()
+}
+
 // The patient keys (as String) of the records tagged `tag`.
 def taggedIds(List recs, String tag) {
     return recs.findAll { it[0] == tag }.collect { it[1].toString() } as Set
@@ -596,6 +611,11 @@ def failedPatientsTable(List recs) {
     // keys as String: a GString key would never equal a String one inside a Set
     def all    = recs.findAll { it[0] == 'all' }.collect { it[1].toString() } as Set
     def done   = recs.findAll { it[0] == 'done' }.collect { it[1].toString() } as Set
+    def failedIds = recs.findAll { it[0] == 'failed' }.collect { it[1].toString() }
+    def repeated = failedIds.countBy { it }.findAll { it.value > 1 }.keySet()
+    if (repeated) {
+        error "MULTISAMPLE_NEOEDIT: patient(s) ${repeated.sort()} listed as failed more than once"
+    }
     def failed = recs.findAll { it[0] == 'failed' }.collectEntries { [(it[1].toString()): it[2]] }
     def unaccounted = all - done - failed.keySet()
     if (unaccounted) {
