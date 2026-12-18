@@ -668,7 +668,8 @@ samtools:
 3. **Startup** (`validateInputParameters` → `gbcmsReferenceError`, `--multisample` only): a
    `gbcms_fasta` whose name ends in `.gz` / `.bgz` (the single most likely first-run mistake:
    passing `params.reference_fasta`), a missing file, an empty `.fai`, a malformed `.fai` line
-   (fewer than 5 columns, non-integer, `linewidth <= linebases`), or a `.fai` contig whose last
+   (fewer than 5 columns, non-integer or negative, a contig length < 1 — fix wave 4 m4 —,
+   `linewidth <= linebases`), or a `.fai` contig whose last
    base lies past the end of the FASTA (a `.fai` of another file) stops the run before any task.
 
 Checks 1 and 2 fail the **patient** (Ruling 19: they run inside `PATIENT_UNION_MAF`); check 3 stays run-level (it is a configuration error, the same for every

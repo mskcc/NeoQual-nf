@@ -813,6 +813,39 @@ nextflow_pipeline {
         }
     }
 
+    test("gbcms_fai_zero_length_contig_rejected") {
+
+        // fix wave 4 m4: a .fai contig of length 0 fails at startup (read_fai would otherwise
+        // fail every patient at the union)
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                gbcms_fasta_fai = new File("${outputDir}/../zero.fa.fai").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = "1\t2000\t3\t60\t61\n2\t0\t2040\t60\t61\n"
+                    f.getCanonicalPath()
+                }
+                input = new File("${outputDir}/../samplesheet_stub_zerofai.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('line 2 is not a .fai line') } }
+            )
+        }
+    }
+
     test("single_sample_unchanged") {
 
         // Guard for the default (single-sample) path: with multisample = false the

@@ -228,11 +228,11 @@ def gbcmsReferenceError(String fasta, String fai) {
     return errors ? errors[0] : null
 }
 
-// One .fai line: malformed (fewer than 5 columns, non-integer, linebases < 1, linewidth <=
+// One .fai line: malformed (fewer than 5 columns, non-integer or negative, length < 1, linebases < 1, linewidth <=
 // linebases), or its contig's last base past the end of the FASTA. Returns the message or null.
 def gbcmsFaiLineError(String line, int n, long size, String fasta, String fai) {
     def f = line.split('\t')
-    if (f.size() < 5 || !f[1..4].every { c -> c ==~ /\d+/ } || (f[3] as long) < 1 || (f[4] as long) <= (f[3] as long)) {
+    if (f.size() < 5 || !f[1..4].every { c -> c ==~ /\d+/ } || (f[1] as long) < 1 || (f[3] as long) < 1 || (f[4] as long) <= (f[3] as long)) {
         return "--gbcms_fasta_fai ${fai}: line ${n} is not a .fai line (name, length, offset, linebases, linewidth): ${line.take(80)}"
     }
     def v = f[1..4].collect { c -> c as long }
