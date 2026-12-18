@@ -228,10 +228,11 @@ GBCMS holds the whole FASTA in memory (~3.1 GB for GRCh37; more with extra conti
 
 Under `<outdir>/<patient>/neoedit/`:
 - `<patient>.union.maf` and `<patient>.union_metrics.tsv` (the per-patient union inputs; the metrics also carry
-  `n_sites_gbcms`, `n_sites_noncanonical`, `n_multiallelic_positions`)
+  `n_sites_gbcms`, `n_sites_noncanonical`, `n_multiallelic_positions`, `n_empty_hugo`)
 - `<patient>.gbcms_sites.maf`: the GBCMS site list (union rows on canonical contigs, reference-style contig names,
-  `Tumor_Seq_Allele1` = reference allele, empty count cells written as `0`, a trailing `gbcms_pad` column of `.`).
-  An input to GBCMS, not an analysis file.
+  `Tumor_Seq_Allele1` = reference allele, empty count cells written as `0`, an empty `Hugo_Symbol` written as
+  `Unknown` (Ruling 20; the union MAF keeps the empty value, `n_empty_hugo` counts them), a trailing `gbcms_pad`
+  column of `.`). An input to GBCMS, not an analysis file. An empty `Variant_Classification` still fails.
 - `<view>.ssm_metrics.tsv` (SSMs dropped per view) and the per-view annotated JSONs (NeoantigenEditing's output)
 - `<patient>__<engine>.neoantigen_presence.tsv` (which tumor called each neoantigen)
 

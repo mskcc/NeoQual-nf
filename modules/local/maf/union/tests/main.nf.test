@@ -86,9 +86,9 @@ nextflow_process {
                 { assert orows.every { it['Tumor_Sample_Barcode'] == 'pat' } },
                 // output chromosome names are bare (PhyloWGS drops chr-prefixed rows)
                 { assert orows.every { !it['Chromosome'].toLowerCase().startsWith('chr') } },
-                // metrics layout: header + 6 union rows, then the 3 GBCMS site-list rows, in fixed order
+                // metrics layout: header + 6 union rows, then the GBCMS site-list rows, in fixed order
                 { assert ml[0] == 'metric\tvalue' },
-                { assert ml.drop(1).collect { it.split('\t')[0] } == ['n_variants_union', 'n_variants_per_tumor', 'n_private_per_tumor', 'n_duplicate_keys_per_tumor', 'n_annotation_conflicts', 'n_chr_prefixed_per_tumor', 'n_sites_gbcms', 'n_sites_noncanonical', 'n_multiallelic_positions'] },
+                { assert ml.drop(1).collect { it.split('\t')[0] } == ['n_variants_union', 'n_variants_per_tumor', 'n_private_per_tumor', 'n_duplicate_keys_per_tumor', 'n_annotation_conflicts', 'n_chr_prefixed_per_tumor', 'n_sites_gbcms', 'n_sites_noncanonical', 'n_multiallelic_positions', 'n_empty_hugo'] },
                 { assert ml.drop(1).take(6).collectEntries { def f = it.split('\t'); [(f[0]): f[1]] } == exp },
                 // representative row of a shared variant is the primary's (s1: 6, s2: 7)
                 { assert r1.find { keyOf(it) == shared }['t_alt_count'] == '6' },

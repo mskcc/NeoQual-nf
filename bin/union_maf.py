@@ -13,13 +13,15 @@ Tumor_Sample_Barcode is rewritten to the patient key.
 With --fai and --gbcms-sites (both or neither), the same representative rows are also
 written as the GetBaseCountsMultiSample site list (amendment 2026-12-17, Rulings 3-4):
 canonical contigs (1-22, X, Y) only, renamed to the reference .fai's contig style,
-Tumor_Seq_Allele1 = Reference_Allele, the 14 columns GBCMS requires present and
-Hugo_Symbol / Variant_Classification non-empty on every row, empty t_/n_ count cells written
-as 0, and a final `gbcms_pad` column of `.` so no row ends in an empty field (real GBCMS 1.2.x
+Tumor_Seq_Allele1 = Reference_Allele, the 14 columns GBCMS requires present, an empty
+Hugo_Symbol written as `Unknown` in the site list only (intergenic/non-coding rows routinely have
+none; the union MAF keeps the real, empty value; counted as n_empty_hugo), an empty
+Variant_Classification a hard error (an unannotated row, not a routine one), empty t_/n_ count
+cells written as 0, and a final `gbcms_pad` column of `.` so no row ends in an empty field (real GBCMS 1.2.x
 drops an empty last field when it splits a row and then reads past the row: segfault, plan G7),
 no comment lines, LF only.
-Its counts (n_sites_gbcms, n_sites_noncanonical, n_multiallelic_positions) are appended to
-the metrics TSV.
+Its counts (n_sites_gbcms, n_sites_noncanonical, n_multiallelic_positions, n_empty_hugo) are
+appended to the metrics TSV.
 """
 import argparse
 import csv
@@ -37,7 +39,11 @@ GBCMS_REQUIRED = ["Hugo_Symbol", "Chromosome", "Start_Position", "End_Position",
                   "Reference_Allele", "Tumor_Seq_Allele1", "Tumor_Seq_Allele2",
                   BARCODE, "Matched_Norm_Sample_Barcode", "t_ref_count", "t_alt_count",
                   "n_ref_count", "n_alt_count", "Variant_Classification"]
+# GBCMS exits on an empty value in these. Hugo_Symbol is empty on routine intergenic/non-coding
+# rows, so the SITE LIST gets a placeholder there (the union MAF keeps the real value);
+# Variant_Classification is filled by every annotator, so an empty one stays a hard error.
 GBCMS_NONEMPTY = ["Hugo_Symbol", "Variant_Classification"]
+GBCMS_PLACEHOLDER = {"Hugo_Symbol": "Unknown"}
 # count columns GBCMS reads from the site list; an empty cell is written as 0 there
 GBCMS_COUNT_COLS = ["t_ref_count", "t_alt_count", "n_ref_count", "n_alt_count"]
 # last column of the site list: GBCMS 1.2.x getline-splits a row on tabs and drops an EMPTY last
@@ -235,10 +241,11 @@ def write_gbcms_sites(rows, fai_path, out_path):
         for c in GBCMS_NONEMPTY:
             empty[c] += not _clean(r[c])
         counts = {c: r[c] if _clean(r[c]) else "0" for c in GBCMS_COUNT_COLS}
-        out.append(dict(r, **counts, **{"Chromosome": "chr" + chrom if style == "chr" else chrom,
-                                        "Tumor_Seq_Allele1": r["Reference_Allele"],
-                                        GBCMS_PAD_COL: GBCMS_PAD_VALUE}))
-    bad = {c: n for c, n in empty.items() if n}
+        filled = {c: v for c, v in GBCMS_PLACEHOLDER.items() if not _clean(r[c])}
+        out.append(dict(r, **counts, **filled, **{"Chromosome": "chr" + chrom if style == "chr" else chrom,
+                                                  "Tumor_Seq_Allele1": r["Reference_Allele"],
+                                                  GBCMS_PAD_COL: GBCMS_PAD_VALUE}))
+    bad = {c: n for c, n in empty.items() if n and c not in GBCMS_PLACEHOLDER}
     if bad:
         detail = ", ".join(f"{c}: {n} row(s)" for c, n in bad.items())
         raise ValueError(f"GBCMS site list: empty {detail} (GBCMS exits on an empty value)")
@@ -259,6 +266,7 @@ def write_gbcms_sites(rows, fai_path, out_path):
         "n_sites_gbcms": len(out),
         "n_sites_noncanonical": n_noncanon,
         "n_multiallelic_positions": sum(n > 1 for n in positions.values()),
+        "n_empty_hugo": empty["Hugo_Symbol"],
     }
 
 

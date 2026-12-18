@@ -519,3 +519,40 @@ def test_committed_fixture_site_list_last_field_non_empty():
     lines = (HERE.parent / "fixtures" / "multisample" / "gbcms_sites.maf").read_text().split("\n")[:-1]
     width = len(lines[0].split("\t"))
     assert all(len(ln.split("\t")) == width and ln.split("\t")[-1] != "" for ln in lines)
+
+
+# Empty Hugo_Symbol is routine (intergenic / non-coding rows): the SITE LIST gets `Unknown`
+# (GBCMS exits on an empty value), the union MAF keeps the real empty value, and the rows are
+# counted (n_empty_hugo). Variant_Classification stays a hard error (see the test above).
+def test_sites_empty_hugo_symbol_placeholder_counted_union_untouched(tmp_path):
+    rows, counts, out = sites_for(
+        tmp_path, [grow("", 100), grow("GB", 200)],
+        [grow('""', 300), grow("GD", 400)])
+    _, srows = read_sites(out)
+    assert [r["Hugo_Symbol"] for r in srows] == ["Unknown", "GB", "Unknown", "GD"]
+    assert counts["n_empty_hugo"] == 2
+    # the union rows (what union.maf is written from) are untouched
+    assert [r["Hugo_Symbol"] for r in rows] == ["", "GB", '""', "GD"]
+
+
+def test_sites_no_empty_hugo_counts_zero(tmp_path):
+    _, counts, out = sites_for(tmp_path, [grow("GA", 100)], [grow("GB", 200)])
+    _, srows = read_sites(out)
+    assert counts["n_empty_hugo"] == 0
+    assert "Unknown" not in {r["Hugo_Symbol"] for r in srows}
+
+
+def test_cli_empty_hugo_symbol_passes_and_union_maf_keeps_empty(tmp_path):
+    a = write(tmp_path / "a.maf", [grow("", 100), grow("GB", 200)], cols=GCOLS)
+    b = write(tmp_path / "b.maf", [grow("GC", 300)], cols=GCOLS)
+    r = subprocess.run([sys.executable, str(BIN / "union_maf.py"), "--mafs", a, b, "--patient", "PAT",
+                        "--out", str(tmp_path / "o.maf"), "--metrics", str(tmp_path / "m.tsv"),
+                        "--fai", fai(tmp_path / "r.fai", CANON), "--gbcms-sites", str(tmp_path / "s.maf")],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    met = dict(ln.split("\t") for ln in (tmp_path / "m.tsv").read_text().splitlines()[1:])
+    assert met["n_empty_hugo"] == "1"
+    _, urows = read_sites(tmp_path / "o.maf")
+    assert [u["Hugo_Symbol"] for u in urows] == ["", "GB", "GC"]
+    _, srows = read_sites(tmp_path / "s.maf")
+    assert [s["Hugo_Symbol"] for s in srows] == ["Unknown", "GB", "GC"]

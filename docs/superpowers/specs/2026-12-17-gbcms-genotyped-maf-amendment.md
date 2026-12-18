@@ -108,7 +108,7 @@ The site MAF is the union MAF's rows, with these differences, each forced by GBC
 | Rule | Why |
 |---|---|
 | Require, and fail naming the missing one: `Hugo_Symbol, Chromosome, Start_Position, End_Position, Reference_Allele, Tumor_Seq_Allele1, Tumor_Seq_Allele2, Tumor_Sample_Barcode, Matched_Norm_Sample_Barcode, t_ref_count, t_alt_count, n_ref_count, n_alt_count, Variant_Classification` | GBCMS exits if any is absent. All 14 are present in the TEMPO MAF and in the repo's fixtures (checked against `tests/fixtures/multisample/s1.maf`) |
-| `Variant_Classification` and `Hugo_Symbol` must be non-empty on every row | GBCMS falls back to `ONCOTATOR_VARIANT_CLASSIFICATION` and then exits |
+| `Variant_Classification` and `Hugo_Symbol` must be non-empty on every row *(amended 2026-12-18 by Ruling 20: an empty `Hugo_Symbol` is written as `Unknown` in the site list only and counted; an empty `Variant_Classification` stays a hard error)* | GBCMS falls back to `ONCOTATOR_VARIANT_CLASSIFICATION` and then exits |
 | Write `Tumor_Seq_Allele1 = Reference_Allele` | GBCMS picks Allele1 as the ALT unless it is empty or equals the ref; forcing it to the ref makes `Tumor_Seq_Allele2` the counted allele, deterministically. A multi-allelic row whose Allele1 is a *different* alt would otherwise be genotyped for the wrong allele |
 | `Tumor_Sample_Barcode = <patient key>` | free on this path; GBCMS overwrites it per output row with the `--bam` sample name anyway |
 | No `#` lines after the header; no CRLF; no blank or short rows | GBCMS skips `#` only *before* the header and has no field-count check: a malformed row is undefined behaviour |
@@ -545,6 +545,28 @@ engines with `phylowgs_engine both`); peptides/netMHC TSVs, the joint fit and th
 `ssm_metrics.tsv` of a failed patient are still published, and its passed views stay in
 `multisample_view_metrics.tsv`. With `multisample_fail_on_drop` false the check never fails on a
 drop, so only a script error can fail a patient here.
+
+### Ruling 20 — An empty `Hugo_Symbol` is a site-list placeholder, not an error (2026-12-18, fix wave 3)
+
+*(Numbered after Ruling 19, which this fix wave reserves for the per-patient union / per-tumor-count
+failure.)* Real somatic MAFs carry intergenic and some non-coding rows with an empty `Hugo_Symbol`,
+and `MafParser` deliberately fits on all variants, so Ruling 3's "non-empty on every row" turned a
+routine row into a failed task. The constraint is GBCMS's (it exits on an empty value), so it is
+met in the **site list only**:
+
+- `write_gbcms_sites` writes an empty (or literal `""`) `Hugo_Symbol` as `Unknown` in
+  `<patient>.gbcms_sites.maf`. GBCMS never uses the gene name for counting.
+- The union MAF keeps the real (empty) value; peptides, netMHC and `generate_input` read that.
+- The substituted rows are counted as `n_empty_hugo` in `union_metrics.tsv` (0 when none). Only
+  rows on canonical contigs are in the site list, so only those are counted.
+
+Stays a **hard error**: an empty `Variant_Classification` (every annotator fills it; empty means an
+unannotated row, which peptide generation could not handle either); the 14 required columns
+(absent column); empty key cells (`Chromosome`, positions, alleles — see Ruling 21's position
+check); annotation conflicts and duplicate keys (unchanged). Tests: pytest
+`test_sites_empty_hugo_symbol_placeholder_counted_union_untouched`,
+`test_cli_empty_hugo_symbol_passes_and_union_maf_keeps_empty`,
+`test_sites_no_empty_hugo_counts_zero`; kills recorded in task-GP-report.md (fix wave 3).
 
 ### Correction to Rulings 7 and 14 (2026-12-18, task G5)
 
