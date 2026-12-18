@@ -1,5 +1,7 @@
 # ALIGNTOIEDB `command not found` on the Go path: diagnosis (2026-12-15)
 
+> **Status (2026-12-18):** historical evidence. NeoantigenEditing steps 3-4 (`NEOEDIT_PAIR`, `bin/neoedit_pair.py`, `*.step4.json`, `neoedit_step4.tsv`, `neoedit_pairs.tsv`, `*.step3_clones.tsv`, `tilde_x`) and the imputed-sites counter were removed by `docs/superpowers/specs/2026-12-17-gbcms-genotyped-maf-amendment.md` (Rulings 1, 2, 7); references to them below describe the code as it was when this note was written.
+
 Status: cause is NOT in the pipeline config; most likely a stale locally cached
 `neoantigen-editing:1.1` image. No code change made. Real runs (docker) were not possible.
 

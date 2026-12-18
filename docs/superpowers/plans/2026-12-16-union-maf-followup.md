@@ -1,5 +1,7 @@
 # Union-MAF follow-up (patient-level inputs) Implementation Plan
 
+> **STATUS (2026-12-18): SUPERSEDED in part** by `docs/superpowers/plans/2026-12-17-gbcms-genotyped-maf.md` and the amendment `docs/superpowers/specs/2026-12-17-gbcms-genotyped-maf-amendment.md` (the step-4 table is gone, its dropped-SSM columns now live in `multisample_view_metrics.tsv`; the union MAF also emits the GBCMS site list). The task bodies below are the historical record.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans. Steps use checkbox (`- [ ]`) syntax.
 
 **Goal:** In `--multisample` (patient-level) mode every tumor view gets identical clone content by feeding `generate_input.py` a per-patient union MAF (and later union netMHC files), and a dropped-SSM check replaces the wrong `TMB == 0` columns. Sample-level (single-sample) behaviour stays byte-identical.

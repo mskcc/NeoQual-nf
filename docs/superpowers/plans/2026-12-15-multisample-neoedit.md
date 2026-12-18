@@ -1,5 +1,7 @@
 # Multi-sample NeoantigenEditing (steps 3–4) Implementation Plan
 
+> **STATUS (2026-12-18): SUPERSEDED in part** by `docs/superpowers/plans/2026-12-17-gbcms-genotyped-maf.md` and the amendment `docs/superpowers/specs/2026-12-17-gbcms-genotyped-maf-amendment.md` (NeoantigenEditing steps 3-4, `NEOEDIT_PAIR` and `tilde_x` were removed; the joint input is built from GBCMS-genotyped per-tumor MAFs instead of imputing absent variants). The task bodies below are the historical record.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add a `--multisample` mode that fits one joint PhyloWGS tree per patient (Python, Go or both) and runs NeoantigenEditing steps 3 and 4 per (primary, later tumor) pair, then pilot it on 3–5 patients to test Go multi-sample.

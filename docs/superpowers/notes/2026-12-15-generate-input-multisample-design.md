@@ -1,5 +1,7 @@
 # generate_input.py for the multisample (joint-tree) pipeline — evaluation and design
 
+> **Status (2026-12-18):** historical evidence. NeoantigenEditing steps 3-4 (`NEOEDIT_PAIR`, `bin/neoedit_pair.py`, `*.step4.json`, `neoedit_step4.tsv`, `neoedit_pairs.tsv`, `*.step3_clones.tsv`, `tilde_x`) and the imputed-sites counter were removed by `docs/superpowers/specs/2026-12-17-gbcms-genotyped-maf-amendment.md` (Rulings 1, 2, 7); references to them below describe the code as it was when this note was written. The joint PhyloWGS input is now built from GBCMS-genotyped per-tumor MAFs, not from imputed absent variants.
+
 Date: 2026-12-15. Branch `feat/multisample-neoedit`. **Evaluation + design only**: no
 production code changed, nothing in `neoantigen-utils` touched.
 

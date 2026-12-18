@@ -26,7 +26,28 @@ An [example samplesheet](../assets/samplesheet.csv) has been provided with the p
 
 ## Multisample (patient-level) mode
 
-With `--multisample true` the samplesheet gains two columns, `patient` and `order` (1 = primary tumor), and each patient is analysed jointly (union MAF, joint PhyloWGS fit, primary-versus-later neoantigen editing). `sample` ids must be unique across the whole sheet. See [docs/superpowers/README-multisample.md](superpowers/README-multisample.md) for the columns, parameters (including the patient-level-only `--netmhc_scatter` / `--netmhc_dedupe`) and outputs.
+With `--multisample true` each patient is analysed jointly: a union MAF of the variants called in any of the patient's tumors, every union site genotyped in every one of the patient's BAMs with GetBaseCountsMultiSample, one joint PhyloWGS fit over all tumors, and per-tumor neoantigen tables. `sample` ids must be unique across the whole sheet. The samplesheet gains four columns:
+
+| Column    | Description                                                                                   |
+| --------- | --------------------------------------------------------------------------------------------- |
+| `patient` | Patient key shared by all of the patient's tumors.                                            |
+| `order`   | Integer; 1 = primary tumor, 2.. = later in time; unique per patient.                          |
+| `bam`     | The tumor's BAM (`*.bam`).                                                                    |
+| `bai`     | Its index, named for that BAM: `<name>.bam.bai` or `<name>.bai` for `<name>.bam`.             |
+
+Patient-level mode also requires `--gbcms_fasta` and `--gbcms_fasta_fai`: an uncompressed reference FASTA (and its `.fai`) whose contig names match the BAMs. Optional: `--gbcms_min_base_quality` (default 15), `--gbcms_max_zero_depth_frac` (default 0.05), `--multisample_min_genotyped_alt` (default 0 = not computed).
+
+```bash
+nextflow run mskcc/neoqual-nf \
+   -profile prod,<docker/singularity> \
+   --input patient_samplesheet.csv \
+   --multisample true \
+   --gbcms_fasta /path/to/reference.fa \
+   --gbcms_fasta_fai /path/to/reference.fa.fai \
+   --outdir <OUTDIR>
+```
+
+See [docs/superpowers/README-multisample.md](superpowers/README-multisample.md) for a worked samplesheet, every parameter (including the patient-level-only `--netmhc_scatter` / `--netmhc_dedupe`), the outputs, how a failed patient is reported, and what is verified so far.
 
 ## Running the pipeline
 

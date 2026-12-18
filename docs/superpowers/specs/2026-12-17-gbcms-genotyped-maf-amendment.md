@@ -111,6 +111,7 @@ The site MAF is the union MAF's rows, with these differences, each forced by GBC
 | No `#` lines after the header; no CRLF; no blank or short rows | GBCMS skips `#` only *before* the header and has no field-count check: a malformed row is undefined behaviour |
 | Keep only canonical contigs (`1`–`22`, `X`, `Y` after Ruling 4's renaming), count the rest as `n_sites_noncanonical` | `create_phylowgs_inputs.py:is_good_chrom` drops everything else anyway, and a short contig name (`MT`) hits an unguarded `substr(3)` in GBCMS's sort |
 | Emit `n_sites_gbcms`, `n_sites_noncanonical`, `n_multiallelic_positions` into the existing `union_metrics.tsv` | never a silent filter |
+| *(added 2026-12-18, G7)* Write empty `t_ref_count … n_alt_count` cells as `0` and append a last column `gbcms_pad` = `.` | GBCMS's `getline(ss, item, '\t')` drops an EMPTY last field, so a row ending in an empty cell is one field short and the real binary segfaults (verified: `notes/2026-12-17-gbcms-container-evidence.md` §2) |
 
 GBCMS's own `--omaf` de-duplication (key = anchor-padded chrom/pos/ref/alt) is then a no-op,
 because the input already holds one row per variant. That matters: on a *pooled* MAF it would
@@ -137,9 +138,10 @@ is the "called sites" source (Ruling 5) and the union MAF's base, so (b) and (c)
 
 `M`/`MT` are unified as today and then excluded as non-canonical (Ruling 3).
 
-A BAM whose contigs disagree with the FASTA is a GBCMS run-level exit with its own message; we do
+A BAM whose contigs disagree with the FASTA is a GBCMS exit with its own message; we do
 not pre-flight the BAM header (that would need samtools in the container). Documented, not
-worked around.
+worked around. *(Since Ruling 16 that exit fails only the patient, not the run. Not yet observed
+with the real binary.)*
 
 ### Ruling 5 — `called` stays MAF membership, and the genotyped MAF says so in a column
 
@@ -191,6 +193,10 @@ metrics TSV. Each output row is the **union MAF's full annotation row** for that
 | `called` | `TRUE`/`FALSE` from the union's per-tumor membership (Ruling 5) |
 | `Chromosome` | renamed to bare (Ruling 4) |
 | everything else | the union row, unchanged |
+
+**Verified (G7, real `gbcms` image on the synthetic fixture):** 42 columns (39 fixed + 3 `_forward`),
+S rows per variant, `Tumor_Sample_Barcode` = the `--bam` name, plain integer counts, output keys equal
+to the site list's, row order irrelevant to the splitter.
 
 Annotation must be re-attached from the union MAF because GBCMS's `--omaf` output keeps only
 `Hugo_Symbol`, `Variant_Classification` and `Caller` per row (plus `Center`/`NCBI_Build` globally)
@@ -352,6 +358,14 @@ skip-counter style; with `--multisample` and no BAM resolvable for any row it ex
 rather than writing a sheet the pipeline will reject. The exact TEMPO BAM layout is open
 question 1.
 
+*As built (G4, G8; supersedes the two paragraphs above where they differ):* the pipeline also
+requires the index to be named for its own BAM (`<bam>.bai` or `<bam stem>.bai`; run-level error
+otherwise). `make_samplesheet.py` takes `--bams-dir` with the fixed TEMPO cohort layout
+`{bams_dir}/{sample}/{sample}.bam` + `{sample}.bam.bai` (not `--bam-root` / `--bam-glob`), and a
+tumor with no BAM or no usable index **fails the sheet build** with counts (`no_bam`, `no_bai`,
+`whitespace`) instead of dropping rows; `--no-check-bams` skips the filesystem checks off-cluster.
+Not yet run against the real BAM directory.
+
 ### Ruling 12 — Resources: one GBCMS job per patient
 
 `label 'process_medium'` plus, in `conf/modules.config`:
@@ -365,6 +379,8 @@ withName: '.*MULTISAMPLE_NEOEDIT:GBCMS_MULTI' {
     publishDir = [ path: { "${params.outdir}/${pmeta.id}/genotyped" }, ... ]
 }
 ```
+
+*(As built since Ruling 17: `--baq ${params.gbcms_min_base_quality}`, default 15, not `--baq 0`.)*
 
 Sizing rationale (from the source; runtime is **UNVERIFIED**): GBCMS loads the entire reference
 FASTA into a `std::map<string,string>` (~3.1 GB for GRCh37 plus any decoys), and each thread holds
@@ -402,9 +418,13 @@ plain text. Also `gbcms_max_zero_depth_frac` (default 0.05) and `multisample_min
   there first. One real run on the synthetic fixture (plan G7) is the gate for the zero-depth
   question of Ruling 8 *(resolved since by Ruling 15)* and for the `--omaf` column assumptions of
   Ruling 6.
-- **UNVERIFIED**: that `ghcr.io/msk-access/gbcms:1.2.5` was built from tag `v1.2.5` (the repo has
+- ~~**UNVERIFIED**: that `ghcr.io/msk-access/gbcms:1.2.5` was built from tag `v1.2.5` (the repo has
   no Dockerfile). G7 step 1 records `GetBaseCountsMultiSample --help`'s version string from the
-  pulled image.
+  pulled image.~~ **SETTLED (G7, 2026-12-18): it was not.** The binary reports
+  `GetBaseCountsMultiSample 1.2.4`; the image (created 2021-05-26) predates the 1.2.5 source. The
+  v1.2.4 → v1.2.5 diff is judged harmless here (`notes/2026-12-17-gbcms-container-evidence.md` §1).
+  **Open, John decides:** accept the image as "1.2.4 behaviour" (record 1.2.4 in the module and
+  `versions.yml` expectations) or build and pin an image from tag `v1.2.5`.
 
 ### Ruling 14 — Multi-allelic positions stay a counted, known defect
 
@@ -512,7 +532,8 @@ This has two consequences:
 - **Ruling 14's premise ("keyed on `(CHROM, POS)` only") does not hold for MAF input.** Two
   alternate alleles at one position have distinct ids. This has not been re-checked end to end
   (whether the sampler or `write_results` treats them as separate ssms). Flagged for John
-  (open question 5).
+  (open question 5). *(G7: a short multievolve on the fixture ran with both ssms and finite LLH;
+  write_results and the downstream match were not checked.)*
 
 Reviewed against the vendored parser
 (`modules/msk/phylowgs/createinput/resources/usr/bin/create_phylowgs_inputs.py`): `parse_variants`
@@ -523,8 +544,9 @@ points are **still unchecked**:
 - whether `generate_input` / NeoantigenEditing match PhyloWGS ssms to MAF rows on `chrom_pos` only
   (which would conflate the two ssms again downstream; `generate_input.py` lives in its container,
   not in this repo);
-- whether real GBCMS writes a separate row per allele for two alleles at one position (the fake
-  does; G7 checks the real binary).
+- ~~whether real GBCMS writes a separate row per allele for two alleles at one position (the fake
+  does; G7 checks the real binary).~~ **SETTLED (G7):** it does; the two alleles at fixture site
+  2:500 came out as separate GBCMS rows and two ssm rows (`2_500_A_G`, `2_500_A_C`).
 
 ## 4. Flow after this amendment (patient-level mode)
 
@@ -562,9 +584,10 @@ and pairs tables are gone).
 3. ~~**`d = 0` cells** (Ruling 8) — UNVERIFIED against the sampler; G7 gates it.~~ **RESOLVED by
    Ruling 15:** the parser rejects `d = 0` before the sampler (verified in the container), so such
    cells are floored to `a = 1, d = 1`; G7 no longer gates it.
-4. **Image provenance** for `gbcms:1.2.5` — UNVERIFIED (Ruling 13).
+4. **Image provenance** for `gbcms:1.2.5` — ~~UNVERIFIED (Ruling 13).~~ **SETTLED by G7:** the binary is
+   1.2.4; which image to pin is John's decision (Ruling 13).
 5. **Runtime and memory** for GBCMS on real WES BAMs — UNVERIFIED (Ruling 12); the pilot measures
-   it.
+   it. (G7's fixture run measured container start-up only: GBCMS 0.2 s, ~50 MB.)
 6. **Wall-clock cost per patient** grows by one sequential pass over S BAMs before PhyloWGS can
    start. Small next to a 168 h joint fit, but it is on the critical path, and `-resume` reruns it
    whenever the site list changes.
@@ -577,8 +600,13 @@ and pairs tables are gone).
 
 ## 6. Open questions only John can answer
 
-See the plan's final section; they are: the TEMPO BAM path layout, the uncompressed indexed
-reference FASTA to use on Iris, whether a GBCMS failure should fail one patient or the run
+See the plan's final section; they are: the TEMPO BAM path layout (**answered: `{bams_dir}/{sample}/
+{sample}.bam` + `.bam.bai`, built in G8, see Ruling 11**), the uncompressed indexed
+reference FASTA to use on Iris (**a bare-contig GRCh37 FASTA on Iris is documented as an example
+in `README-multisample.md`; no default is set**), whether a GBCMS failure should fail one patient or the run
 (**answered 2026-12-18: one patient, Ruling 16**), whether
 a genotype-support presence matrix is wanted, and whether the multi-allelic collapse should be
-fixed (in both modes) or left counted.
+fixed (in both modes) or left counted (**reframed by the correction to Rulings 7 and 14:** the
+collapse does not occur at the parser for MAF input; the downstream `chrom_pos` match is unchecked).
+Added by G7: **which GBCMS image to pin** (the 1.2.4 binary in the `1.2.5` tag, or a rebuild from
+`v1.2.5`; Ruling 13).

@@ -53,7 +53,7 @@
                     "type": "boolean",
                     "default": false,
                     "fa_icon": "fas fa-layer-group",
-                    "description": "Enable multisample mode: the samplesheet has one row per tumor with extra 'patient' and 'order' columns (schema: assets/schema_input_multisample.json).",
+                    "description": "Enable multisample mode: the samplesheet has one row per tumor with extra 'patient', 'order', 'bam' and 'bai' columns (schema: assets/schema_input_multisample.json). Requires gbcms_fasta and gbcms_fasta_fai.",
                     "help_text": "When false (default) the original per-sample samplesheet (assets/schema_input.json) is used and pipeline behaviour is unchanged."
                 },
                 "multisample_fail_on_drop": {

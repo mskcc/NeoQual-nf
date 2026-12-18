@@ -1,6 +1,6 @@
 # Multi-sample (per-patient) neoantigen pipeline with NeoantigenEditing steps 3–4
 
-> **STATUS (2026-12-17): PARTLY SUPERSEDED.** Read
+> **STATUS (2026-12-17, updated 2026-12-18): PARTLY SUPERSEDED.** Read
 > `docs/superpowers/specs/2026-12-17-gbcms-genotyped-maf-amendment.md` first; it is authoritative
 > wherever the two disagree, and its §2 lists section by section what still stands. In short:
 > **NeoantigenEditing steps 3 and 4 are dropped entirely** (§1 goal 1, §3, §5.2's `NEOEDIT_PAIR`
@@ -10,8 +10,11 @@
 > `CREATEINPUT_MULTI` bullet and §7 risk 3 are superseded; the patient-level samplesheet gains
 > `bam` and `bai` columns, extending §5.1). Everything else — the joint fit, the per-tumor views,
 > the union annotation MAF, the peptide/netMHC stage, the per-tumor Option B tables, the presence
-> matrix and the HLA gate — stands. Implementation plan:
-> `docs/superpowers/plans/2026-12-17-gbcms-genotyped-maf.md`.
+> matrix and the HLA gate — stands. Later rulings (2026-12-18): zero-depth cells are floored to
+> `a = 1, d = 1` (Ruling 15), a GBCMS or splitter failure fails only that patient (Ruling 16), and
+> GBCMS counts bases with quality >= `gbcms_min_base_quality` (default 15; Ruling 17).
+> Implementation plan: `docs/superpowers/plans/2026-12-17-gbcms-genotyped-maf.md`. How to run the
+> mode as built: `docs/superpowers/README-multisample.md`.
 
 Date: 2026-12-15 (updated 2026-12-16, see "Changes since 2026-12-15" at the end). Branch
 `feat/multisample-neoedit`, off `feat/phylowgs-go-native` (4db5652), which is off
@@ -52,7 +55,8 @@ Non-goals
 - The paper's cohort-level outputs (LTS/STS aggregation, Fig. 4b correlations, the paper's pancreas
   `fitness_weights.txt`). We have no LTS/STS split.
 - `new_x` (see §6). Not used by steps 3 or 4.
-- Re-genotyping BAMs at union sites (see §7 risk 3).
+- Re-genotyping BAMs at union sites (see §7 risk 3). **SUPERSEDED 2026-12-17:** every union site is now
+  genotyped in every BAM of the patient (amendment Ruling 2).
 - Running the whole cohort. Pilot first; scaling is a later decision.
 
 Anti-goals (would make this a failure even if it runs)
@@ -65,7 +69,8 @@ Anti-goals (would make this a failure even if it runs)
 
 - Approach A: implement inside the pipeline, branched from `feat/phylowgs-go-native` (chosen over a Python-only
   branch off RC 2.0.0, and over standalone scripts first).
-- Run step 4 per patient; also produce the step 3 per-clone table ("both are good for now").
+- Run step 4 per patient; also produce the step 3 per-clone table ("both are good for now"). **SUPERSEDED
+  2026-12-17:** steps 3 and 4 are dropped (amendment Ruling 1).
 - Tumor order: P = primary, M = later. Within a letter, lower counter = earlier (T01 before T02), for now.
   (Tumor names look like `<patient6>-<letter><counter>-x`; the 6-character part is shared per patient.)
 - Patient key = the shared patient part of the tumor ID; no ID-key files, no P- to C- mapping.
@@ -109,7 +114,13 @@ fan out:     per (patient, tumor i, engine): PHYLOWGS_SELECTVIEW (index i) -> NE
 per pair:    NEOEDIT_PAIR (new local module): (primary view, later view i) -> tilde_x, step 4, step 3
 ```
 
-- **CREATEINPUT_MULTI**: same container (`phylowgs:v1.5.2-msk`) and script as `PHYLOWGS_CREATEINPUT`
+**SUPERSEDED 2026-12-17** (diagram): no `NEOEDIT_PAIR`; GBCMS genotyping sits between the union MAF and
+`CREATEINPUT_MULTI`. The flow as built is in the amendment's §4 and in `README-multisample.md`.
+
+- **CREATEINPUT_MULTI** — **SUPERSEDED in part 2026-12-17** (amendment Rulings 6-8, 15): its inputs are now
+  the per-tumor GBCMS-genotyped MAFs (every variant has a measured count in every tumor), so the script's
+  imputation never fires and the imputed-sites counter is removed; zero-depth cells reach it as `a = 1, d = 1`.
+  The sentence on imputation below is historical. Original: same container (`phylowgs:v1.5.2-msk`) and script as `PHYLOWGS_CREATEINPUT`
   (`create_phylowgs_inputs.py` already takes repeated `--cnvs Sk=…`, `--vcf-type Sk=maf`, `Sk=<maf>`). Sample k
   follows `order`; record the order→index mapping in a sidecar `sample_order.tsv` and carry it in meta. Same
   `ext.args` (RC 2.0.0 filters) as the single-sample module. Union of variants across tumors; a variant absent from
@@ -247,7 +258,8 @@ Reverse-engineered from the authors' published patient data and reproduced **exa
    2026-11-10), though both paths use `neoantigen-editing:1.1`. Cause unknown. Must be reproduced and fixed before
    the pilot; first build task.
 2. ~~**Go write-results is untested for S>1** (cellular_prevalence length, muts.json layout).~~ Verified at S=2 on a synthetic fixture, see risk 11; S>=3 and the pilot check remain.
-3. **Imputed absent variants** (alt = 0 at imputed depth) bias private clones; accepted for pilot, counted.
+3. ~~**Imputed absent variants** (alt = 0 at imputed depth) bias private clones; accepted for pilot, counted.~~
+   **RETIRED 2026-12-17** (amendment Rulings 2, 6-8): absent variants are genotyped in every BAM, not imputed.
 4. **CN-heavy samples** show unexplained single-chain LLH jumps; keep them out of the main pilot set.
 5. **Order is naming-convention only**; no collection dates. The `order` column makes it explicit and replaceable.
 6. ~~**A private mutation's neoantigens** exist only in its own tumor's netMHC output; `generate_input` must tolerate
@@ -266,7 +278,8 @@ Reverse-engineered from the authors' published patient data and reproduced **exa
    (`generateMutFasta` indexed IDs) goes through an upstream release, out of scope. Expected consequence: chr-prefixed
    indels will show extra neoantigens vs the legacy path in the value comparison; intended.
 9. **chr-prefixed MAFs are dropped by PhyloWGS** (see §5.2); mitigated in patient-level mode only.
-10. **Effective_N** is raw `neff` in the authors' code and ours (`norm` is dead code), so it is comparable with the
+10. **SUPERSEDED 2026-12-17** (amendment Ruling 1: no step 4, so no `N_eff` / `delta_ll`; `Effective_N` is
+   still written by NeoantigenEditing but nothing in this pipeline consumes it). Historical: **Effective_N** is raw `neff` in the authors' code and ours (`norm` is dead code), so it is comparable with the
    published values and does not depend on the number of tumors. It needs >= 2 trees (variance across trees): with
    one tree `Effective_N = inf` and `delta_ll = -inf`; `top_n_trees` is hard-coded to 5 in `conf/modules.config`
    (not a param); guard the `inf` case. The in-container normalisation was read from source and its output
@@ -303,15 +316,19 @@ netMHC levers (all default off; `nextflow.config` / `nextflow_schema.json`): `ne
 values (N0 comparison), not its bytes.
 
 Pass:
-1. Python joint run completes for every pilot patient; NEOEDIT_PAIR contract checks pass; step 4 and step 3
-   outputs produced end to end for ≥1 patient (then all).
+1. **SUPERSEDED 2026-12-17** (amendment Ruling 1; no pair step). Historical: Python joint run completes for every
+   pilot patient; NEOEDIT_PAIR contract checks pass; step 4 and step 3 outputs produced end to end for ≥1 patient
+   (then all).
 2. Go completes at the same chain count without OOM/timeout; median-chain LLH and K within the Python seed spread
    (one extra Python seed per patient gives the spread); Go summ.json has cellular_prevalence length S.
-3. Δ log-likelihood and fitted Σ: report Go vs Python per patient next to Python-vs-Python-other-seed. No pass
+3. **SUPERSEDED 2026-12-17** (amendment Ruling 1; no Σ, no `delta_ll`): the engine comparison is tree-level only
+   (LLH, K, clone structure, per-tumor counts). Historical: Δ log-likelihood and fitted Σ: report Go vs Python per patient next to Python-vs-Python-other-seed. No pass
    threshold set yet; John decides after seeing the table.
 4. Mode off: single-sample nf-test snapshots unchanged.
 
 ## 9. Left to the builder
+
+(The NEOEDIT_PAIR items below and in §10 are historical: the pair step was removed 2026-12-17.)
 - Schema mechanics (separate schema file vs conditional), module/test layout, channel plumbing.
 - Container for NEOEDIT_PAIR (reuse vs new) after checking for scipy.
 - Exact walltime/memory numbers, within §5.2's rule.
@@ -364,3 +381,6 @@ John asked Claude to settle the builder's open questions itself. Each is a call,
   tables, and N5 (patient-level wiring: union inputs per view, HLA check before netMHC, per-patient peptides and
   netMHC, per-tumor outputs, `multisample_fail_on_drop` default true). In flight: N4b (peptide-list dedupe route
   inside the scatter subworkflow). Not run in a real container end to end (see the README's limits).
+- 2026-12-17 / 2026-12-18 (John): steps 3-4 dropped and pooled-MAF imputation replaced by GBCMS genotyping of every
+  union site in every BAM; zero-depth floor, per-patient genotyping failure, base-quality parity. All in
+  `specs/2026-12-17-gbcms-genotyped-maf-amendment.md` (Rulings 1-17), which supersedes this spec where they differ.

@@ -1,5 +1,7 @@
 # Evidence note: dropped SSMs and Effective_N (2026-12-15)
 
+> **Status (2026-12-18):** historical evidence. NeoantigenEditing steps 3-4 (`NEOEDIT_PAIR`, `bin/neoedit_pair.py`, `*.step4.json`, `neoedit_step4.tsv`, `neoedit_pairs.tsv`, `*.step3_clones.tsv`, `tilde_x`) and the imputed-sites counter were removed by `docs/superpowers/specs/2026-12-17-gbcms-genotyped-maf-amendment.md` (Rulings 1, 2, 7); references to them below describe the code as it was when this note was written. The dropped-SSM metric now lives in `multisample_view_metrics.tsv`.
+
 Execution-based evaluation of spec §7 risk 6 (silently dropped SSMs) and the
 `Effective_N` normalisation question. No production code changed by this note.
 

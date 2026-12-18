@@ -1,5 +1,7 @@
 # Dual-mode pipeline: per-tumor counts, netMHCpan reuse/parallelisation, and the mode contract
 
+> **Status (2026-12-18):** historical evidence. NeoantigenEditing steps 3-4 (`NEOEDIT_PAIR`, `bin/neoedit_pair.py`, `*.step4.json`, `neoedit_step4.tsv`, `neoedit_pairs.tsv`, `*.step3_clones.tsv`, `tilde_x`) and the imputed-sites counter were removed by `docs/superpowers/specs/2026-12-17-gbcms-genotyped-maf-amendment.md` (Rulings 1, 2, 7); references to them below describe the code as it was when this note was written. The dropped-SSM metric now lives in `multisample_view_metrics.tsv`; absent variants are genotyped, not imputed.
+
 Date: 2026-12-16. Branch `feat/multisample-neoedit`. **Evaluation + design only**: no production
 code changed, nothing in `neoantigen-utils` touched, nothing run on Iris.
 
