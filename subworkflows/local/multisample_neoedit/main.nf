@@ -14,6 +14,7 @@ include { NEOANTIGENUTILS_CONVERTANNOTJSON } from '../../../modules/msk/neoantig
 include { NEOEDIT_PERTUMORCOUNTS          } from '../../../modules/local/neoedit/pertumorcounts/main'
 include { NEOEDIT_PRESENCEMATRIX          } from '../../../modules/local/neoedit/presencematrix/main'
 include { MULTISAMPLE_FAILED_PATIENTS     } from '../../../modules/local/multisample/failedpatients/main'
+include { MULTISAMPLE_GENOTYPING_FAILED   } from '../../../modules/local/multisample/genotypingfailed/main'
 
 // Columns of <view>.ssm_metrics.tsv (same order the script writes them).
 def viewMetricColumns() {
@@ -196,8 +197,14 @@ workflow MULTISAMPLE_NEOEDIT {
     // patient), then split the S-rows-per-variant table into one MAF per tumor carrying real
     // counts (MAF_SPLITGENOTYPED). Replaces the pooled per-tumor MAFs as the PhyloWGS input: a
     // variant a tumor did not call now gets its own read counts there instead of an imputed
-    // depth. A GBCMS failure fails the run (errorStrategy finish), not only that patient
-    // (spec amendment 2026-12-17, risk 1 / open question 3).
+    // depth.
+    //
+    // A GBCMS_MULTI or MAF_SPLITGENOTYPED task that fails after its retries fails THAT PATIENT
+    // ONLY (Ruling 16): conf/modules.config makes both processes 'ignore' the final failure, so
+    // the patient simply has no output there. Everything after the split is gated on the
+    // patients whose split succeeded (ch_split_ok), so a failed patient gets no joint fit,
+    // peptides/netMHC or per-view outputs; genotypingFailures() names it by the missing output
+    // and it joins the failed-patients accounting below.
     //
     ch_gbcms_in = ch_patient_stream
         .map { pmeta, ids, _mafs, _cnvs, bams, bais -> [pmeta.id, pmeta, ids, bams, bais] }
@@ -212,16 +219,24 @@ workflow MULTISAMPLE_NEOEDIT {
     )
     ch_versions = ch_versions.mix(GBCMS_MULTI.out.versions.first())
 
+    // patients with a GBCMS table; both sides of every join below are gated on it, so the
+    // strict joins still catch a passed patient that lost an input
+    ch_gbcms_ok = GBCMS_MULTI.out.maf.map { pmeta, _gt -> pmeta.id }
+
     ch_split_in = ch_patient_stream
         .map { pmeta, ids, mafs, _cnvs, _bams, _bais -> [pmeta.id, pmeta, ids, mafs] }
+        .combine(ch_gbcms_ok, by: 0)
         .join(GBCMS_MULTI.out.maf.map { pmeta, gt -> [pmeta.id, gt] },
               failOnMismatch: true, failOnDuplicate: true)
-        .join(PATIENT_UNION_MAF.out.maf.map { pmeta, union -> [pmeta.id, union] },
+        .join(PATIENT_UNION_MAF.out.maf.map { pmeta, union -> [pmeta.id, union] }.combine(ch_gbcms_ok, by: 0),
               failOnMismatch: true, failOnDuplicate: true)
         .map { _patient, pmeta, ids, mafs, gt, union -> [pmeta, ids, gt, union, mafs] }
 
     MAF_SPLITGENOTYPED(ch_split_in)
     ch_versions = ch_versions.mix(MAF_SPLITGENOTYPED.out.versions.first())
+
+    // patients whose genotyping fully succeeded: the only ones that go on
+    ch_split_ok = MAF_SPLITGENOTYPED.out.mafs.map { pmeta, _gmafs -> pmeta.id }
 
     //
     // Per patient: the joint PhyloWGS input [pmeta, ids, genotyped per-sample MAFs, cnvs].
@@ -230,6 +245,7 @@ workflow MULTISAMPLE_NEOEDIT {
     //
     ch_joint_in = ch_patient_stream
         .map { pmeta, ids, _mafs, cnvs, _bams, _bais -> [pmeta.id, pmeta, ids, cnvs] }
+        .combine(ch_split_ok, by: 0)
         .join(MAF_SPLITGENOTYPED.out.mafs.map { pmeta, gmafs -> [pmeta.id, gmafs] },
               failOnMismatch: true, failOnDuplicate: true)
         .map { _patient, pmeta, ids, cnvs, gmafs ->
@@ -242,15 +258,22 @@ workflow MULTISAMPLE_NEOEDIT {
     // gets that same file for every view, i.e. exactly the alleles netMHC was run with.
     // (plain join: ch_tumors is the gated side, so a tumor of a patient whose HLA_CHECK failed
     // is dropped here on purpose -- that patient is already in ch_hla_failed.)
+    // Gated on ch_split_ok (Ruling 16): peptides/netMHC start only for a patient whose
+    // genotyping succeeded, so they now run after the split, in parallel with the joint fit.
     ch_primary_hla = ch_tumors
         .map { meta, _maf, _facets, hla, _bam, _bai -> [meta.id, meta, hla] }
         .join(ch_hla_string.map { meta, hla_str -> [meta.id, hla_str.toString().trim()] }, failOnDuplicate: true)
         .filter { _id, meta, _hla_file, _hla_str -> meta.idx == 0 }
         .map { _id, meta, hla_file, hla_str -> [meta.patient, hla_file, hla_str] }
+        .combine(ch_split_ok, by: 0)
+
+    // [patient, pmeta, union maf] of the genotyped patients only
+    ch_union_ok = PATIENT_UNION_MAF.out.maf
+        .map { pmeta, maf -> [pmeta.id, pmeta, maf] }
+        .combine(ch_split_ok, by: 0)
 
     MULTISAMPLE_PEPTIDES(
-        PATIENT_UNION_MAF.out.maf
-            .map { pmeta, maf -> [pmeta.id, pmeta, maf] }
+        ch_union_ok
             .join(ch_primary_hla, failOnMismatch: true, failOnDuplicate: true)
             .map { _patient, pmeta, maf, hla_file, hla_str -> [pmeta, maf, hla_file, hla_str] },
         ch_reference_fasta,
@@ -293,8 +316,8 @@ workflow MULTISAMPLE_NEOEDIT {
     // the union MAF and in the union netMHC output), which is what lets
     // params.multisample_fail_on_drop default to true.
     //
-    ch_patient_inputs = PATIENT_UNION_MAF.out.maf
-        .map { pmeta, maf -> [pmeta.id, maf] }
+    ch_patient_inputs = ch_union_ok
+        .map { patient, _pmeta, maf -> [patient, maf] }
         .join(ch_primary_hla.map { patient, hla_file, _hla_str -> [patient, hla_file] },
               failOnMismatch: true, failOnDuplicate: true)
         .join(MULTISAMPLE_PEPTIDES.out.mut_tsv.map { meta, tsv -> [meta.id, tsv] },
@@ -422,9 +445,24 @@ workflow MULTISAMPLE_NEOEDIT {
     // in both, fails the run here. The table is written even when empty (header only), so its
     // presence affirms "no patient failed" rather than "never written".
     //
+    // Genotyping failures (Ruling 16): an ignored GBCMS_MULTI / MAF_SPLITGENOTYPED task leaves
+    // no output, so the failed patients are those that entered a stage and left nothing. Known
+    // only once both processes are done (collect).
+    ch_genotyping_failed = ch_gbcms_in.map { pmeta, _ids, _bams, _bais, _sites -> ['in', pmeta.id] }
+        .mix(ch_gbcms_ok.map { patient -> ['gbcms', patient] })
+        .mix(ch_split_ok.map { patient -> ['split', patient] })
+        .collect(flat: false)
+        .flatMap { recs -> genotypingFailures(recs) }
+    ch_genotyping_failed.subscribe { patient, check, reason ->
+        log.warn "multisample: ${patient}: ${check} FAILED, patient dropped (other patients continue): ${reason}"
+    }
+
+    MULTISAMPLE_GENOTYPING_FAILED(ch_genotyping_failed)
+
     ch_failed_tsv = ch_patients.map { pmeta, _metas -> ['all', pmeta.id, []] }
         .mix(NEOEDIT_PRESENCEMATRIX.out.presence.map { pmeta, _tsv -> ['done', pmeta.patient, []] })
         .mix(ch_hla_failed.map { patient, check, reason -> ['failed', patient, [check, reason]] })
+        .mix(ch_genotyping_failed.map { patient, check, reason -> ['failed', patient, [check, reason]] })
         .collect(flat: false)
         .map { recs -> failedPatientsTable(recs) }
         .collectFile(name: 'multisample_failed_patients.tsv', storeDir: "${params.outdir}")
@@ -440,9 +478,11 @@ workflow MULTISAMPLE_NEOEDIT {
     // Run exit status: MULTISAMPLE_FAILED_PATIENTS fails (exit 1) on a non-empty table. It is
     // released only after every terminal output of every other patient (view metrics, per-tumor
     // counts, presence via ch_failed_tsv, and every restored netMHC TSV -- the netMHCstabpan ones
-    // are published leaves nothing else waits on) has been written, so failing it stops nothing.
+    // are published leaves nothing else waits on, and every genotyping_FAILED.tsv) has been
+    // written, so failing it stops nothing.
     ch_terminal_done = ch_view_metrics_tsv
-        .mix(ch_per_tumor_counts_tsv, MULTISAMPLE_PEPTIDES.out.restored.map { _meta, tsv -> tsv })
+        .mix(ch_per_tumor_counts_tsv, MULTISAMPLE_PEPTIDES.out.restored.map { _meta, tsv -> tsv },
+             MULTISAMPLE_GENOTYPING_FAILED.out.report.map { _patient, tsv -> tsv })
         .collect()
         .ifEmpty([])
         .map { _files -> true }
@@ -459,7 +499,7 @@ workflow MULTISAMPLE_NEOEDIT {
     per_tumor_annotated   = NEOEDIT_PERTUMORCOUNTS.out.annotated_json   // channel: [ val(vmeta), <prefix>.annotated.json ]
     per_tumor_tree_json   = NEOEDIT_PERTUMORCOUNTS.out.tree_json        // channel: [ val(vmeta), <prefix>.input.json ]
     presence  = NEOEDIT_PRESENCEMATRIX.out.presence  // channel: [ val(pmeta), <patient>__<engine>.neoantigen_presence.tsv ]
-    union_maf = PATIENT_UNION_MAF.out.maf    // channel: [ val(pmeta), <patient>.union.maf ]
+    union_maf = ch_union_ok.map { _patient, pmeta, maf -> [pmeta, maf] }  // channel: [ val(pmeta), <patient>.union.maf ] (genotyped patients only)
     versions  = ch_versions                  // channel: [ versions.yml ]
 }
 
@@ -517,6 +557,35 @@ def hlaFailureReason(String patient, report) {
         "${c[1]} ${c[3]}: primary ${c[4]} vs ${c[5]}".toString()
     }
     return "HLA mismatch between tumors (${diffs.join('; ')}); see ${patient}/hla_check_FAILED.tsv".toString()
+}
+
+// Patients whose genotyping failed (Ruling 16), as [patient, check, reason], from tagged records:
+// ['in', patient] per patient handed to GBCMS_MULTI, ['gbcms', patient] per GBCMS table,
+// ['split', patient] per split. An ignored task leaves no output, so a patient that entered a
+// stage and left nothing failed there. The task's exit status and work dir are not available
+// here: the reason points at Nextflow's own 'Error is ignored' line for that task. Fails on an
+// output for a patient that never entered the stage (a wiring error, never a failure).
+def genotypingFailures(List recs) {
+    def entered = taggedIds(recs, 'in')
+    def gbcms   = taggedIds(recs, 'gbcms')
+    def split   = taggedIds(recs, 'split')
+    if (!entered.containsAll(gbcms) || !gbcms.containsAll(split)) {
+        error "MULTISAMPLE_NEOEDIT: genotyping outputs for patient(s) that never entered the stage: GBCMS_MULTI ${(gbcms - entered).sort()}, MAF_SPLITGENOTYPED ${(split - gbcms).sort()}"
+    }
+    return (entered - gbcms).sort().collect { p ->
+        [p, 'GBCMS_MULTI', genotypingFailureReason('GBCMS_MULTI', p, 'non-zero exit, or output gate: no rows / barcode count != samples')]
+    } + (gbcms - split).sort().collect { p ->
+        [p, 'MAF_SPLITGENOTYPED', genotypingFailureReason('MAF_SPLITGENOTYPED', p, 'one-sided variants, unexpected barcode or zero-depth gate')]
+    }
+}
+
+// The patient keys (as String) of the records tagged `tag`.
+def taggedIds(List recs, String tag) {
+    return recs.findAll { it[0] == tag }.collect { it[1].toString() } as Set
+}
+
+def genotypingFailureReason(String proc, String patient, String gates) {
+    return "${proc} failed after its retries (${gates}); task ignored, patient dropped. Exit status and work dir: the 'Error is ignored' line for ${proc} (${patient}) in .nextflow.log".toString()
 }
 
 // multisample_failed_patients.tsv from tagged records: ['all', patient, []] per input

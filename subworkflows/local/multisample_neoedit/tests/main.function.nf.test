@@ -249,4 +249,70 @@ nextflow_function {
             )
         }
     }
+
+    // genotypingFailures (Ruling 16): an ignored GBCMS_MULTI / MAF_SPLITGENOTYPED task leaves no
+    // output, so a patient that entered a stage and left nothing failed there.
+    test("genotyping failures are named by the stage that left no output") {
+
+        function "genotypingFailures"
+
+        when {
+            function {
+                """
+                input[0] = [['in', 'patA'], ['in', 'patB'], ['in', 'patC'],
+                            ['gbcms', 'patB'], ['gbcms', 'patC'], ['split', 'patC']]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result.collect { it[0..1] } == [['patA', 'GBCMS_MULTI'], ['patB', 'MAF_SPLITGENOTYPED']] },
+                { assert function.result[0][2].startsWith('GBCMS_MULTI failed after its retries') },
+                { assert function.result[1][2].contains("'Error is ignored' line for MAF_SPLITGENOTYPED (patB)") },
+                { assert function.result.every { !it[2].contains('\t') && !it[2].contains('\n') } }
+            )
+        }
+    }
+
+    test("no genotyping failure gives an empty list") {
+
+        function "genotypingFailures"
+
+        when {
+            function {
+                """
+                input[0] = [['in', 'patA'], ['gbcms', 'patA'], ['split', 'patA']]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result == [] }
+            )
+        }
+    }
+
+    test("a genotyping output for a patient that never entered the stage fails") {
+
+        function "genotypingFailures"
+
+        when {
+            function {
+                """
+                input[0] = [['in', 'patA'], ['gbcms', 'patA'], ['split', 'patA'], ['split', 'patB']]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.failed },
+                { assert function.stdout.any { it.contains('MAF_SPLITGENOTYPED [patB]') } }
+            )
+        }
+    }
 }

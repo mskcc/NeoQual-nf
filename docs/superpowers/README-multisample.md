@@ -40,6 +40,21 @@ downstream outputs. What it does get, and how the run reports it:
   so it stops nothing; the other patients' results are complete in `<outdir>`. With `-resume` the same failure
   repeats until the patient's samplesheet rows are fixed or removed.
 
+### Failed patients (genotyping)
+
+A patient whose `GBCMS_MULTI` task still fails after its retries (non-zero exit, or the output gate: no data rows /
+a barcode count other than the number of tumors), or whose `MAF_SPLITGENOTYPED` task fails (one-sided variants,
+unexpected barcode, zero-depth fraction gate), also fails **that patient only** (amendment Ruling 16). Both processes
+use `errorStrategy` 'ignore' after the base config's retries (multisample-only selector); everything after the split
+(joint fit, peptides/netMHC, views, per-tumor outputs) runs only for patients whose split produced output. The patient
+is listed in `multisample_failed_patients.tsv` (`check` = `GBCMS_MULTI` or `MAF_SPLITGENOTYPED`) and gets
+`<outdir>/<patient>/genotyping_FAILED.tsv` with the same row; the run exits non-zero exactly as for an HLA failure,
+also when it is the only patient or every patient fails. The reason column cannot carry the task's exit status or work
+dir (an ignored task emits nothing): look for the `Error is ignored` line for `<process> (<patient>)` in
+`.nextflow.log`, or the error block on the console. The failed patient's union MAF, union metrics and GBCMS site list
+(and, for a splitter failure, its GBCMS table) are still published. GBCMS_MULTI's Groovy input checks (index pairing,
+repeated or malformed sample ids) stay run-level configuration errors.
+
 The other hard gates are still **run-level**: a union-MAF annotation conflict, a peptide-id collision and
 `multisample_fail_on_drop` fail the task and so stop new submissions for every patient (`errorStrategy finish`).
 An empty or unreadable HLA input is also still a run-level error, not a patient failure.
@@ -132,7 +147,7 @@ go negative. Fixing that needs a change in neoantigen-utils (`cbioportal_summari
 - `chr`-prefixed MAFs are dropped by PhyloWGS; normalised only in patient-level mode.
 - ALIGNTOIEDB on the Go path: diagnosed, not fixed or confirmed.
 - Pilot: `select_pilot.py` and `engine_compare.py` exist in the `neoantigen_reporun` repo; the pilot has not run.
-- HLA mismatch fails only that patient (see "Failed patients"); the union-annotation, collision and fail-on-drop
+- HLA mismatch and a GBCMS/splitter failure fail only that patient (see "Failed patients"); the union-annotation, collision and fail-on-drop
   gates still abort the whole run.
 
 ## Notes (evidence and design)

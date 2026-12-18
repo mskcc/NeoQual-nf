@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "multisample_genotyping_failed"
+description: >
+  Writes <patient>/genotyping_FAILED.tsv (header `patient<TAB>check<TAB>reason`, one row) for a
+  patient whose GBCMS_MULTI or MAF_SPLITGENOTYPED task failed after its retries and was ignored
+  (spec amendment 2026-12-17, Ruling 16). Native (exec) process, no container. The same row is in
+  multisample_failed_patients.tsv, which is authoritative.
+keywords:
+  - multisample
+  - qc
+tools:
+  - "nextflow":
+      description: "native exec task, writes one TSV row"
+      homepage: "https://www.nextflow.io"
+      identifier: ""
+input:
+  - - patient:
+        type: string
+        description: patient key
+    - check:
+        type: string
+        description: the failed stage (GBCMS_MULTI or MAF_SPLITGENOTYPED)
+    - reason:
+        type: string
+        description: short failure reason (no tab or newline)
+output:
+  - report:
+      - patient:
+          type: string
+          description: patient key
+      - genotyping_FAILED.tsv:
+          type: file
+          description: one-row failure report
+          pattern: "genotyping_FAILED.tsv"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"

@@ -183,7 +183,7 @@ metrics TSV. Each output row is the **union MAF's full annotation row** for that
 
 | Column | Value |
 |---|---|
-| `t_ref_count` | GBCMS `t_ref_count` (RD) for that sample |
+| `t_ref_count` | GBCMS `t_ref_count` (RD) for that sample; a 0/0 cell is written as 1 (see Ruling 15) |
 | `t_alt_count` | GBCMS `t_alt_count` (AD) |
 | `t_depth` | GBCMS `t_total_count` (DP). Not read by anything on this path; carried for format sanity |
 | `Tumor_Sample_Barcode` | that tumor's sample id |
@@ -208,7 +208,9 @@ Hard checks (raise with counts, never a plausible partial output):
 4. `Hugo_Symbol` / `Variant_Classification` of the GBCMS row agree with the union row (catches a
    silent de-duplication or a row-order assumption breaking).
 5. Zero-depth cells (`t_ref_count + t_alt_count == 0`) are counted
-   (`n_zero_depth_cells`, `frac_zero_depth_cells`) and **not** imputed (Ruling 8); the task fails
+   (`n_zero_depth_cells`, `frac_zero_depth_cells`) and **not** imputed (Ruling 8). *(Superseded in
+   part by Ruling 15: such a cell is now floored to `a = 1, d = 1` in the per-sample MAFs; the
+   counts and the gate below use the pre-floor values.)* The task fails
    when `frac_zero_depth_cells > --max-zero-depth-frac` (default 0.05), which is a wrong
    BAM / wrong capture kit / wrong contig set, not biology.
 
@@ -218,8 +220,10 @@ Metrics: `n_variants`, `n_samples`, `n_cells`, `n_zero_depth_cells`, `frac_zero_
 
 ### Ruling 7 — What goes away in `CREATEINPUTMULTI`, and why the old counter had to go anyway
 
-> **CORRECTED (2026-12-18):** reason 2 below is wrong; see "Correction to Rulings 7 and 14" after
-> Ruling 15. The removal stands on reason 1.
+> **CORRECTED (2026-12-18):** reason 2 below is wrong: on the MAF path the vendored parser's
+> `MafVariant` IDs are `chrom_pos_ref_alt`, so the `gene` column is not `chrom_pos` and the old
+> counter did match. See "Correction to Rulings 7 and 14" after Ruling 15. The removal stands on
+> reason 1.
 
 `PHYLOWGS_CREATEINPUTMULTI` keeps its interface (`[pmeta, sample_ids, mafs, cnvs]` → `cnv_data.txt`,
 `ssm_data.txt`, `sample_order.tsv`) and its container, script and (absent) `ext.args`. Removed:
@@ -395,15 +399,18 @@ plain text. Also `gbcms_max_zero_depth_frac` (default 0.05) and `multisample_min
   attempted**. Iris has singularity; the image is **not** in
   `/data1/core005/orgeraj/multisample_pilot/sif_cache` (only other images are) and must be pulled
   there first. One real run on the synthetic fixture (plan G7) is the gate for the zero-depth
-  question of Ruling 8 and for the `--omaf` column assumptions of Ruling 6.
+  question of Ruling 8 *(resolved since by Ruling 15)* and for the `--omaf` column assumptions of
+  Ruling 6.
 - **UNVERIFIED**: that `ghcr.io/msk-access/gbcms:1.2.5` was built from tag `v1.2.5` (the repo has
   no Dockerfile). G7 step 1 records `GetBaseCountsMultiSample --help`'s version string from the
   pulled image.
 
 ### Ruling 14 — Multi-allelic positions stay a counted, known defect
 
-> **CORRECTED (2026-12-18):** on the MAF path the parser keys on `chrom_pos_ref_alt`, not
-> `(CHROM, POS)`; see "Correction to Rulings 7 and 14" after Ruling 15.
+> **CORRECTED (2026-12-18):** on the MAF path the vendored parser's `MafVariant` IDs are
+> `chrom_pos_ref_alt`, not `(CHROM, POS)`, so the multi-allelic `(chrom, pos)` collapse described
+> below does not occur for MAF input at the `create_phylowgs_inputs.py` layer. See "Correction to
+> Rulings 7 and 14" after Ruling 15 for the two points that remain unchecked.
 
 `create_phylowgs_inputs.py` keys variants on `(CHROM, POS)` only (`VariantId(..., ID=None)`), so two
 union rows at one position with different alternate alleles collapse into **one** ssm, with the
@@ -437,6 +444,40 @@ The bias is tiny: one reference read against the tens to hundreds at an informat
 points toward "absent", which is what a site with no coverage reads as anyway. `called` still
 records whether the tumor itself called the variant.
 
+### Ruling 16 — A genotyping failure fails only that patient (2026-12-18, John; resolves open question 3)
+
+Supersedes §5 risk 1's run-level GBCMS failure. A patient whose `GBCMS_MULTI` task still fails after
+its retries (non-zero exit, including GBCMS's own exits on a missing contig or unreadable BAM, and
+the module's output gate: no data rows, or a `Tumor_Sample_Barcode` count other than S), or whose
+`MAF_SPLITGENOTYPED` task fails (one-sided variants, unexpected barcode, the zero-depth fraction
+gate, any other script check), is **excluded** from the joint fit, peptides/netMHC, the views and
+every per-tumor/per-patient output. Every other patient completes. The failed patient is listed in
+`multisample_failed_patients.tsv` (`check` = the stage, `reason` = a short reason) and gets
+`<outdir>/<patient>/genotyping_FAILED.tsv` with the same row. The run then exits non-zero through
+`MULTISAMPLE_FAILED_PATIENTS`, after every other patient's outputs exist, including when the
+failing patient is the only one or when every patient fails.
+
+Mechanism (least invasive in Nextflow ≥ 25.10): in `conf/modules.config`, the multisample-only
+selector `.*MULTISAMPLE_NEOEDIT:(GBCMS_MULTI|MAF_SPLITGENOTYPED)` sets
+`errorStrategy = { exit status retried by the base config && task.attempt <= task.maxRetries ? 'retry' : 'ignore' }`.
+An ignored task emits nothing, so `MULTISAMPLE_NEOEDIT` gates everything after the split on the
+patients whose split produced output (`ch_split_ok`; peptides/netMHC now start after the split, in
+parallel with the joint fit) and `genotypingFailures()` names the failed patients by the stage that
+left no output, once both processes are done. The task's exit status and work dir are not
+available to the workflow, so the reason points at Nextflow's own `Error is ignored` line for
+`<process> (<patient>)` in `.nextflow.log` (the console error block also names the work dir).
+
+Still run-level (hard configuration errors, not patient failures): the Groovy input checks in the
+modules' script blocks (GBCMS index pairing, list lengths, repeated or malformed sample ids; the
+splitter's id checks). Nextflow terminates the run on these whatever the errorStrategy says;
+nf-test `gbcms_index_pairing_error_stays_run_level` pins it. Sample-level mode is untouched (the
+selector names `MULTISAMPLE_NEOEDIT`).
+
+On a failed patient's directory: the union MAF, its metrics and the GBCMS site list (made before
+GBCMS) are published, and for a splitter failure also the GBCMS table; nothing downstream is.
+`multisample_failed_patients.tsv` is authoritative; a stale `genotyping_FAILED.tsv` survives a
+fixed re-run into the same outdir.
+
 ### Correction to Rulings 7 and 14 (2026-12-18, task G5)
 
 On the MAF path, `ssm_data.txt`'s `gene` column is `chrom_pos_ref_alt` with `-` written as `I`/`D`
@@ -451,6 +492,18 @@ This has two consequences:
   (whether the sampler or `write_results` treats them as separate ssms). Flagged for John
   (open question 5).
 
+Reviewed against the vendored parser
+(`modules/msk/phylowgs/createinput/resources/usr/bin/create_phylowgs_inputs.py`): `parse_variants`
+builds `VariantId(CHROM, POS, ID)` from the `MafVariant` ID and deduplicates on the full 3-tuple,
+and `format_variants` writes `variant.ID`. So for MAF input the multi-allelic `(chrom, pos)`
+collapse **does not occur** at this layer: two alleles at one position are two ssm rows. Two
+points are **still unchecked**:
+- whether `generate_input` / NeoantigenEditing match PhyloWGS ssms to MAF rows on `chrom_pos` only
+  (which would conflate the two ssms again downstream; `generate_input.py` lives in its container,
+  not in this repo);
+- whether real GBCMS writes a separate row per allele for two alleles at one position (the fake
+  does; G7 checks the real binary).
+
 ## 4. Flow after this amendment (patient-level mode)
 
 ```
@@ -461,7 +514,8 @@ per patient: HLA_CHECK (gates everything)
                                 -> union_metrics.tsv
              GBCMS_MULTI (S BAMs, one site list)          -> <patient>.genotyped.maf (S rows/variant)
              MAF_SPLITGENOTYPED                           -> <sample>.genotyped.maf x S, genotype_metrics.tsv
-             MULTISAMPLE_PEPTIDES on the union MAF        (peptides + netMHC once per patient)
+             MULTISAMPLE_PEPTIDES on the union MAF        (peptides + netMHC once per patient,
+                                                           after a successful split, Ruling 16)
 per patient: PHYLOWGS_CREATEINPUTMULTI(<sample>.genotyped.maf x S, cnvs x S)
              PHYLOWGS_MULTIEVOLVE(GO) + WRITERESULTS(GO)
 fan out:     PHYLOWGS_SELECTVIEW -> NEOANTIGENUTILS_NEOANTIGENINPUT (union MAF + union netMHC)
@@ -476,21 +530,25 @@ and pairs tables are gone).
 
 ## 5. Risks added or changed by this amendment
 
-1. **GBCMS exits the whole run** on a contig missing from a BAM, a duplicate sample name, or a
-   non-existent BAM path. One patient's bad BAM therefore stops new submissions for all (the
-   existing `errorStrategy finish`), unlike an HLA mismatch. Accepted for now; making it a
-   per-patient failure through the existing failed-patients table is open question 3.
+1. ~~**GBCMS exits the whole run** on a contig missing from a BAM, a duplicate sample name, or a
+   non-existent BAM path.~~ **SUPERSEDED by Ruling 16 (2026-12-18):** a GBCMS or splitter failure
+   now fails only that patient; a duplicate or malformed sample name is caught by the module's
+   Groovy pre-check and stays a run-level configuration error.
 2. **Malformed MAF rows are undefined behaviour in GBCMS** (no field-count check, `split()` drops a
    trailing empty field, CRLF leaves `\r`). Mitigated by Ruling 3's writer, which controls every
    byte of the site MAF.
-3. **`d = 0` cells** (Ruling 8) — UNVERIFIED against the sampler; G7 gates it.
+3. ~~**`d = 0` cells** (Ruling 8) — UNVERIFIED against the sampler; G7 gates it.~~ **RESOLVED by
+   Ruling 15:** the parser rejects `d = 0` before the sampler (verified in the container), so such
+   cells are floored to `a = 1, d = 1`; G7 no longer gates it.
 4. **Image provenance** for `gbcms:1.2.5` — UNVERIFIED (Ruling 13).
 5. **Runtime and memory** for GBCMS on real WES BAMs — UNVERIFIED (Ruling 12); the pilot measures
    it.
 6. **Wall-clock cost per patient** grows by one sequential pass over S BAMs before PhyloWGS can
    start. Small next to a 168 h joint fit, but it is on the critical path, and `-resume` reruns it
    whenever the site list changes.
-7. **Multi-allelic collapse** (Ruling 14) — pre-existing, now counted.
+7. **Multi-allelic collapse** (Ruling 14) — pre-existing, now counted. *(Corrected: does not occur
+   at the parser layer for MAF input; two downstream points unchecked, see the correction after
+   Ruling 15.)*
 8. **The pilot's engine comparison loses its sharpest numbers** (Σ, `delta_ll`): Go vs Python can
    now only be compared on trees, clone structure and per-tumor counts (base spec §8 criterion 3
    is void).
@@ -498,6 +556,7 @@ and pairs tables are gone).
 ## 6. Open questions only John can answer
 
 See the plan's final section; they are: the TEMPO BAM path layout, the uncompressed indexed
-reference FASTA to use on Iris, whether a GBCMS failure should fail one patient or the run, whether
+reference FASTA to use on Iris, whether a GBCMS failure should fail one patient or the run
+(**answered 2026-12-18: one patient, Ruling 16**), whether
 a genotype-support presence matrix is wanted, and whether the multi-allelic collapse should be
 fixed (in both modes) or left counted.
