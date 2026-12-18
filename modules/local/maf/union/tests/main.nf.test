@@ -30,10 +30,12 @@ nextflow_process {
             d.resolve(name).toString()
         }
         def m1 = mk('s1.maf', 'tumor.maf'); def m2 = mk('s2.maf', 'tumor.maf')
-        // the fixture MAFs span 1-22 and X: a bare full-genome .fai (names only matter here) so
-        // the site list (checked in emits_gbcms_sites) does not fail on contig membership
+        // the fixture MAFs span 1-22 and X at real GRCh37 positions: a bare full-genome .fai
+        // (names and lengths matter here; 250 Mb covers every fixture position) so the site list
+        // (checked in emits_gbcms_sites) does not fail on contig membership or length. No FASTA:
+        // the reference-allele check is skipped (ref_check = skipped_no_fasta).
         def full_fai = java.nio.file.Files.createTempDirectory('umf').resolve('full.fa.fai')
-        java.nio.file.Files.write(full_fai, (((1..22).collect { "${it}" } + ['X', 'Y']).collect { "${it}\t1000\t0\t60\t61" }.join('\n') + '\n').getBytes('UTF-8'))
+        java.nio.file.Files.write(full_fai, (((1..22).collect { "${it}" } + ['X', 'Y']).collect { "${it}\t250000000\t0\t60\t61" }.join('\n') + '\n').getBytes('UTF-8'))
 
         when {
             process {
@@ -44,6 +46,7 @@ nextflow_process {
                     [ file('${m1}'), file('${m2}') ]
                 ]
                 input[1] = file('${full_fai}')
+                input[2] = []
                 """
             }
         }
@@ -88,7 +91,8 @@ nextflow_process {
                 { assert orows.every { !it['Chromosome'].toLowerCase().startsWith('chr') } },
                 // metrics layout: header + 6 union rows, then the GBCMS site-list rows, in fixed order
                 { assert ml[0] == 'metric\tvalue' },
-                { assert ml.drop(1).collect { it.split('\t')[0] } == ['n_variants_union', 'n_variants_per_tumor', 'n_private_per_tumor', 'n_duplicate_keys_per_tumor', 'n_annotation_conflicts', 'n_chr_prefixed_per_tumor', 'n_sites_gbcms', 'n_sites_noncanonical', 'n_multiallelic_positions', 'n_empty_hugo'] },
+                { assert ml.drop(1).collect { it.split('\t')[0] } == ['n_variants_union', 'n_variants_per_tumor', 'n_private_per_tumor', 'n_duplicate_keys_per_tumor', 'n_annotation_conflicts', 'n_chr_prefixed_per_tumor', 'n_sites_gbcms', 'n_sites_noncanonical', 'n_multiallelic_positions', 'n_empty_hugo', 'n_ref_checked', 'n_ref_mismatch', 'frac_ref_mismatch', 'ref_check'] },
+                { assert ml.find { it.startsWith('ref_check\t') } == 'ref_check\tskipped_no_fasta' },
                 { assert ml.drop(1).take(6).collectEntries { def f = it.split('\t'); [(f[0]): f[1]] } == exp },
                 // representative row of a shared variant is the primary's (s1: 6, s2: 7)
                 { assert r1.find { keyOf(it) == shared }['t_alt_count'] == '6' },
@@ -100,21 +104,23 @@ nextflow_process {
 
     test("emits_gbcms_sites") {
 
-        // The fixture MAFs (s1, s2; normalised "" -> empty as above) RESTRICTED to contigs 1 and 2,
-        // the only contigs of the bare two-contig test reference .fai (a site on a contig the .fai
-        // lacks fails the task). Expected values come from the staged inputs, not module output.
+        // Two tumor MAFs cut from the committed site-list fixture (gbcms_sites.maf: 6 sites on the
+        // 2 kb test reference, reference alleles taken from ref.fa), sharing 2 sites, plus one MT
+        // row (non-canonical, dropped). Expected values come from the staged inputs, not module
+        // output; the reference alleles are checked against ref.fa through its .fai.
         def fx = "${projectDir}/tests/fixtures/multisample"
-        def mk = { String src, String name ->
+        def src = new File("${fx}/gbcms_sites.maf").readLines()
+        def sh0 = src[0].split('\t', -1) as List
+        def keep = (0..<sh0.size()).findAll { sh0[it] != 'gbcms_pad' }
+        def cut = { List<String> lines -> lines.collect { l -> def f = l.split('\t', -1) as List; keep.collect { f[it] }.join('\t') } }
+        def mt = src[1].split('\t', -1) as List
+        mt[sh0.indexOf('Chromosome')] = 'MT'; mt[sh0.indexOf('Hugo_Symbol')] = 'MTGENE'
+        def mk = { List<String> lines, String name ->
             def d = java.nio.file.Files.createTempDirectory('ums')
-            def all = new File(fx + "/" + src).readLines()
-            def hdr = all.find { !it.startsWith('#') }
-            def ci = (hdr.split('\t', -1) as List).indexOf('Chromosome')
-            def lines = all.findAll { l -> l.startsWith('#') || l == hdr || (l.split('\t', -1)[ci] in ['1', '2']) }
-                .collect { l -> l.startsWith('#') ? l : l.split('\t', -1).collect { it == '""' ? '' : it }.join('\t') }
-            java.nio.file.Files.write(d.resolve(name), (lines.join('\n') + '\n').getBytes('UTF-8'))
+            java.nio.file.Files.write(d.resolve(name), ((cut([src[0]] + lines)).join('\n') + '\n').getBytes('UTF-8'))
             d.resolve(name).toString()
         }
-        def m1 = mk('s1.maf', 'tumor.maf'); def m2 = mk('s2.maf', 'tumor.maf')
+        def m1 = mk(src[1..4], 'tumor.maf'); def m2 = mk(src[3..6] + [mt.join('\t')], 'tumor.maf')
 
         when {
             process {
@@ -125,6 +131,7 @@ nextflow_process {
                     [ file('${m1}'), file('${m2}') ]
                 ]
                 input[1] = file("${projectDir}/tests/fixtures/multisample/ref.fa.fai", checkIfExists: true)
+                input[2] = file("${projectDir}/tests/fixtures/multisample/ref.fa", checkIfExists: true)
                 """
             }
         }
@@ -144,6 +151,7 @@ nextflow_process {
             def keyOf = { r -> keyCols.collect { it == 'Chromosome' ? r[it].replaceFirst(/(?i)^chr/, '') : r[it] }.join('|') }
             def union = (load(m1) + load(m2)).collectEntries { [(keyOf(it)): it] }
             def n_noncanon = union.values().count { !(it['Chromosome'].replaceFirst(/(?i)^chr/, '') in canon) }
+            def n_snp = union.values().count { it['Variant_Type'] == 'SNP' && it['Chromosome'] in canon }
 
             def text = path(process.out.sites[0][1]).text
             def sl = text.split('\n', -1) as List
@@ -155,7 +163,7 @@ nextflow_process {
                 { assert process.success },
                 { assert process.out.sites[0][0].id == 'pat' },
                 { assert process.out.sites[0][1].toString().endsWith('pat.gbcms_sites.maf') },
-                { assert union.size() > 0 && union.size() > n_noncanon },
+                { assert union.size() == 7 && n_noncanon == 1 && n_snp == 5 },
                 { assert srows.collect { it['Chromosome'] }.toSet() == ['1', '2'] as Set },
                 { assert srows.size() == union.size() - n_noncanon },
                 { assert sh.containsAll(gbcms14) },
@@ -164,7 +172,96 @@ nextflow_process {
                 { assert srows.every { it['Tumor_Sample_Barcode'] == 'pat' } },
                 { assert srows.every { it['Chromosome'] in canon } },
                 { assert met['n_sites_gbcms'] == "${srows.size()}".toString() },
-                { assert met['n_sites_noncanonical'] == "${n_noncanon}".toString() }
+                { assert met['n_sites_noncanonical'] == "${n_noncanon}".toString() },
+                // Ruling 21: every SNP site's reference allele was read from ref.fa and matched
+                { assert met['ref_check'] == 'checked' },
+                { assert met['n_ref_checked'] == "${n_snp}".toString() },
+                { assert met['n_ref_mismatch'] == '0' && met['frac_ref_mismatch'] == '0.0000' }
+            )
+        }
+    }
+
+    test("sites_past_contig_end_fail") {
+
+        // Ruling 21 probe: the fixture MAFs' real GRCh37 positions on contigs 1 and 2 (millions)
+        // against the 2 kb test reference. The contig NAMES all match, so only the length check
+        // can catch it (before Ruling 21 this test's input passed as `emits_gbcms_sites`).
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def mk = { String src, String name ->
+            def d = java.nio.file.Files.createTempDirectory('ump')
+            def all = new File(fx + "/" + src).readLines()
+            def hdr = all.find { !it.startsWith('#') }
+            def ci = (hdr.split('\t', -1) as List).indexOf('Chromosome')
+            def lines = all.findAll { l -> l.startsWith('#') || l == hdr || (l.split('\t', -1)[ci] in ['1', '2']) }
+                .collect { l -> l.startsWith('#') ? l : l.split('\t', -1).collect { it == '""' ? '' : it }.join('\t') }
+            java.nio.file.Files.write(d.resolve(name), (lines.join('\n') + '\n').getBytes('UTF-8'))
+            d.resolve(name).toString()
+        }
+        def m1 = mk('s1.maf', 'tumor.maf'); def m2 = mk('s2.maf', 'tumor.maf')
+
+        when {
+            process {
+                """
+                input[0] = [
+                    [ id:'pat', n_samples:2 ],
+                    [ 'tumA', 'tumB' ],
+                    [ file('${m1}'), file('${m2}') ]
+                ]
+                input[1] = file("${projectDir}/tests/fixtures/multisample/ref.fa.fai", checkIfExists: true)
+                input[2] = file("${projectDir}/tests/fixtures/multisample/ref.fa", checkIfExists: true)
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('site(s) outside their contig') },
+                { assert process.errorReport.contains('(contig length 2000)') }
+            )
+        }
+    }
+
+    test("ref_allele_mismatch_fails") {
+
+        // Ruling 21: the fixture sites with every SNP's Reference_Allele replaced by another base
+        // (as MAFs of another build would read against this FASTA): the spot check fails.
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def src = new File("${fx}/gbcms_sites.maf").readLines()
+        def sh0 = src[0].split('\t', -1) as List
+        def keep = (0..<sh0.size()).findAll { sh0[it] != 'gbcms_pad' }
+        def ri = sh0.indexOf('Reference_Allele'); def vi = sh0.indexOf('Variant_Type')
+        def swap = ['A': 'C', 'C': 'G', 'G': 'T', 'T': 'A']
+        def lines = src.collect { l ->
+            def f = l.split('\t', -1) as List
+            if (f[vi] == 'SNP') { f[ri] = swap[f[ri]] }
+            keep.collect { f[it] }.join('\t')
+        }
+        def mk = { List<String> ls, String name ->
+            def d = java.nio.file.Files.createTempDirectory('umr')
+            java.nio.file.Files.write(d.resolve(name), (ls.join('\n') + '\n').getBytes('UTF-8'))
+            d.resolve(name).toString()
+        }
+        def m1 = mk(lines[0..3], 'tumor.maf'); def m2 = mk([lines[0]] + lines[3..6], 'tumor.maf')
+
+        when {
+            process {
+                """
+                input[0] = [
+                    [ id:'pat', n_samples:2 ],
+                    [ 'tumA', 'tumB' ],
+                    [ file('${m1}'), file('${m2}') ]
+                ]
+                input[1] = file("${projectDir}/tests/fixtures/multisample/ref.fa.fai", checkIfExists: true)
+                input[2] = file("${projectDir}/tests/fixtures/multisample/ref.fa", checkIfExists: true)
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('reference-allele check: 5 of 5 sampled SNP sites (1.0000, max 0.02)') }
             )
         }
     }
@@ -193,6 +290,7 @@ nextflow_process {
                     [ file('${m1}'), file('${m2}') ]
                 ]
                 input[1] = file("${projectDir}/tests/fixtures/multisample/ref.fa.fai", checkIfExists: true)
+                input[2] = []
                 """
             }
         }
@@ -220,6 +318,7 @@ nextflow_process {
                       file("${projectDir}/tests/fixtures/multisample/s2.maf", checkIfExists: true) ]
                 ]
                 input[1] = file("${projectDir}/tests/fixtures/multisample/ref.fa.fai", checkIfExists: true)
+                input[2] = []
                 """
             }
         }
@@ -247,6 +346,7 @@ nextflow_process {
                       file("${projectDir}/tests/fixtures/multisample/s2.maf", checkIfExists: true) ]
                 ]
                 input[1] = file("${projectDir}/tests/fixtures/multisample/ref.fa.fai", checkIfExists: true)
+                input[2] = []
                 """
             }
         }
@@ -285,6 +385,7 @@ nextflow_process {
                       file('${bad}') ]
                 ]
                 input[1] = file("${projectDir}/tests/fixtures/multisample/ref.fa.fai", checkIfExists: true)
+                input[2] = []
                 """
             }
         }

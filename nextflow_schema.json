@@ -88,6 +88,15 @@
                     "description": "Multisample mode: GetBaseCountsMultiSample --baq, the minimum Phred base quality at the variant position for a read to be counted (default 15, as the sample-level bam-readcount -b 15).",
                     "help_text": "GBCMS counts a read at a site only when its base quality there is >= this value (GBCMS's own default is 0). Mapping quality (--maq 20) and duplicate filtering stay fixed in conf/modules.config (spec amendment 2026-12-17, Ruling 17)."
                 },
+                "multisample_max_ref_mismatch_frac": {
+                    "type": "number",
+                    "default": 0.02,
+                    "minimum": 0,
+                    "maximum": 1,
+                    "fa_icon": "fas fa-ban",
+                    "description": "Multisample mode: PATIENT_UNION_MAF fails a patient when more than this fraction of up to 200 sampled SNP sites have a Reference_Allele different from the gbcms_fasta base (MAFs of another genome build).",
+                    "help_text": "Passed to union_maf.py as --max-ref-mismatch-frac. Must be a finite number in [0, 1]. The check reads the plain-text FASTA through its .fai; site positions past a contig's .fai length always fail (spec amendment 2026-12-17, Ruling 21)."
+                },
                 "kd_cutoff": {
                     "type": "number",
                     "default": 2000,
@@ -228,13 +237,13 @@
                 },
                 "gbcms_fasta": {
                     "type": "string",
-                    "description": "Patient-level (--multisample) only, required there: uncompressed reference FASTA matching the BAMs' contig names, for GetBaseCountsMultiSample (`params.reference_fasta` is bgzipped and cannot be used).",
+                    "description": "Patient-level (--multisample) only, required there: uncompressed reference FASTA matching the BAMs' contig names, for GetBaseCountsMultiSample (`params.reference_fasta` is bgzipped and cannot be used; a name ending in .gz/.bgz is rejected at startup).",
                     "help_text": "GBCMS genotypes every union site of a patient in all of that patient's BAMs; it reads the FASTA as plain text and requires the MAF/BAM/FASTA contig names to match exactly. The site list is written in this reference's contig style (`chr1` or `1`, read from `gbcms_fasta_fai`).",
                     "fa_icon": "fas fa-dna"
                 },
                 "gbcms_fasta_fai": {
                     "type": "string",
-                    "description": "Patient-level (--multisample) only, required there: the .fai index of `gbcms_fasta` (uncompressed reference FASTA matching the BAMs' contig names; `params.reference_fasta` is bgzipped and cannot be used).",
+                    "description": "Patient-level (--multisample) only, required there: the .fai index of `gbcms_fasta` (uncompressed reference FASTA matching the BAMs' contig names; `params.reference_fasta` is bgzipped and cannot be used). Startup fails when a contig of this .fai ends past the end of `gbcms_fasta` (a .fai of another FASTA) or a line is malformed.",
                     "fa_icon": "fas fa-dna"
                 },
                 "igenomes_ignore": {

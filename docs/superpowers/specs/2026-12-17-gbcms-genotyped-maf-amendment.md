@@ -568,6 +568,48 @@ check); annotation conflicts and duplicate keys (unchanged). Tests: pytest
 `test_cli_empty_hugo_symbol_passes_and_union_maf_keeps_empty`,
 `test_sites_no_empty_hugo_counts_zero`; kills recorded in task-GP-report.md (fix wave 3).
 
+### Ruling 21 — Reference build and coordinate checks (2026-12-18, fix wave 3)
+
+Before this ruling only contig **names** were compared with the GBCMS `.fai`: MAFs called on
+GRCh38 against a GRCh37 FASTA (both with bare `1..22, X, Y`) passed every check and GBCMS would
+count at the wrong coordinates, returning plausible integers (final review 2, I3; probe: a site
+at `1:999999` against a 1000 bp contig was accepted). Three checks, all cheap and all without
+samtools:
+
+1. **Positions inside the contig** (`union_maf.py _check_positions`, every site-list row):
+   `Start_Position` and `End_Position` must be positive integers no larger than the contig's
+   `.fai` length. Otherwise the patient's union task fails with the number of sites outside their
+   contig, the number with a non-integer position (for example `200.0` from a pandas round-trip,
+   final review 2 m2, now caught here), and the first example.
+2. **Reference-allele spot check** (`ref_allele_check`, with `--fasta`): up to 200 SNP sites
+   (`Variant_Type` `SNP`, reference `A/C/G/T`), spread evenly over the site list
+   (`site[i * n // 200]`), have their `Reference_Allele` compared with the FASTA base, read in
+   pure python by seeking to `offset + (pos-1) // linebases * linewidth + (pos-1) % linebases`
+   from the `.fai`. A mismatch fraction above `multisample_max_ref_mismatch_frac` (new param,
+   default 0.02; `nextflow_schema.json` and `validateInputParameters`, `[0, 1]`, a missing value
+   is an error) fails the patient with the fraction and the first five examples. A wrong build
+   reads as ~75% mismatches; a correct one as ~0. Before reading, the `.fai` must fit the file
+   (every contig's last base inside it). A gzip FASTA is not read: `ref_check =
+   skipped_not_plain_text` with a warning (GBCMS needs plain text anyway; the startup check below
+   rejects the usual case). Metrics: `n_ref_checked`, `n_ref_mismatch`, `frac_ref_mismatch`
+   (`NA` when nothing was checked), `ref_check` (`checked`, `no_snv_sites`, `skipped_no_fasta`,
+   `skipped_not_plain_text`). The pipeline always passes the FASTA (`PATIENT_UNION_MAF` gained a
+   `fasta` input); `skipped_no_fasta` is reachable only from a module test or a manual run.
+3. **Startup** (`validateInputParameters` → `gbcmsReferenceError`, `--multisample` only): a
+   `gbcms_fasta` whose name ends in `.gz` / `.bgz` (the single most likely first-run mistake:
+   passing `params.reference_fasta`), a missing file, an empty `.fai`, a malformed `.fai` line
+   (fewer than 5 columns, non-integer, `linewidth <= linebases`), or a `.fai` contig whose last
+   base lies past the end of the FASTA (a `.fai` of another file) stops the run before any task.
+
+Checks 1 and 2 fail the **patient** once Ruling 19 is in place (they run inside
+`PATIENT_UNION_MAF`); check 3 stays run-level (it is a configuration error, the same for every
+patient). Not checked: a `.fai` that fits but belongs to another FASTA of the same size, and BAMs
+aligned to another build than the FASTA (GBCMS's own exit, Ruling 4). Tests: pytest (fixture
+`ref.fa` / `ref.fa.fai`, 2 kb, plus corrupted copies), union module nf-tests
+`emits_gbcms_sites` (all SNP sites checked against `ref.fa`), `sites_past_contig_end_fail`,
+`ref_allele_mismatch_fails`, pipeline nf-tests for the param (schema, `validateInputParameters`,
+missing value) and the three startup rejections; kills in task-GP-report.md (fix wave 3).
+
 ### Correction to Rulings 7 and 14 (2026-12-18, task G5)
 
 On the MAF path, `ssm_data.txt`'s `gene` column is `chrom_pos_ref_alt` with `-` written as `I`/`D`

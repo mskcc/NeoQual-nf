@@ -10,9 +10,14 @@ process PATIENT_UNION_MAF {
     // fai: the .fai of params.gbcms_fasta (the FASTA GBCMS genotypes against). The GBCMS site
     // list is written in its contig style (`chr1` or `1`), from the same representative rows
     // as the union MAF, so the two can never drift (amendment 2026-12-17, Rulings 3-4).
+    // The .fai's contig lengths also bound every site position, and fasta (params.gbcms_fasta,
+    // plain text) is read through the .fai's offsets for a reference-allele spot check of up to
+    // 200 SNP sites (Ruling 21; threshold via ext.args --max-ref-mismatch-frac). `[]` skips the
+    // spot check (ref_check = skipped_no_fasta in the metrics); the pipeline always passes it.
     input:
     tuple val(pmeta), val(sample_ids), path(mafs, stageAs: 'maf?/*')
     path fai
+    path fasta
 
     output:
     tuple val(pmeta), path("${pmeta.id}.union.maf")        , emit: maf
@@ -30,6 +35,8 @@ process PATIENT_UNION_MAF {
         error "PATIENT_UNION_MAF (${pmeta.id}): sample_ids=${id_list.size()} mafs=${maf_list.size()} differ in length"
     }
     def maf_args = maf_list.collect { "${it}" }.join(' ')
+    def args = task.ext.args ?: ''
+    def fasta_arg = fasta ? "--fasta ${fasta}" : ''
     """
     union_maf.py \\
         --mafs ${maf_args} \\
@@ -37,7 +44,9 @@ process PATIENT_UNION_MAF {
         --out ${pmeta.id}.union.maf \\
         --metrics ${pmeta.id}.union_metrics.tsv \\
         --fai ${fai} \\
-        --gbcms-sites ${pmeta.id}.gbcms_sites.maf
+        --gbcms-sites ${pmeta.id}.gbcms_sites.maf \\
+        ${fasta_arg} \\
+        ${args}
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":
@@ -46,7 +55,10 @@ process PATIENT_UNION_MAF {
     """
 
     stub:
+    def args = task.ext.args ?: ''
     """
+    # the resolved ext.args, for tests (stub-only, not an output)
+    printf '%s\\n' '${args}' > .stub_ext_args
     touch ${pmeta.id}.union.maf
     touch ${pmeta.id}.gbcms_sites.maf
     printf 'metric\\tvalue\\n' > ${pmeta.id}.union_metrics.tsv

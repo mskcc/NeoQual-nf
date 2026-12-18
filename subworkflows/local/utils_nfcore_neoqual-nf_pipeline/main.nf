@@ -193,6 +193,54 @@ def validateInputParameters() {
     if (!(bq instanceof Integer || bq instanceof Long) || bq < 0) {
         error("--gbcms_min_base_quality must be an integer >= 0; got ${bq}")
     }
+    def rf = params.multisample_max_ref_mismatch_frac
+    if (!(rf instanceof Number) || !(rf >= 0 && rf <= 1)) {
+        error("--multisample_max_ref_mismatch_frac must be a finite number in [0, 1]; got ${rf}")
+    }
+    if (params.multisample) {
+        def msg = gbcmsReferenceError(params.gbcms_fasta.toString(), params.gbcms_fasta_fai.toString())
+        if (msg) {
+            error(msg)
+        }
+    }
+}
+
+//
+// GBCMS reads its FASTA as plain text through the .fai (Ruling 21): a gzip/bgzip name, a missing
+// file, a malformed .fai line or a .fai contig ending past the end of the FASTA (the .fai of
+// another file) is a startup error. Returns the message, or null when the pair is usable.
+//
+def gbcmsReferenceError(String fasta, String fai) {
+    if (fasta ==~ /(?i).*\.b?gz$/) {
+        return "--gbcms_fasta must be an uncompressed FASTA (GBCMS reads it as plain text); got ${fasta}"
+    }
+    def fa = file(fasta)
+    def fx = file(fai)
+    if (!fa.exists() || !fx.exists()) {
+        return "--gbcms_fasta / --gbcms_fasta_fai: file not found (gbcms_fasta exists: ${fa.exists()}, gbcms_fasta_fai exists: ${fx.exists()})"
+    }
+    def size = fa.size()
+    def lines = fx.readLines().findAll { ln -> ln.trim() }
+    if (!lines) {
+        return "--gbcms_fasta_fai ${fai} is empty"
+    }
+    def errors = lines.withIndex().collect { ln, i -> gbcmsFaiLineError(ln, i + 1, size, fasta, fai) }.findAll { e -> e }
+    return errors ? errors[0] : null
+}
+
+// One .fai line: malformed (fewer than 5 columns, non-integer, linebases < 1, linewidth <=
+// linebases), or its contig's last base past the end of the FASTA. Returns the message or null.
+def gbcmsFaiLineError(String line, int n, long size, String fasta, String fai) {
+    def f = line.split('\t')
+    if (f.size() < 5 || !f[1..4].every { c -> c ==~ /\d+/ } || (f[3] as long) < 1 || (f[4] as long) <= (f[3] as long)) {
+        return "--gbcms_fasta_fai ${fai}: line ${n} is not a .fai line (name, length, offset, linebases, linewidth): ${line.take(80)}"
+    }
+    def v = f[1..4].collect { c -> c as long }
+    def end = v[1] + ((v[0] - 1).intdiv(v[2])) * v[3] + (v[0] - 1) % v[2] + 1
+    if (end > size) {
+        return "--gbcms_fasta_fai ${fai} does not fit --gbcms_fasta ${fasta}: contig ${f[0]} ends at byte ${end}, the FASTA has ${size} bytes (a .fai of another FASTA?)"
+    }
+    return null
 }
 
 //

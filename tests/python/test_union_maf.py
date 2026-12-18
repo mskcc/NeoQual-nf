@@ -556,3 +556,161 @@ def test_cli_empty_hugo_symbol_passes_and_union_maf_keeps_empty(tmp_path):
     assert [u["Hugo_Symbol"] for u in urows] == ["", "GB", "GC"]
     _, srows = read_sites(tmp_path / "s.maf")
     assert [s["Hugo_Symbol"] for s in srows] == ["Unknown", "GB", "GC"]
+
+
+# ------------------------------------------------- build / coordinate checks (Ruling 21)
+# The committed 2 kb test reference (contigs 1 and 2, 2000 bp each, 60-char lines). Expected
+# bases come from a plain parse of ref.fa here, independent of the .fai offsets the script uses.
+FX = HERE.parent / "fixtures" / "multisample"
+REF_FA, REF_FAI = FX / "ref.fa", FX / "ref.fa.fai"
+
+
+def ref_seqs(path=REF_FA):
+    seqs, cur = {}, None
+    for ln in path.read_text().splitlines():
+        if ln.startswith(">"):
+            cur = ln[1:].split()[0]
+            seqs[cur] = []
+        else:
+            seqs[cur].append(ln.strip())
+    return {k: "".join(v) for k, v in seqs.items()}
+
+
+SEQ = ref_seqs()
+
+
+def snv(gene, chrom, pos, ref=None, **over):
+    """A SNP union row whose Reference_Allele is the fixture FASTA's base unless `ref` is given."""
+    ref = ref or SEQ[chrom][pos - 1]
+    alt = "A" if ref != "A" else "C"
+    return grow(gene, pos, chrom=chrom, Reference_Allele=ref, Tumor_Seq_Allele2=alt, **over)
+
+
+def fx_sites(tmp_path, rows, fasta=REF_FA, fai_path=REF_FAI, **kw):
+    out = tmp_path / "s.maf"
+    return um.write_gbcms_sites(rows, str(fai_path), str(out), fasta and str(fasta), **kw), out
+
+
+def test_fixture_sites_match_reference_all_checked(tmp_path):
+    rows = [snv("GA", "1", 200), snv("GB", "1", 600), snv("GC", "2", 500), snv("GD", "2", 1500),
+            snv("GE", "1", 1), snv("GF", "2", 2000)]  # first and last base of each contig
+    counts, out = fx_sites(tmp_path, rows)
+    assert (counts["ref_check"], counts["n_ref_checked"], counts["n_ref_mismatch"],
+            counts["frac_ref_mismatch"]) == ("checked", 6, 0, "0.0000")
+    assert out.exists()
+
+
+def test_position_past_contig_end_fails_with_count_and_first_example(tmp_path):
+    rows = [snv("GA", "1", 200), grow("GB", 2001, chrom="1"), grow("GC", 999999, chrom="2")]
+    with pytest.raises(ValueError) as e:
+        fx_sites(tmp_path, rows, fasta=None)
+    msg = str(e.value)
+    assert "2 site(s) outside their contig" in msg and "0 site(s) with a position" in msg
+    assert "first: 1:2001-2001 (contig length 2000)" in msg
+    assert not (tmp_path / "s.maf").exists()
+
+
+def test_end_position_past_contig_end_fails(tmp_path):
+    rows = [grow("GDEL", 1999, chrom="1", Reference_Allele="CCC", Tumor_Seq_Allele2="-",
+                 Variant_Type="DEL", End_Position="2001")]
+    with pytest.raises(ValueError, match=r"1 site\(s\) outside their contig"):
+        fx_sites(tmp_path, rows, fasta=None)
+
+
+@pytest.mark.parametrize("start", ["0", "200.0", "", "-5"])
+def test_position_zero_or_not_an_integer_fails(tmp_path, start):
+    rows = [snv("GA", "1", 200), grow("GB", 300, chrom="1", Start_Position=start)]
+    with pytest.raises(ValueError, match=r"GBCMS site list: .*first: 1:"):
+        fx_sites(tmp_path, rows, fasta=None)
+
+
+def test_ref_mismatch_above_threshold_fails_with_fraction_and_examples(tmp_path):
+    # a MAF of another build against a FASTA with the same contig names: wrong ref bases
+    wrong = {b: next(x for x in "ACGT" if x != b) for b in "ACGT"}
+    rows = [snv("G%d" % p, "1", p, ref=wrong[SEQ["1"][p - 1]]) for p in (100, 300, 500, 700)]
+    with pytest.raises(ValueError) as e:
+        fx_sites(tmp_path, rows)
+    msg = str(e.value)
+    assert "4 of 4 sampled SNP sites (1.0000, max 0.02)" in msg
+    assert f"1:100 MAF {wrong[SEQ['1'][99]]} vs FASTA {SEQ['1'][99]}" in msg
+    assert not (tmp_path / "s.maf").exists()
+
+
+def test_ref_mismatch_fraction_at_or_below_threshold_passes_and_is_counted(tmp_path):
+    good = [snv("G%d" % p, "2", p) for p in (100, 200, 300)]
+    bad = snv("GX", "2", 400, ref=next(x for x in "ACGT" if x != SEQ["2"][399]))
+    counts, _ = fx_sites(tmp_path, good + [bad], max_ref_mismatch_frac=0.25)
+    assert (counts["n_ref_checked"], counts["n_ref_mismatch"], counts["frac_ref_mismatch"]) == (4, 1, "0.2500")
+    with pytest.raises(ValueError, match=r"1 of 4 sampled SNP sites \(0.2500, max 0.2\)"):
+        fx_sites(tmp_path, good + [bad], max_ref_mismatch_frac=0.2)
+
+
+def test_ref_check_samples_at_most_n_sites_evenly(tmp_path):
+    rows = [snv("G%d" % p, "1", p) for p in range(10, 2000, 10)]  # 199 SNP sites
+    counts, _ = fx_sites(tmp_path, rows, ref_check_n=20)
+    assert counts["n_ref_checked"] == 20 and counts["n_ref_mismatch"] == 0
+    # only every ~10th site is read: a wrong base outside the sample is not seen ...
+    rows[1] = snv("G20", "1", 20, ref=next(x for x in "ACGT" if x != SEQ["1"][19]))
+    counts, _ = fx_sites(tmp_path, rows, ref_check_n=20)
+    assert counts["n_ref_mismatch"] == 0
+    # ... and one inside it is (index 0 is always sampled)
+    rows[0] = snv("G10", "1", 10, ref=next(x for x in "ACGT" if x != SEQ["1"][9]))
+    counts, _ = fx_sites(tmp_path, rows, ref_check_n=20, max_ref_mismatch_frac=0.5)
+    assert counts["n_ref_mismatch"] == 1
+
+
+def test_ref_check_only_snp_sites(tmp_path):
+    dele = grow("GDEL", 1002, chrom="1", Reference_Allele="ZZ", Tumor_Seq_Allele2="-",
+                Variant_Type="DEL", End_Position="1003")
+    counts, _ = fx_sites(tmp_path, [dele])
+    assert (counts["ref_check"], counts["n_ref_checked"], counts["frac_ref_mismatch"]) == ("no_snv_sites", 0, "NA")
+
+
+def test_ref_check_without_fasta_is_an_explicit_skip(tmp_path):
+    counts, _ = fx_sites(tmp_path, [snv("GA", "1", 200, ref="G" if SEQ["1"][199] != "G" else "T")], fasta=None)
+    assert (counts["ref_check"], counts["n_ref_checked"], counts["frac_ref_mismatch"]) == ("skipped_no_fasta", 0, "NA")
+
+
+def test_gzip_fasta_is_not_read_and_says_so(tmp_path, capsys):
+    import gzip
+    gz = tmp_path / "ref.fa"
+    gz.write_bytes(gzip.compress(REF_FA.read_bytes()))
+    counts, _ = fx_sites(tmp_path, [snv("GA", "1", 200)], fasta=gz)
+    assert counts["ref_check"] == "skipped_not_plain_text" and counts["n_ref_checked"] == 0
+    assert "gzip-compressed" in capsys.readouterr().err
+
+
+def test_fai_of_another_fasta_fails(tmp_path):
+    short = tmp_path / "ref.fa"
+    short.write_bytes(REF_FA.read_bytes()[:3000])  # contig 2 cut short
+    with pytest.raises(ValueError, match=r"does not fit it: contig 2 ends at byte 4073, the file has 3000"):
+        fx_sites(tmp_path, [snv("GA", "1", 200)], fasta=short)
+
+
+def test_fai_line_missing_columns_fails(tmp_path):
+    bad = tmp_path / "ref.fa.fai"
+    bad.write_text("1\t2000\t3\t60\t61\n2\t2000\n")  # contig 2: offset/linebases/linewidth missing
+    with pytest.raises(ValueError, match=r"line 2 is not a .fai line"):
+        fx_sites(tmp_path, [snv("GA", "1", 200)], fai_path=bad)
+
+
+def test_cli_ref_check_metrics_and_failure(tmp_path):
+    def run(ref_a, extra=()):
+        a = write(tmp_path / "a.maf", [snv("GA", "1", 200, ref=ref_a)], cols=GCOLS)
+        b = write(tmp_path / "b.maf", [snv("GB", "2", 500)], cols=GCOLS)
+        return subprocess.run([sys.executable, str(BIN / "union_maf.py"), "--mafs", a, b, "--patient", "PAT",
+                               "--out", str(tmp_path / "o.maf"), "--metrics", str(tmp_path / "m.tsv"),
+                               "--fai", str(REF_FAI), "--gbcms-sites", str(tmp_path / "s.maf"),
+                               "--fasta", str(REF_FA), *extra], capture_output=True, text=True)
+    r = run(SEQ["1"][199])
+    assert r.returncode == 0, r.stderr
+    met = dict(ln.split("\t") for ln in (tmp_path / "m.tsv").read_text().splitlines()[1:])
+    assert [k for k in met][-5:] == ["n_empty_hugo", "n_ref_checked", "n_ref_mismatch", "frac_ref_mismatch", "ref_check"]
+    assert (met["n_ref_checked"], met["n_ref_mismatch"], met["frac_ref_mismatch"], met["ref_check"]) == ("2", "0", "0.0000", "checked")
+    wrong = next(x for x in "ACGT" if x != SEQ["1"][199])
+    r = run(wrong)
+    assert r.returncode == 1 and "1 of 2 sampled SNP sites (0.5000, max 0.02)" in r.stderr
+    r = run(wrong, ["--max-ref-mismatch-frac", "0.5"])
+    assert r.returncode == 0, r.stderr
+    r = run(wrong, ["--max-ref-mismatch-frac", "1.5"])
+    assert r.returncode == 2 and "--max-ref-mismatch-frac" in r.stderr

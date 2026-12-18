@@ -312,6 +312,7 @@ nextflow_pipeline {
                 gbcms_max_zero_depth_frac = 0.2
                 multisample_min_genotyped_alt = 3
                 gbcms_min_base_quality = 20
+                multisample_max_ref_mismatch_frac = 0.1
                 input = new File("${outputDir}/../samplesheet_stub_params.csv").with { f ->
                     f.parentFile.mkdirs()
                     f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
@@ -339,6 +340,8 @@ nextflow_pipeline {
                 { assert extArgs(':MAF_SPLITGENOTYPED') == ['--max-zero-depth-frac 0.2'] * 2 },
                 // gbcms_min_base_quality -> GBCMS_MULTI --baq (Ruling 17); --maq/--filter_duplicate fixed
                 { assert extArgs(':GBCMS_MULTI') == ['--thread 4 --maq 20 --baq 20 --filter_duplicate 1'] * 2 },
+                // multisample_max_ref_mismatch_frac -> PATIENT_UNION_MAF (Ruling 21)
+                { assert extArgs(':PATIENT_UNION_MAF') == ['--max-ref-mismatch-frac 0.1'] * 2 },
                 { assert extArgs(':NEOEDIT_PERTUMORCOUNTS').size() == 10 },
                 { assert extArgs(':NEOEDIT_PERTUMORCOUNTS').every { it == '--min-genotyped-alt 3' } }
             )
@@ -379,6 +382,7 @@ nextflow_pipeline {
                 { assert extArgs(':MAF_SPLITGENOTYPED') == ['--max-zero-depth-frac 0.05'] * 2 },
                 // default --baq 15 = the sample-level bam-readcount -b 15 (Ruling 17)
                 { assert extArgs(':GBCMS_MULTI') == ['--thread 4 --maq 20 --baq 15 --filter_duplicate 1'] * 2 },
+                { assert extArgs(':PATIENT_UNION_MAF') == ['--max-ref-mismatch-frac 0.02'] * 2 },
                 { assert extArgs(':NEOEDIT_PERTUMORCOUNTS').toSet() == ['--min-genotyped-alt 0'] as Set }
             )
         }
@@ -575,6 +579,180 @@ nextflow_pipeline {
                 { assert workflow.failed },
                 { assert workflow.trace.tasks().isEmpty() },
                 { assert workflow.stdout.any { it.contains('--multisample requires --gbcms_fasta and --gbcms_fasta_fai') } }
+            )
+        }
+    }
+
+    test("ref_mismatch_frac_above_one_fails_schema") {
+
+        // schema layer (nf-schema validateParameters)
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                multisample_max_ref_mismatch_frac = 1.5
+                input = new File("${outputDir}/../samplesheet_stub_ref_mismatch_frac_above_one_fails_schema.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('--multisample_max_ref_mismatch_frac (1.5)') } }
+            )
+        }
+    }
+
+    test("ref_mismatch_frac_above_one_fails_without_schema") {
+
+        // pipeline layer: validateInputParameters, reached with --validate_params false
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                multisample_max_ref_mismatch_frac = 1.5
+                validate_params = false
+                input = new File("${outputDir}/../samplesheet_stub_ref_mismatch_frac_above_one_fails_without_schema.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('--multisample_max_ref_mismatch_frac must be a finite number in [0, 1]; got 1.5') } }
+            )
+        }
+    }
+
+    test("ref_mismatch_frac_missing_fails_without_schema") {
+
+        // missing key: the param unset (null) is an error, never a disabled check
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                multisample_max_ref_mismatch_frac = null
+                validate_params = false
+                input = new File("${outputDir}/../samplesheet_stub_ref_mismatch_frac_missing_fails_without_schema.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('--multisample_max_ref_mismatch_frac must be a finite number in [0, 1]; got null') } }
+            )
+        }
+    }
+
+    test("gbcms_fasta_gz_rejected") {
+
+        // Ruling 21: GBCMS reads the FASTA as plain text; a .gz/.bgz name fails at startup
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                gbcms_fasta = "${projectDir}/tests/fixtures/multisample/ref.fa.gz"
+                input = new File("${outputDir}/../samplesheet_stub_gbcms_fasta_gz_rejected.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('--gbcms_fasta must be an uncompressed FASTA') } }
+            )
+        }
+    }
+
+    test("gbcms_fai_of_another_fasta_rejected") {
+
+        // Ruling 21: the committed chr-style .fai (offsets of a FASTA with longer headers) does not fit ref.fa
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                gbcms_fasta_fai = "${projectDir}/tests/fixtures/multisample/ref_chr.fa.fai"
+                input = new File("${outputDir}/../samplesheet_stub_gbcms_fai_of_another_fasta_rejected.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('does not fit --gbcms_fasta') } }
+            )
+        }
+    }
+
+    test("gbcms_fai_malformed_rejected") {
+
+        // Ruling 21, missing key: a .fai line without offset/linebases/linewidth fails at startup
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                gbcms_fasta_fai = new File("${outputDir}/../bad.fa.fai").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = "1\t2000\t3\t60\t61\n2\t2000\n"
+                    f.getCanonicalPath()
+                }
+                input = new File("${outputDir}/../samplesheet_stub_gbcms_fai_malformed_rejected.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('line 2 is not a .fai line') } }
             )
         }
     }

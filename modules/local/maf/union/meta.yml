@@ -11,8 +11,11 @@ description: >
   assumed.
   With the reference .fai it also writes the GetBaseCountsMultiSample site list from the same
   representative rows: canonical contigs (1-22, X, Y) only, renamed to the .fai's contig style,
-  Tumor_Seq_Allele1 = Reference_Allele, the 14 GBCMS-required columns present and Hugo_Symbol /
-  Variant_Classification non-empty (else the task fails naming the column and row count).
+  Tumor_Seq_Allele1 = Reference_Allele, the 14 GBCMS-required columns present, an empty
+  Hugo_Symbol written as `Unknown` (site list only, counted), Variant_Classification non-empty
+  (else the task fails naming the column and row count). Every site position must lie inside its
+  contig (.fai length), and with the FASTA up to 200 SNP sites are checked against the reference
+  base (mismatch fraction above --max-ref-mismatch-frac fails: wrong build).
 keywords:
   - maf
   - multisample
@@ -38,10 +41,17 @@ input:
   - fai:
       type: file
       description: |
-        .fai index of the uncompressed reference FASTA GBCMS uses (params.gbcms_fasta_fai). Only
-        its contig names are read, to choose `chr1` vs `1` for the site list; neither style (or
-        both) among its canonical contigs fails the task.
+        .fai index of the uncompressed reference FASTA GBCMS uses (params.gbcms_fasta_fai). Its
+        contig names choose `chr1` vs `1` for the site list (neither style, or both, among its
+        canonical contigs fails the task); its lengths bound the site positions; its offsets
+        locate the bases for the reference-allele check.
       pattern: "*.fai"
+  - fasta:
+      type: file
+      description: |
+        The uncompressed FASTA of `fai` (params.gbcms_fasta), read with plain seeks for the
+        reference-allele spot check; `[]` skips it (ref_check = skipped_no_fasta). A gzip file
+        is not read (ref_check = skipped_not_plain_text).
 output:
   - maf:
       - pmeta:
@@ -57,7 +67,7 @@ output:
           description: Groovy Map as in input
       - "*.union_metrics.tsv":
           type: file
-          description: "`metric<TAB>value`; rows n_variants_union, n_variants_per_tumor, n_private_per_tumor, n_duplicate_keys_per_tumor, n_annotation_conflicts, n_chr_prefixed_per_tumor (per-tumor values comma-joined in rank order), then n_sites_gbcms, n_sites_noncanonical, n_multiallelic_positions (absent when the task failed before the site list was written)"
+          description: "`metric<TAB>value`; rows n_variants_union, n_variants_per_tumor, n_private_per_tumor, n_duplicate_keys_per_tumor, n_annotation_conflicts, n_chr_prefixed_per_tumor (per-tumor values comma-joined in rank order), then n_sites_gbcms, n_sites_noncanonical, n_multiallelic_positions, n_empty_hugo, n_ref_checked, n_ref_mismatch, frac_ref_mismatch, ref_check (absent when the task failed before the site list was written)"
           pattern: "*.union_metrics.tsv"
   - sites:
       - pmeta:

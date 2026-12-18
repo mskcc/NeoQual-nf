@@ -22,9 +22,20 @@ drops an empty last field when it splits a row and then reads past the row: segf
 no comment lines, LF only.
 Its counts (n_sites_gbcms, n_sites_noncanonical, n_multiallelic_positions, n_empty_hugo) are
 appended to the metrics TSV.
+
+Build/coordinate checks on the site list (Ruling 21): every site's Start/End_Position must be an
+integer in [1, contig length from the .fai]; with --fasta (plain text, read through the .fai's
+offsets, no samtools) up to --ref-check-n SNP sites, spread evenly over the list, have their
+Reference_Allele compared with the FASTA base, and a mismatch fraction above
+--max-ref-mismatch-frac fails (a MAF of another build against a FASTA with the same contig
+names). The .fai must fit the FASTA (last contig's last base inside the file). A gzip FASTA is
+not read: ref_check = skipped_not_plain_text (GBCMS itself needs plain text).
+Metrics: n_ref_checked, n_ref_mismatch, frac_ref_mismatch (NA when nothing was checked),
+ref_check (checked | no_snv_sites | skipped_no_fasta | skipped_not_plain_text).
 """
 import argparse
 import csv
+import os
 import sys
 
 KEY_COLS = ["Chromosome", "Start_Position", "Reference_Allele",
@@ -190,6 +201,31 @@ def fai_names(fai_path):
         return [ln.split("\t", 1)[0].rstrip("\r\n") for ln in fh if ln.strip()]
 
 
+def read_fai(fai_path):
+    """{contig: (length, offset, linebases, linewidth)} of a .fai; a malformed line is an error."""
+    out = {}
+    with open(fai_path) as fh:
+        for i, ln in enumerate(fh, 1):
+            if not ln.strip():
+                continue
+            f = ln.rstrip("\r\n").split("\t")
+            try:
+                length, offset, lb, lw = (int(x) for x in f[1:5])
+            except ValueError:
+                raise ValueError(f"{fai_path}: line {i} is not a .fai line (name, length, offset, "
+                                 f"linebases, linewidth): {ln.strip()[:80]!r}") from None
+            if length < 1 or offset < 0 or lb < 1 or lw <= lb:
+                raise ValueError(f"{fai_path}: line {i} has impossible values: {ln.strip()[:80]!r}")
+            out[f[0]] = (length, offset, lb, lw)
+    return out
+
+
+def _byte_of(entry, pos):
+    """File offset of 1-based base `pos` of a contig, from its .fai entry."""
+    _, offset, lb, lw = entry
+    return offset + (pos - 1) // lb * lw + (pos - 1) % lb
+
+
 def contig_style(fai_path):
     """'chr' or 'bare': how the reference .fai spells the canonical contigs (1-22, X, Y).
 
@@ -211,11 +247,13 @@ def contig_style(fai_path):
         f"First .fai names: {names[:5]}")
 
 
-def write_gbcms_sites(rows, fai_path, out_path):
+def write_gbcms_sites(rows, fai_path, out_path, fasta_path=None, max_ref_mismatch_frac=0.02,
+                      ref_check_n=200):
     """Write the GBCMS site MAF from the union rows; return its counts.
 
     rows are union_mafs() output (bare chromosome, barcode = patient); every row must carry
-    the same columns, the first row's order is the output's.
+    the same columns, the first row's order is the output's. Nothing is written when a check
+    fails (contigs, positions, reference alleles).
     """
     if not rows:
         raise ValueError("no union rows to write as GBCMS sites")
@@ -251,7 +289,9 @@ def write_gbcms_sites(rows, fai_path, out_path):
         raise ValueError(f"GBCMS site list: empty {detail} (GBCMS exits on an empty value)")
     if not out:
         raise ValueError(f"GBCMS site list: all {n_noncanon} union rows are on non-canonical contigs")
-    _check_sites(out, set(fai_names(fai_path)), fai_path)
+    fai = read_fai(fai_path)
+    _check_sites(out, fai, fai_path)
+    ref = ref_allele_check(out, fai, fasta_path, max_ref_mismatch_frac, ref_check_n)
     positions = {}
     for r in out:
         p = (r["Chromosome"], r["Start_Position"])
@@ -267,23 +307,96 @@ def write_gbcms_sites(rows, fai_path, out_path):
         "n_sites_noncanonical": n_noncanon,
         "n_multiallelic_positions": sum(n > 1 for n in positions.values()),
         "n_empty_hugo": empty["Hugo_Symbol"],
+        **ref,
     }
 
 
-def _check_sites(out, fai_set, fai_path):
+def _check_sites(out, fai, fai_path):
     """Raise on a site whose contig the GBCMS reference lacks (named, with row counts per
-    contig) or on a cell holding a tab, CR or LF."""
+    contig), on a position outside its contig, or on a cell holding a tab, CR or LF."""
     absent = {}
     for r in out:
-        if r["Chromosome"] not in fai_set:
+        if r["Chromosome"] not in fai:
             absent[r["Chromosome"]] = absent.get(r["Chromosome"], 0) + 1
     if absent:
         detail = ", ".join(f"{c}: {n} row(s)" for c, n in sorted(absent.items()))
         raise ValueError(f"GBCMS site list: {sum(absent.values())} site(s) on contig(s) absent "
                          f"from {fai_path} ({detail})")
+    _check_positions(out, fai, fai_path)
     n_bad_cells = sum(any(ch in v for ch in "\t\r\n") for r in out for v in r.values())
     if n_bad_cells:
         raise ValueError(f"GBCMS site list: {n_bad_cells} cell(s) contain a tab, CR or LF")
+
+
+def _check_positions(out, fai, fai_path):
+    """Raise when a Start/End_Position is not a positive integer or lies past its contig's
+    length in the .fai (a truncated reference, or MAFs of another build), with counts and the
+    first example."""
+    n_nonint, n_out, first = 0, 0, None
+    for r in out:
+        s, e, chrom = r["Start_Position"], r["End_Position"], r["Chromosome"]
+        if not all(v.isascii() and v.isdigit() for v in (s, e)):
+            n_nonint += 1
+            first = first or f"{chrom}:{s}-{e} (not a positive integer)"
+            continue
+        length = fai[chrom][0]
+        if not (1 <= int(s) <= length and 1 <= int(e) <= length):
+            n_out += 1
+            first = first or f"{chrom}:{s}-{e} (contig length {length})"
+    if n_nonint or n_out:
+        raise ValueError(
+            f"GBCMS site list: {n_out} site(s) outside their contig (position < 1 or past the "
+            f"contig length in {fai_path}) and {n_nonint} site(s) with a position that is not a "
+            f"positive integer; first: {first}. Is the reference the build the MAFs were called on?")
+
+
+def _gzip(fh):
+    head = fh.read(2)
+    fh.seek(0)
+    return head == b"\x1f\x8b"
+
+
+def _check_fai_fits(fh, fai, fasta_path):
+    """Raise when a .fai contig's last base lies past the end of the FASTA (another file's .fai)."""
+    size = os.fstat(fh.fileno()).st_size
+    name, entry = max(fai.items(), key=lambda kv: _byte_of(kv[1], kv[1][0]))
+    end = _byte_of(entry, entry[0]) + 1
+    if end > size:
+        raise ValueError(f"{fasta_path}: its .fai does not fit it: contig {name} ends at byte {end}, "
+                         f"the file has {size} bytes (a .fai of another FASTA?)")
+
+
+def ref_allele_check(out, fai, fasta_path, max_frac, n_max):
+    """Compare Reference_Allele with the FASTA base for up to n_max SNP sites spread evenly over
+    the site list (pure-python read through the .fai offsets). Raise when the mismatch fraction
+    exceeds max_frac (with the fraction and the first examples); return the ref-check metrics."""
+    res = {"n_ref_checked": 0, "n_ref_mismatch": 0, "frac_ref_mismatch": "NA"}
+    if not fasta_path:
+        return dict(res, ref_check="skipped_no_fasta")
+    snv = [r for r in out if r["Variant_Type"] == "SNP" and r["Reference_Allele"].upper() in ("A", "C", "G", "T")]
+    pick = snv if len(snv) <= n_max else [snv[i * len(snv) // n_max] for i in range(n_max)]
+    with open(fasta_path, "rb") as fh:
+        if _gzip(fh):
+            print(f"union_maf: WARNING {fasta_path} is gzip-compressed: reference-allele check "
+                  f"skipped (GBCMS needs a plain-text FASTA)", file=sys.stderr)
+            return dict(res, ref_check="skipped_not_plain_text")
+        _check_fai_fits(fh, fai, fasta_path)
+        bad = []
+        for r in pick:
+            fh.seek(_byte_of(fai[r["Chromosome"]], int(r["Start_Position"])))
+            base = fh.read(1).decode("ascii", "replace").upper()
+            if base != r["Reference_Allele"].upper():
+                bad.append(f"{r['Chromosome']}:{r['Start_Position']} MAF {r['Reference_Allele']} vs FASTA {base}")
+    if not pick:
+        return dict(res, ref_check="no_snv_sites")
+    frac = len(bad) / len(pick)
+    if frac > max_frac:
+        raise ValueError(
+            f"reference-allele check: {len(bad)} of {len(pick)} sampled SNP sites ({frac:.4f}, max "
+            f"{max_frac}) disagree with {fasta_path}: wrong genome build for these MAFs? First: "
+            f"{'; '.join(bad[:5])}")
+    return {"n_ref_checked": len(pick), "n_ref_mismatch": len(bad),
+            "frac_ref_mismatch": f"{frac:.4f}", "ref_check": "checked"}
 
 
 def write_metrics(path, m):
@@ -302,9 +415,17 @@ def main(argv=None):
     ap.add_argument("--metrics", required=True)
     ap.add_argument("--fai", help="reference .fai (contig style of the GBCMS site list)")
     ap.add_argument("--gbcms-sites", help="output: GBCMS site MAF (requires --fai)")
+    ap.add_argument("--fasta", help="the FASTA of --fai: reference-allele spot check of SNP sites")
+    ap.add_argument("--max-ref-mismatch-frac", type=float, default=0.02,
+                    help="fail above this fraction of sampled SNP sites whose ref allele differs from --fasta")
+    ap.add_argument("--ref-check-n", type=int, default=200, help="SNP sites sampled for the ref check")
     a = ap.parse_args(argv)
     if bool(a.fai) != bool(a.gbcms_sites):
         ap.error("--fai and --gbcms-sites must be given together")
+    if a.fasta and not a.fai:
+        ap.error("--fasta needs --fai and --gbcms-sites")
+    if not 0 <= a.max_ref_mismatch_frac <= 1 or a.ref_check_n < 1:
+        ap.error("--max-ref-mismatch-frac must be in [0, 1] and --ref-check-n >= 1")
     try:
         comments, header, rows, m, err = _union_core(a.mafs, a.patient)
     except ValueError as e:
@@ -312,7 +433,8 @@ def main(argv=None):
         return 1
     if not err and a.gbcms_sites:
         try:
-            m.update(write_gbcms_sites(rows, a.fai, a.gbcms_sites))
+            m.update(write_gbcms_sites(rows, a.fai, a.gbcms_sites, a.fasta,
+                                       a.max_ref_mismatch_frac, a.ref_check_n))
         except ValueError as e:
             err = str(e)
     write_metrics(a.metrics, m)

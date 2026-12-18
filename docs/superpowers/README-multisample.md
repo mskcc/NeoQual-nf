@@ -203,6 +203,7 @@ Defaults verified against `nextflow.config` / `nextflow_schema.json` at HEAD.
 | `gbcms_fasta` | `null` (**required** with `--multisample`) | uncompressed reference FASTA whose contig names match the BAMs (`params.reference_fasta` is bgzipped and cannot be used); the site list takes its contig style from the `.fai` |
 | `gbcms_fasta_fai` | `null` (**required** with `--multisample`) | the `.fai` of `gbcms_fasta` |
 | `gbcms_min_base_quality` | `15` | GBCMS `--baq`: minimum Phred base quality at the site for a read to be counted (bam-readcount `-b 15` parity; Ruling 17). Integer >= 0 |
+| `multisample_max_ref_mismatch_frac` | `0.02` | a patient whose union fails the reference-allele spot check (up to 200 SNP sites' `Reference_Allele` vs the `gbcms_fasta` base) above this mismatch fraction fails at `PATIENT_UNION_MAF` (wrong genome build; Ruling 21). Number in [0, 1] |
 | `gbcms_max_zero_depth_frac` | `0.05` | a patient whose fraction of zero-depth (variant, tumor) cells exceeds this fails at `MAF_SPLITGENOTYPED`. Number in [0, 1] |
 | `multisample_min_genotyped_alt` | `0` | `n_variants_genotyped_support` threshold (union variants not called in a tumor with genotyped alt >= N); `0` writes `NA` (not computed). Descriptive only, feeds nothing. Integer >= 0 |
 | `multisample_fail_on_drop` | `true` | every view gets the union MAF and union netMHC TSVs, so a dropped joint SSM is a real defect and fails that patient (Ruling 18) |
@@ -215,7 +216,9 @@ Fixed in `conf/modules.config`, not params: GBCMS `--maq 20 --filter_duplicate 1
 12 GB x attempt, 4 h x attempt; an estimate, see below); `top_n_trees` 5 (`--top_n_trees 5`).
 
 **Reference.** No default is set for `gbcms_fasta`. It must be the build the MAFs were called against, uncompressed,
-with contigs named exactly as in the BAM headers. Example only (Iris, bare contig names, GRCh37 plus viral contigs):
+with contigs named exactly as in the BAM headers. Checked (Ruling 21): at startup, a `.gz`/`.bgz` name, a malformed
+`.fai` or a `.fai` that does not fit the FASTA stops the run; per patient, a site past its contig's `.fai` length or a
+reference-allele mismatch fraction above `multisample_max_ref_mismatch_frac` fails `PATIENT_UNION_MAF`. Example only (Iris, bare contig names, GRCh37 plus viral contigs):
 
 ```
 --gbcms_fasta     /data1/core006/ccs_pipelines/pipeline_resources/mskcc-igenomes/grch37/viral_reference/human_g1k_v37_plus_all_viruses.fa
@@ -228,7 +231,8 @@ GBCMS holds the whole FASTA in memory (~3.1 GB for GRCh37; more with extra conti
 
 Under `<outdir>/<patient>/neoedit/`:
 - `<patient>.union.maf` and `<patient>.union_metrics.tsv` (the per-patient union inputs; the metrics also carry
-  `n_sites_gbcms`, `n_sites_noncanonical`, `n_multiallelic_positions`, `n_empty_hugo`)
+  `n_sites_gbcms`, `n_sites_noncanonical`, `n_multiallelic_positions`, `n_empty_hugo`, and the reference-allele spot
+  check's `n_ref_checked`, `n_ref_mismatch`, `frac_ref_mismatch`, `ref_check`; Ruling 21)
 - `<patient>.gbcms_sites.maf`: the GBCMS site list (union rows on canonical contigs, reference-style contig names,
   `Tumor_Seq_Allele1` = reference allele, empty count cells written as `0`, an empty `Hugo_Symbol` written as
   `Unknown` (Ruling 20; the union MAF keeps the empty value, `n_empty_hugo` counts them), a trailing `gbcms_pad`

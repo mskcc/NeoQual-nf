@@ -189,8 +189,9 @@ workflow MULTISAMPLE_NEOEDIT {
     //
     ch_patient_mafs = ch_patient_stream.map { pmeta, ids, mafs, _cnvs, _bams, _bais -> [pmeta, ids, mafs] }
 
-    ch_gbcms_fai = channel.value(file(params.gbcms_fasta_fai, checkIfExists: true))
-    PATIENT_UNION_MAF(ch_patient_mafs, ch_gbcms_fai)
+    ch_gbcms_fai   = channel.value(file(params.gbcms_fasta_fai, checkIfExists: true))
+    ch_gbcms_fasta = channel.value(file(params.gbcms_fasta, checkIfExists: true))
+    PATIENT_UNION_MAF(ch_patient_mafs, ch_gbcms_fai, ch_gbcms_fasta)
     ch_versions = ch_versions.mix(PATIENT_UNION_MAF.out.versions.first())
 
     //
@@ -215,7 +216,7 @@ workflow MULTISAMPLE_NEOEDIT {
 
     GBCMS_MULTI(
         ch_gbcms_in,
-        channel.value(file(params.gbcms_fasta, checkIfExists: true)),
+        ch_gbcms_fasta,
         ch_gbcms_fai
     )
     ch_versions = ch_versions.mix(GBCMS_MULTI.out.versions.first())
