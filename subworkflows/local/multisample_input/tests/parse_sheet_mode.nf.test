@@ -18,6 +18,18 @@ nextflow_workflow {
     }
     def head = 'sample,maf,facets_hisens_cncf,hla_file,patient,order'
     def row  = { String id, int order -> "${id},FIXTURES/placeholder.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientA,${order}" }
+    // {root}/{sample}/{sample}.bam with its index beside it as {sample}<baiSuffix> (copies of the
+    // fixture BAMs s1/s2). Returns [bam, bai] absolute paths per sample.
+    def perSampleLayout = { String fx, String baiSuffix ->
+        def root = java.nio.file.Files.createTempDirectory('pslay')
+        ['tA1': 's1', 'tA2': 's2'].collectEntries { id, src ->
+            def d = java.nio.file.Files.createDirectories(root.resolve(id))
+            java.nio.file.Files.copy(java.nio.file.Paths.get("${fx}/bams/${src}.bam"), d.resolve("${id}.bam"))
+            java.nio.file.Files.copy(java.nio.file.Paths.get("${fx}/bams/${src}.bam.bai"), d.resolve("${id}${baiSuffix}"))
+            [(id): [d.resolve("${id}.bam").toString(), d.resolve("${id}${baiSuffix}").toString()]]
+        }
+    }
+    def errText = { wf -> (wf.stdout + wf.stderr).join('\n') + wf.errorReport }
 
     test("multisample_sheet_has_bam_and_bai") {
 
@@ -135,6 +147,158 @@ nextflow_workflow {
                 { assert workflow.out.rows.size() == 1 },
                 { assert workflow.out.rows[0].size() == 4 },
                 { assert workflow.out.rows[0][0].id == 'tA1' }
+            )
+        }
+    }
+
+    test("per_sample_dir_with_stem_bai") {
+
+        // {dir}/{sample}/{sample}.bam + {sample}.bai (the <stem>.bai spelling)
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def lay = perSampleLayout(fx, '.bai')
+        def f = sheet('per_sample_dir_with_stem_bai.csv', ["${head},bam,bai",
+                                      row('tA1', 1) + ",${lay.tA1[0]},${lay.tA1[1]}",
+                                      row('tA2', 2) + ",${lay.tA2[0]},${lay.tA2[1]}"])
+
+        when {
+            params { multisample = true }
+            workflow {
+                """
+                input[0] = "${f}"
+                """
+            }
+        }
+
+        then {
+            def rows = workflow.out.rows.sort { it[0].id }
+            assertAll(
+                { assert workflow.success },
+                { assert rows.size() == 2 && rows.every { it.size() == 6 } },
+                { assert rows.every { r -> r[4].toString().endsWith("/${r[0].id}/${r[0].id}.bam") && r[5].toString().endsWith("/${r[0].id}/${r[0].id}" + '.bai') } }
+            )
+        }
+    }
+
+    test("tempo_layout_bam_bai") {
+
+        // TEMPO: {dir}/{sample}/{sample}.bam + {sample}.bam.bai
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def lay = perSampleLayout(fx, '.bam.bai')
+        def f = sheet('tempo_layout_bam_bai.csv', ["${head},bam,bai",
+                                      row('tA1', 1) + ",${lay.tA1[0]},${lay.tA1[1]}",
+                                      row('tA2', 2) + ",${lay.tA2[0]},${lay.tA2[1]}"])
+
+        when {
+            params { multisample = true }
+            workflow {
+                """
+                input[0] = "${f}"
+                """
+            }
+        }
+
+        then {
+            def rows = workflow.out.rows.sort { it[0].id }
+            assertAll(
+                { assert workflow.success },
+                { assert rows.size() == 2 && rows.every { it.size() == 6 } },
+                { assert rows.every { r -> r[4].toString().endsWith("/${r[0].id}/${r[0].id}.bam") && r[5].toString().endsWith("/${r[0].id}/${r[0].id}" + '.bam.bai') } }
+            )
+        }
+    }
+
+    test("rejects_empty_bam_cell") {
+
+        def f = sheet('rejects_empty_bam_cell.csv', ["${head},bam,bai",
+                                      row('tA1', 1) + ',' + '' + ',FIXTURES/bams/s1.bam.bai',
+                                      row('tA2', 2) + ',FIXTURES/bams/s2.bam,FIXTURES/bams/s2.bam.bai'])
+
+        when {
+            params { multisample = true }
+            workflow {
+                """
+                input[0] = "${f}"
+                """
+            }
+        }
+
+        then {
+            def err = errText(workflow)
+            assertAll(
+                { assert workflow.failed },
+                { assert err =~ /Entry 1: .*\bbam\b/ }
+            )
+        }
+    }
+
+    test("rejects_whitespace_bam_cell") {
+
+        def f = sheet('rejects_whitespace_bam_cell.csv', ["${head},bam,bai",
+                                      row('tA1', 1) + ',' + ' ' + ',FIXTURES/bams/s1.bam.bai',
+                                      row('tA2', 2) + ',FIXTURES/bams/s2.bam,FIXTURES/bams/s2.bam.bai'])
+
+        when {
+            params { multisample = true }
+            workflow {
+                """
+                input[0] = "${f}"
+                """
+            }
+        }
+
+        then {
+            def err = errText(workflow)
+            assertAll(
+                { assert workflow.failed },
+                { assert err =~ /Entry 1: .*\bbam\b/ }
+            )
+        }
+    }
+
+    test("rejects_empty_bai_cell") {
+
+        def f = sheet('rejects_empty_bai_cell.csv', ["${head},bam,bai",
+                                      row('tA1', 1) + ',FIXTURES/bams/s1.bam,' + '',
+                                      row('tA2', 2) + ',FIXTURES/bams/s2.bam,FIXTURES/bams/s2.bam.bai'])
+
+        when {
+            params { multisample = true }
+            workflow {
+                """
+                input[0] = "${f}"
+                """
+            }
+        }
+
+        then {
+            def err = errText(workflow)
+            assertAll(
+                { assert workflow.failed },
+                { assert err =~ /Entry 1: .*\bbai\b/ }
+            )
+        }
+    }
+
+    test("rejects_whitespace_bai_cell") {
+
+        def f = sheet('rejects_whitespace_bai_cell.csv', ["${head},bam,bai",
+                                      row('tA1', 1) + ',FIXTURES/bams/s1.bam,' + ' ',
+                                      row('tA2', 2) + ',FIXTURES/bams/s2.bam,FIXTURES/bams/s2.bam.bai'])
+
+        when {
+            params { multisample = true }
+            workflow {
+                """
+                input[0] = "${f}"
+                """
+            }
+        }
+
+        then {
+            def err = errText(workflow)
+            assertAll(
+                { assert workflow.failed },
+                { assert err =~ /Entry 1: .*\bbai\b/ }
             )
         }
     }

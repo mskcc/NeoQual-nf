@@ -24,6 +24,12 @@ workflow MULTISAMPLE_INPUT {
             if (row.size() != 6 || row.any { it == null }) {
                 error "MULTISAMPLE_INPUT: row ${row[0]?.id} has ${row.size()} element(s) (${row.count { it == null }} null), expected 6 non-null [meta, maf, facets, hla, bam, bai]"
             }
+            // the index must be named for ITS bam (<bam>.bai or <stem>.bai), as GBCMS looks it up
+            def bam = row[4].getName()
+            def bai = row[5].getName()
+            if (!(bai == "${bam}.bai" || (bam.endsWith('.bam') && bai == bam[0..-5] + '.bai'))) {
+                error "MULTISAMPLE_INPUT: row ${row[0].id}: index ${bai} is not named for its BAM ${bam} (expected ${bam}.bai or ${bam.endsWith('.bam') ? bam[0..-5] : bam}.bai)"
+            }
             [row[0].patient, row]
         }
         .groupTuple()

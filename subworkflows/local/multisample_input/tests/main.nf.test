@@ -112,4 +112,52 @@ nextflow_workflow {
             )
         }
     }
+
+    test("bai_of_another_bam_fails") {
+
+        // tA2's index is tA1's: the stem check must reject it (s1.bam with s2.bam.bai shape)
+        when {
+            workflow {
+                """
+                input[0] = channel
+                    .fromPath("${projectDir}/tests/fixtures/multisample/samplesheet_ok.csv")
+                    .splitCsv(header: true)
+                    .map { r -> [[id: r.sample, patient: r.patient, order: r.order as int], file(r.maf), file(r.facets_hisens_cncf), file(r.hla_file), file(r.bam),
+                                 file(r.sample == 'tA2' ? '/data/tA1.bam.bai' : r.bai)] }
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.errorReport.contains('row tA2: index tA1.bam.bai is not named for its BAM tA2.bam') ||
+                         workflow.stdout.any { it.contains('row tA2: index tA1.bam.bai is not named for its BAM tA2.bam') } }
+            )
+        }
+    }
+
+    test("stem_bai_accepted") {
+
+        // <stem>.bai (tA1.bai for tA1.bam) is the other spelling GBCMS looks up
+        when {
+            workflow {
+                """
+                input[0] = channel
+                    .fromPath("${projectDir}/tests/fixtures/multisample/samplesheet_ok.csv")
+                    .splitCsv(header: true)
+                    .map { r -> [[id: r.sample, patient: r.patient, order: r.order as int], file(r.maf), file(r.facets_hisens_cncf), file(r.hla_file), file(r.bam),
+                                 file(r.bai.replace('.bam.bai', '.bai'))] }
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.success },
+                { assert workflow.out.tumors.size() == 5 },
+                { assert workflow.out.tumors.every { t -> t[5].toString().endsWith("/${t[0].id}.bai") } }
+            )
+        }
+    }
 }
