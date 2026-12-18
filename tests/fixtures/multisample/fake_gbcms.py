@@ -6,6 +6,8 @@ real binary's CLI and `printCountsMaf` output as read from GetBaseCountsMultiSam
 the real container run (plan G7, Iris) is what verifies that layout, not this file.
 
 Mirrored from the source:
+* A site-list row whose LAST field is empty: real GBCMS 1.2.x drops it when splitting the row and
+  reads past the row (segfault, rc 139, observed in the G7 container run); the fake exits 139.
 * `--bam NAME:PATH` (repeatable) is split on `:` and must give exactly two pieces; a repeated NAME
   and an unreadable PATH are errors (exit 1), as is a BAM with neither `X.bai` nor `X.bam.bai`
   next to it. Output sample order = `--bam` order.
@@ -173,6 +175,9 @@ def read_variants(path):
     variants, seen, meta = [], set(), {}
     for n, ln in enumerate(r for r in lines[i + 1:] if r):
         f = ln.split("\t")
+        if f[-1] == "":
+            # real GBCMS 1.2.x drops an empty last field and reads past the row (segfault)
+            die(f"site row {n + 1} ends in an empty field (real GBCMS segfaults here)", 139)
         if n == 0:
             meta = {k: f[idx[k]] for k in ("Center", "NCBI_Build") if k in idx}
         ref = f[idx["Reference_Allele"]]

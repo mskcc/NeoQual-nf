@@ -482,3 +482,40 @@ def test_sites_none_cell_raises(tmp_path):
     with pytest.raises(ValueError, match=r"1 union row\(s\) have missing \(None\) cells"):
         um.write_gbcms_sites(rows, fai(tmp_path / "r.fai", CANON), str(tmp_path / "s.maf"))
     assert not (tmp_path / "s.maf").exists()
+
+
+# Real GBCMS 1.2.x drops an EMPTY last field when it splits a site-list row and then reads past
+# the row (segfault, plan G7). The site list must never end a row in an empty field.
+def test_sites_last_field_never_empty_and_rows_same_width(tmp_path):
+    # last union column (n_alt_count) empty on every row: the case that crashed real GBCMS
+    cols = [c for c in GCOLS if c != "n_alt_count"] + ["n_alt_count"]
+    _, _, out = sites_for(tmp_path, [grow("GA", 100, n_alt_count="")],
+                          [grow("GB", 200, n_alt_count="", Additional_Transcripts="")], cols=cols)
+    lines = out.read_text().split("\n")[:-1]
+    widths = {len(ln.split("\t")) for ln in lines}
+    assert widths == {len(lines[0].split("\t"))}
+    assert lines[0].split("\t")[-1] == "gbcms_pad"
+    assert all(ln.split("\t")[-1] == "." for ln in lines[1:])
+
+
+def test_sites_empty_count_cells_written_as_zero(tmp_path):
+    _, _, out = sites_for(tmp_path, [grow("GA", 100, t_ref_count="", n_alt_count="")],
+                          [grow("GB", 200, t_alt_count="", n_ref_count="")])
+    _, srows = read_sites(out)
+    for c in ("t_ref_count", "t_alt_count", "n_ref_count", "n_alt_count"):
+        assert all(r[c] != "" for r in srows), c
+    assert srows[0]["t_ref_count"] == "0" and srows[0]["n_alt_count"] == "0"
+    assert srows[1]["t_alt_count"] == "0" and srows[1]["n_ref_count"] == "0"
+    assert srows[0]["n_ref_count"] == "20"
+
+
+def test_sites_union_with_pad_column_raises(tmp_path):
+    with pytest.raises(ValueError, match="gbcms_pad"):
+        sites_for(tmp_path, [grow("GA", 100, gbcms_pad="x")], [grow("GB", 200, gbcms_pad="x")],
+                  cols=GCOLS + ["gbcms_pad"])
+
+
+def test_committed_fixture_site_list_last_field_non_empty():
+    lines = (HERE.parent / "fixtures" / "multisample" / "gbcms_sites.maf").read_text().split("\n")[:-1]
+    width = len(lines[0].split("\t"))
+    assert all(len(ln.split("\t")) == width and ln.split("\t")[-1] != "" for ln in lines)

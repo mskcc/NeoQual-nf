@@ -1,7 +1,7 @@
-Hugo_Symbol	Chromosome	Start_Position	End_Position	Variant_Classification	Variant_Type	Reference_Allele	Tumor_Seq_Allele1	Tumor_Seq_Allele2	Tumor_Sample_Barcode	Matched_Norm_Sample_Barcode	t_ref_count	t_alt_count	n_ref_count	n_alt_count
-GENEA	1	200	200	Missense_Mutation	SNP	T	T	A	synpat					
-GENEB	1	600	600	Missense_Mutation	SNP	A	A	C	synpat					
-GENEC	1	1002	1003	Frame_Shift_Del	DEL	CC	CC	-	synpat					
-GENED	2	500	500	Missense_Mutation	SNP	A	A	C	synpat					
-GENED	2	500	500	Missense_Mutation	SNP	A	A	G	synpat					
-GENEE	2	1500	1500	Missense_Mutation	SNP	C	C	A	synpat					
+Hugo_Symbol	Chromosome	Start_Position	End_Position	Variant_Classification	Variant_Type	Reference_Allele	Tumor_Seq_Allele1	Tumor_Seq_Allele2	Tumor_Sample_Barcode	Matched_Norm_Sample_Barcode	t_ref_count	t_alt_count	n_ref_count	n_alt_count	gbcms_pad
+GENEA	1	200	200	Missense_Mutation	SNP	T	T	A	synpat		0	0	0	0	.
+GENEB	1	600	600	Missense_Mutation	SNP	A	A	C	synpat		0	0	0	0	.
+GENEC	1	1002	1003	Frame_Shift_Del	DEL	CC	CC	-	synpat		0	0	0	0	.
+GENED	2	500	500	Missense_Mutation	SNP	A	A	C	synpat		0	0	0	0	.
+GENED	2	500	500	Missense_Mutation	SNP	A	A	G	synpat		0	0	0	0	.
+GENEE	2	1500	1500	Missense_Mutation	SNP	C	C	A	synpat		0	0	0	0	.

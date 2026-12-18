@@ -14,7 +14,10 @@ With --fai and --gbcms-sites (both or neither), the same representative rows are
 written as the GetBaseCountsMultiSample site list (amendment 2026-12-17, Rulings 3-4):
 canonical contigs (1-22, X, Y) only, renamed to the reference .fai's contig style,
 Tumor_Seq_Allele1 = Reference_Allele, the 14 columns GBCMS requires present and
-Hugo_Symbol / Variant_Classification non-empty on every row, no comment lines, LF only.
+Hugo_Symbol / Variant_Classification non-empty on every row, empty t_/n_ count cells written
+as 0, and a final `gbcms_pad` column of `.` so no row ends in an empty field (real GBCMS 1.2.x
+drops an empty last field when it splits a row and then reads past the row: segfault, plan G7),
+no comment lines, LF only.
 Its counts (n_sites_gbcms, n_sites_noncanonical, n_multiallelic_positions) are appended to
 the metrics TSV.
 """
@@ -35,6 +38,11 @@ GBCMS_REQUIRED = ["Hugo_Symbol", "Chromosome", "Start_Position", "End_Position",
                   BARCODE, "Matched_Norm_Sample_Barcode", "t_ref_count", "t_alt_count",
                   "n_ref_count", "n_alt_count", "Variant_Classification"]
 GBCMS_NONEMPTY = ["Hugo_Symbol", "Variant_Classification"]
+# count columns GBCMS reads from the site list; an empty cell is written as 0 there
+GBCMS_COUNT_COLS = ["t_ref_count", "t_alt_count", "n_ref_count", "n_alt_count"]
+# last column of the site list: GBCMS 1.2.x getline-splits a row on tabs and drops an EMPTY last
+# field, then reads past the row (segfault, G7 job on Iris). A non-empty sentinel prevents that.
+GBCMS_PAD_COL, GBCMS_PAD_VALUE = "gbcms_pad", "."
 
 
 def read_maf(path):
@@ -215,6 +223,9 @@ def write_gbcms_sites(rows, fai_path, out_path):
     missing = [c for c in GBCMS_REQUIRED if c not in header]
     if missing:
         raise ValueError(f"GBCMS site list: required column(s) {missing} missing from the union MAF")
+    if GBCMS_PAD_COL in header:
+        raise ValueError(f"GBCMS site list: the union MAF already has a '{GBCMS_PAD_COL}' column")
+    header = header + [GBCMS_PAD_COL]
     out, n_noncanon, empty = [], 0, {c: 0 for c in GBCMS_NONEMPTY}
     for r in rows:
         chrom = norm_chrom(r["Chromosome"])
@@ -223,8 +234,10 @@ def write_gbcms_sites(rows, fai_path, out_path):
             continue
         for c in GBCMS_NONEMPTY:
             empty[c] += not _clean(r[c])
-        out.append(dict(r, **{"Chromosome": "chr" + chrom if style == "chr" else chrom,
-                              "Tumor_Seq_Allele1": r["Reference_Allele"]}))
+        counts = {c: r[c] if _clean(r[c]) else "0" for c in GBCMS_COUNT_COLS}
+        out.append(dict(r, **counts, **{"Chromosome": "chr" + chrom if style == "chr" else chrom,
+                                        "Tumor_Seq_Allele1": r["Reference_Allele"],
+                                        GBCMS_PAD_COL: GBCMS_PAD_VALUE}))
     bad = {c: n for c, n in empty.items() if n}
     if bad:
         detail = ", ".join(f"{c}: {n} row(s)" for c, n in bad.items())

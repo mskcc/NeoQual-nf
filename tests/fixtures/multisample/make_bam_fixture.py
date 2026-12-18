@@ -4,7 +4,9 @@
 Writes (all synthetic; no patient data, no ID-shaped names):
   ref.fa, ref.fa.fai          contigs `1` and `2`, 2000 bp each, 60-char lines, random ACGT (seed 0)
   gbcms_sites.maf             GBCMS-shaped site MAF (the 14 columns GBCMS requires + Variant_Type,
-                              Tumor_Seq_Allele1 = Reference_Allele, one row per variant), 6 rows
+                              Tumor_Seq_Allele1 = Reference_Allele, one row per variant), 6 rows;
+                              count cells 0 and a last `gbcms_pad` column of `.`, as
+                              union_maf.py writes it (real GBCMS segfaults on an empty last field)
   gbcms_expected_counts.tsv   the designed truth per (sample, variant): ref/alt/total reads and
                               their forward-strand counts. It is also the `--counts` table of
                               fake_gbcms.py, so the fake and the BAMs describe the same numbers,
@@ -46,7 +48,7 @@ MAF_COLUMNS = [
     "Hugo_Symbol", "Chromosome", "Start_Position", "End_Position", "Variant_Classification",
     "Variant_Type", "Reference_Allele", "Tumor_Seq_Allele1", "Tumor_Seq_Allele2",
     "Tumor_Sample_Barcode", "Matched_Norm_Sample_Barcode", "t_ref_count", "t_alt_count",
-    "n_ref_count", "n_alt_count",
+    "n_ref_count", "n_alt_count", "gbcms_pad",
 ]
 COUNT_COLUMNS = [
     "sample", "Chromosome", "Start_Position", "Reference_Allele", "Tumor_Seq_Allele2",
@@ -209,7 +211,7 @@ def main():
         for s in sites:
             fh.write("\t".join(str(x) for x in [
                 s["gene"], s["chrom"], s["start"], s["end"], s["vc"], s["vt"], s["ref"], s["ref"],
-                s["alt"], "synpat", "", "", "", "", ""]) + "\n")
+                s["alt"], "synpat", "", 0, 0, 0, 0, "."]) + "\n")
 
     counts = []
     for sample in SAMPLES:
