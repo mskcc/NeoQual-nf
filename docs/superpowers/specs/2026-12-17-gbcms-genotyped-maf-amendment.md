@@ -611,6 +611,12 @@ met in the **site list only**:
 - The union MAF keeps the real (empty) value; peptides, netMHC and `generate_input` read that.
 - The substituted rows are counted as `n_empty_hugo` in `union_metrics.tsv` (0 when none). Only
   rows on canonical contigs are in the site list, so only those are counted.
+- *(Fix wave 4, re-review I1.)* GBCMS `--omaf` echoes the site list's `Hugo_Symbol`, so
+  `split_genotyped_maf.py`'s agreement check compares an empty union value through the same
+  placeholder (`_clean(union) or GBCMS_PLACEHOLDER[c]`). Without that the patient failed at
+  `MAF_SPLITGENOTYPED` after GBCMS had run. Only an EMPTY union value maps; a named gene against
+  an echoed `Unknown` is still a disagreement. The per-sample MAFs carry the union's empty value.
+  Test: `tests/python/test_union_split_chain.py` (real `union_maf` + fake GBCMS + real splitter).
 
 Stays a **hard error**: an empty `Variant_Classification` (every annotator fills it; empty means an
 unannotated row, which peptide generation could not handle either); the 14 required columns

@@ -18,7 +18,8 @@ Tumor_Seq_Allele2) and sample, never by row order (real GBCMS sorts by position)
 non-canonical contigs (the GBCMS site list omits them; PhyloWGS drops them) are skipped and
 counted. Hard errors, each naming counts: a variant without exactly one row per sample, an
 unexpected sample id, a variant in only one of the union / genotyped tables, a count that is not
-a non-negative integer, a Hugo_Symbol / Variant_Classification disagreement with the union row,
+a non-negative integer, a Hugo_Symbol / Variant_Classification disagreement with the union row
+(an empty union Hugo_Symbol is compared as the site list's `Unknown`, Ruling 20),
 a called variant absent from the union, and frac_zero_depth_cells > --max-zero-depth-frac.
 
 Zero-depth cells (t_ref + t_alt == 0) are FLOORED to t_ref_count=1, t_alt_count=0 (a=1, d=1) in
@@ -36,7 +37,7 @@ import re
 import statistics
 import sys
 
-from union_maf import CANONICAL, _clean, norm_chrom, read_maf
+from union_maf import CANONICAL, GBCMS_PLACEHOLDER, _clean, norm_chrom, read_maf
 
 KEY = ["Chromosome", "Start_Position", "Reference_Allele", "Tumor_Seq_Allele2"]
 BARCODE = "Tumor_Sample_Barcode"
@@ -134,11 +135,15 @@ def _check_tables(index, genotyped, samples):
 
 
 def _check_agree(index, genotyped):
+    """GBCMS echoes the SITE LIST's Hugo_Symbol / Variant_Classification, where an empty union
+    value was written as its placeholder (union_maf.GBCMS_PLACEHOLDER, Ruling 20): compare the
+    union side through the same mapping."""
     bad = {c: 0 for c in AGREE}
     for k, cells in genotyped.items():
         for cell in cells.values():
             for c in AGREE:
-                bad[c] += _clean(cell[c]) != _clean(index[k][c])
+                expected = _clean(index[k][c]) or GBCMS_PLACEHOLDER.get(c, "")
+                bad[c] += _clean(cell[c]) != expected
     n = sum(bad.values())
     if n:
         raise ValueError(f"{n} genotyped row(s) disagree with the union row: "
