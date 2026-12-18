@@ -102,7 +102,8 @@ class StrictParser(argparse.ArgumentParser):
 
 def parse_args(argv):
     if "--help" in argv or "-h" in argv:
-        print(f"\n{VERSION}\nUsage: (fake)")
+        if os.environ.get("FAKE_GBCMS_HELP_EMPTY") != "1":   # fake-only: a binary whose --help is unreadable
+            print(f"\n{VERSION}\nUsage: (fake)")
         sys.exit(1)
     ap = StrictParser(add_help=False, allow_abbrev=False)
     for name, takes_value in {**REAL_OPTIONS, **FAKE_OPTIONS}.items():

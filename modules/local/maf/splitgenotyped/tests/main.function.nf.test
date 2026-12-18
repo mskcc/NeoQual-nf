@@ -1,0 +1,31 @@
+nextflow_function {
+
+    name "Test functions of MAF_SPLITGENOTYPED"
+    script "../main.nf"
+
+    tag "modules"
+    tag "modules_local"
+    tag "maf/splitgenotyped"
+
+    // --samples / --called values are single-quoted shell words (ids are checked for '=', '/'
+    // and whitespace, not for shell syntax).
+    test("shell quoting") {
+
+        function "splitShellQuote"
+
+        when {
+            function {
+                """
+                input[0] = "t1;x=called1/t'1.maf"
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result == "'t1;x=called1/t'\\''1.maf'" }
+            )
+        }
+    }
+}

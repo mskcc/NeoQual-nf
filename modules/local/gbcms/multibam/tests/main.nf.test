@@ -176,6 +176,31 @@ nextflow_process {
         }
     }
 
+    // the version is read from `--help` (which exits 1, under pipefail); an empty one fails the
+    // task instead of recording "gbcms: " in versions.yml
+    test("empty_version_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = std(fx, 's1')
+        def bin = fakeBin(fx)
+
+        when {
+            params {
+                fake_gbcms_bin       = bin
+                fake_gbcms_help_empty = true
+                fake_gbcms_args      = "--counts ${fx}/gbcms_expected_counts.tsv"
+            }
+            process { inputs(fx, ['s1'], [b1[0]], [b1[1]]) }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('could not read the GetBaseCountsMultiSample version') }
+            )
+        }
+    }
+
     test("unknown_option_fails") {
 
         def fx = "${projectDir}/tests/fixtures/multisample"

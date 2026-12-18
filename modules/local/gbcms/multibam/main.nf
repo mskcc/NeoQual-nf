@@ -16,6 +16,11 @@ def gbcmsOmafHeader() {
         't_total_count_forward t_ref_count_forward t_alt_count_forward').split(' ').join('\t')
 }
 
+// One single-quoted shell word (ids are checked for ':' and whitespace, not for shell syntax).
+def gbcmsShellQuote(s) {
+    return "'" + s.toString().replace("'", "'\\''") + "'"
+}
+
 def gbcmsBaseName(f) {
     return f.toString().tokenize('/').last()
 }
@@ -55,7 +60,7 @@ def gbcmsBamArgs(pmeta, sample_ids, bams, bais) {
             unpaired.collect { i, b -> "${i}: ${gbcmsBaseName(b)} vs ${gbcmsBaseName(bai_list[i])}" }.join('; ') +
             " (expected <bam>.bai or <stem>.bai)"
     }
-    return ids.indexed().collect { i, id -> "--bam ${id}:${bam_list[i]}" }.join(' ')
+    return ids.indexed().collect { i, id -> "--bam ${gbcmsShellQuote("${id}:${bam_list[i]}")}" }.join(' ')
 }
 
 process GBCMS_MULTI {
@@ -109,9 +114,15 @@ process GBCMS_MULTI {
             if (k != s) { print "GBCMS_MULTI: " f " has " k " distinct Tumor_Sample_Barcode value(s), expected " s > "/dev/stderr"; exit 1 }
         }' ${pmeta.id}.genotyped.maf
 
+    # --help exits 1, so the pipeline is guarded; an empty version is an error, never recorded
+    gbcms_version=\$( { GetBaseCountsMultiSample --help 2>&1 || true; } | sed -n 's/^GetBaseCountsMultiSample //p' | head -n 1)
+    if [ -z "\$gbcms_version" ]; then
+        echo "GBCMS_MULTI: could not read the GetBaseCountsMultiSample version from --help" >&2; exit 1
+    fi
+
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":
-	    gbcms: \$(GetBaseCountsMultiSample --help 2>&1 | sed -n 's/^GetBaseCountsMultiSample //p' | head -n 1)
+	    gbcms: \$gbcms_version
 	END_VERSIONS
     """
 

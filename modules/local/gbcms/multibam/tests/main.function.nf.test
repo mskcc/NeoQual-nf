@@ -1,0 +1,34 @@
+nextflow_function {
+
+    name "Test functions of GBCMS_MULTI"
+    script "../main.nf"
+
+    tag "modules"
+    tag "modules_local"
+    tag "gbcms/multibam"
+
+    // Each --bam argument is ONE single-quoted shell word: the id checks reject ':' and whitespace
+    // but not shell syntax (the samplesheet only requires ^\S+$).
+    test("--bam arguments are shell-quoted") {
+
+        function "gbcmsBamArgs"
+
+        when {
+            function {
+                """
+                input[0] = [id: 'pat']
+                input[1] = ['t1;x', "t'2"]
+                input[2] = ['bam1/s1.bam', 'bam2/s2.bam']
+                input[3] = ['bam1/s1.bam.bai', 'bam2/s2.bam.bai']
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result == "--bam 't1;x:bam1/s1.bam' --bam 't'\\''2:bam2/s2.bam'" }
+            )
+        }
+    }
+}

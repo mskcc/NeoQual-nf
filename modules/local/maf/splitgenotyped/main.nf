@@ -22,6 +22,11 @@ def splitGenotypedNames(pmeta, sample_ids, called_mafs) {
     return ids.collect { "split/${it}.genotyped.maf".toString() }
 }
 
+// One single-quoted shell word (ids are checked for '=', '/' and whitespace, not for shell syntax).
+def splitShellQuote(s) {
+    return "'" + s.toString().replace("'", "'\\''") + "'"
+}
+
 process MAF_SPLITGENOTYPED {
     tag "$pmeta.id"
     label 'process_single'
@@ -50,13 +55,13 @@ process MAF_SPLITGENOTYPED {
     splitGenotypedNames(pmeta, sample_ids, called_mafs)   // the input gates, before any work
     def ids    = sample_ids instanceof List ? sample_ids : [sample_ids]
     def called = called_mafs instanceof List ? called_mafs : [called_mafs]
-    def called_args = ids.indexed().collect { i, id -> "${id}=${called[i]}" }.join(' ')
+    def called_args = ids.indexed().collect { i, id -> splitShellQuote("${id}=${called[i]}") }.join(' ')
     """
     mkdir split
     split_genotyped_maf.py \\
         --genotyped ${genotyped} \\
         --union ${union_maf} \\
-        --samples ${ids.join(' ')} \\
+        --samples ${ids.collect { splitShellQuote(it) }.join(' ')} \\
         --called ${called_args} \\
         --out-dir split \\
         --metrics ${pmeta.id}.genotype_metrics.tsv \\
