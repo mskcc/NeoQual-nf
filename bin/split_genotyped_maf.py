@@ -207,6 +207,18 @@ def _metrics(index, genotyped, per, samples, n_noncanon):
     }
 
 
+def zero_depth_gate_message(m, threshold):
+    """The zero-depth gate's error, with every number needed to judge it: the metrics file is not
+    published when the task fails, so this message (the task's .command.err) is the evidence."""
+    per = "; ".join(
+        f"{s}: {z} of {m['n_variants']} zero-depth, median depth {d}"
+        for s, z, d in zip(m["sample_ids"], m["n_zero_depth_floored"], m["median_depth"]))
+    return (f"zero-depth gate: frac_zero_depth_cells {m['frac_zero_depth_cells']:.6g} "
+            f"({m['n_zero_depth_cells']} of {m['n_cells']} cells) > --max-zero-depth-frac "
+            f"{threshold}; per sample (pre-floor) [{per}]: wrong BAM, capture kit or contig set, "
+            f"or one shallow sample?")
+
+
 def write_metrics(path, m):
     with open(path, "w") as fh:
         fh.write("metric\tvalue\n")
@@ -267,10 +279,7 @@ def main(argv=None):
         per, m = split(urows, read_genotyped(a.genotyped), a.samples, called)
         write_metrics(a.metrics, m)
         if m["frac_zero_depth_cells"] > a.max_zero_depth_frac:
-            raise ValueError(
-                f"frac_zero_depth_cells {m['frac_zero_depth_cells']:.6g} "
-                f"({m['n_zero_depth_cells']} of {m['n_cells']} cells) > --max-zero-depth-frac "
-                f"{a.max_zero_depth_frac}: wrong BAM, capture kit or contig set?")
+            raise ValueError(zero_depth_gate_message(m, a.max_zero_depth_frac))
         for s in a.samples:
             write_maf(os.path.join(a.out_dir, f"{s}.genotyped.maf"), comments, header, per[s])
     except ValueError as e:

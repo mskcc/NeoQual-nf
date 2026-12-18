@@ -311,6 +311,13 @@ def test_zero_depth_over_threshold_fails(tmp_path):
                        cells={(1, "tB"): (0, 0, 0)})
     assert res.returncode != 0
     assert "frac_zero_depth_cells" in res.stderr and "0.05" in res.stderr
+    # the metrics file is not published on failure: the message carries every number
+    n = len(VARIANTS)
+    assert "zero-depth gate:" in res.stderr
+    assert f"(1 of {3 * n} cells) > --max-zero-depth-frac 0.05" in res.stderr
+    assert f"tA: 0 of {n} zero-depth, median depth" in res.stderr
+    assert f"tB: 1 of {n} zero-depth, median depth" in res.stderr
+    assert f"tC: 0 of {n} zero-depth, median depth" in res.stderr
     assert not list(out.glob("*.genotyped.maf"))
     assert metrics(out / "pat.genotype_metrics.tsv")["n_zero_depth_cells"] == "1"
     # the same cell under a looser threshold passes
