@@ -203,8 +203,6 @@ def write_metrics(path, m):
 
 
 def write_maf(path, comments, header, rows):
-    if "called" in header:
-        raise ValueError("union MAF already has a 'called' column")
     fields = header + [c for c in ADDED if c not in header]
     with open(path, "w", newline="") as fh:
         for c in comments:
@@ -213,6 +211,17 @@ def write_maf(path, comments, header, rows):
                            quotechar=None, extrasaction="raise", lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
+
+
+def fraction(v):
+    """argparse type: a finite number in [0, 1] (NaN would make the gate never fire)."""
+    try:
+        x = float(v)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {v!r}")
+    if not 0.0 <= x <= 1.0:   # False for NaN as well
+        raise argparse.ArgumentTypeError(f"must be a finite number in [0, 1]; got {v!r}")
+    return x
 
 
 def parse_called(items, ap):
@@ -233,11 +242,13 @@ def main(argv=None):
     ap.add_argument("--called", nargs="+", required=True, help="<sample_id>=<per-tumor MAF>")
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--metrics", required=True)
-    ap.add_argument("--max-zero-depth-frac", type=float, default=0.05)
+    ap.add_argument("--max-zero-depth-frac", type=fraction, default=0.05)
     a = ap.parse_args(argv)
     try:
         called = parse_called(a.called, ap)
         comments, header, urows = read_union(a.union)
+        if "called" in header:
+            raise ValueError(f"{a.union}: union MAF already has a 'called' column")
         per, m = split(urows, read_genotyped(a.genotyped), a.samples, called)
         write_metrics(a.metrics, m)
         if m["frac_zero_depth_cells"] > a.max_zero_depth_frac:

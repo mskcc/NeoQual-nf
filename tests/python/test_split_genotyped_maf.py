@@ -190,7 +190,8 @@ def test_extra_sample_raises(tmp_path):
 
 def test_missing_sample_raises(tmp_path):
     g = [r for r in genotyped_rows() if r["Tumor_Sample_Barcode"] != "tC"]
-    with pytest.raises(ValueError, match=r"tC"):
+    with pytest.raises(ValueError,
+                       match=r"5 of 5 variant\(s\).*missing cells per sample: \{'tC': 5\}"):
         run_split(tmp_path, g_rows=g)
 
 
@@ -340,3 +341,33 @@ def test_duplicate_cell_raises(tmp_path):
     g = genotyped_rows()
     with pytest.raises(ValueError, match=r"1 repeated \(variant, sample\) row"):
         run_split(tmp_path, g_rows=g + [g[0]])
+
+
+@pytest.mark.parametrize("bad", ["nan", "-0.01", "1.5", "inf", "x"])
+def test_max_zero_depth_frac_must_be_finite_fraction(tmp_path, bad):
+    res, out = run_cli(tmp_path, extra=["--max-zero-depth-frac", bad])
+    assert res.returncode != 0
+    assert "--max-zero-depth-frac" in res.stderr
+    assert not list(out.glob("*.genotyped.maf"))
+
+
+def test_zero_depth_exactly_at_threshold_passes(tmp_path):
+    # 1 zero-depth cell of 15: frac == 1/15 exactly; the gate is strictly greater-than
+    res, out = run_cli(tmp_path, extra=["--max-zero-depth-frac", repr(1 / 15)],
+                       cells={(1, "tB"): (0, 0, 0)})
+    assert res.returncode == 0, res.stderr
+    assert (out / "tB.genotyped.maf").exists()
+
+
+def test_union_with_called_column_fails_before_work(tmp_path):
+    g, u, called = fixture(tmp_path)
+    write(tmp_path / "u.maf", [dict(r, called="TRUE") for r in union_rows()], UNION_COLS + ["called"])
+    out = tmp_path / "out"
+    out.mkdir()
+    res = subprocess.run(
+        [sys.executable, str(BIN / "split_genotyped_maf.py"), "--genotyped", g, "--union", u,
+         "--samples", *SAMPLES, "--called", *called, "--out-dir", str(out),
+         "--metrics", str(out / "m.tsv")], capture_output=True, text=True)
+    assert res.returncode != 0
+    assert "already has a 'called' column" in res.stderr
+    assert not (out / "m.tsv").exists()   # failed before the split and the metrics
