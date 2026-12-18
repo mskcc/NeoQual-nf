@@ -15,6 +15,7 @@ include { NEOEDIT_PERTUMORCOUNTS          } from '../../../modules/local/neoedit
 include { NEOEDIT_PRESENCEMATRIX          } from '../../../modules/local/neoedit/presencematrix/main'
 include { MULTISAMPLE_FAILED_PATIENTS     } from '../../../modules/local/multisample/failedpatients/main'
 include { MULTISAMPLE_GENOTYPING_FAILED   } from '../../../modules/local/multisample/genotypingfailed/main'
+include { MULTISAMPLE_GENOTYPING_FAILED as MULTISAMPLE_SSM_DROP_FAILED } from '../../../modules/local/multisample/genotypingfailed/main'
 
 // Columns of <view>.ssm_metrics.tsv (same order the script writes them).
 def viewMetricColumns() {
@@ -374,7 +375,30 @@ workflow MULTISAMPLE_NEOEDIT {
             sort: true
         )
 
-    NEOANTIGEN_EDITING(NEOANTIGENUTILS_NEOANTIGENINPUT.out.json, iedbfasta)
+    //
+    // Ruling 18: a failed view (dropped joint SSM under multisample_fail_on_drop, or any other
+    // error of the check) fails only its PATIENT. NEOEDIT_VIEWMETRICS is 'ignore'd
+    // (conf/modules.config), so a patient goes on to NeoantigenEditing only once EVERY one of its
+    // views (n_samples x engines) has metrics; a patient with a missing view never does and is
+    // listed by viewMetricsFailures() below. groupTuple(remainder) releases complete patients as
+    // soon as they are complete; an incomplete one only at the end, where it is dropped.
+    //
+    def n_engines = ['python', 'go'].count { e -> params.phylowgs_engine in [e, 'both'] }
+    ch_views_per_patient = ch_joint_in.map { pmeta, ids, _gmafs, _cnvs -> [pmeta.id, ids.size() * n_engines] }
+    ch_views_ok = NEOEDIT_VIEWMETRICS.out.metrics
+        .map { vmeta, _tsv -> [vmeta.patient, vmeta.id] }
+        .combine(ch_views_per_patient, by: 0)
+        .map { patient, view, n -> [groupKey(patient, n), view] }
+        .groupTuple(remainder: true)
+        .filter { key, views -> views.size() == key.getGroupSize() }
+        .map { key, _views -> key.toString() }
+
+    ch_neoedit_in = NEOANTIGENUTILS_NEOANTIGENINPUT.out.json
+        .map { vmeta, json -> [vmeta.patient, vmeta, json] }
+        .combine(ch_views_ok, by: 0)
+        .map { _patient, vmeta, json -> [vmeta, json] }
+
+    NEOANTIGEN_EDITING(ch_neoedit_in, iedbfasta)
     ch_versions = ch_versions.mix(NEOANTIGEN_EDITING.out.versions)
 
     ch_annotated = NEOANTIGEN_EDITING.out.annotated_output
@@ -395,7 +419,7 @@ workflow MULTISAMPLE_NEOEDIT {
     // input/annotated pair and fails if they are not the same view).
     ch_pertumor_in = NEOANTIGENUTILS_CONVERTANNOTJSON.out.neoantigenTSV
         .map { vmeta, tsv -> [vmeta.id, vmeta, tsv] }
-        .join(NEOANTIGENUTILS_NEOANTIGENINPUT.out.json.map { vmeta, json -> [vmeta.id, json] },
+        .join(ch_neoedit_in.map { vmeta, json -> [vmeta.id, json] },
               failOnMismatch: true, failOnDuplicate: true)
         .join(ch_annotated.map { vmeta, json -> [vmeta.id, json] },
               failOnMismatch: true, failOnDuplicate: true)
@@ -466,12 +490,25 @@ workflow MULTISAMPLE_NEOEDIT {
             }
         }
 
-    MULTISAMPLE_GENOTYPING_FAILED(ch_genotyping_failed)
+    MULTISAMPLE_GENOTYPING_FAILED(ch_genotyping_failed.map { patient, check, reason -> [patient, check, reason, 'genotyping_FAILED.tsv'] })
+
+    // View-metrics failures (Ruling 18): every view handed to NEOEDIT_VIEWMETRICS vs every view
+    // with metrics, once the process is done.
+    ch_view_failed = ch_view_metrics_in.map { vmeta, _summ, _json -> ['view', vmeta.patient, vmeta.id] }
+        .mix(NEOEDIT_VIEWMETRICS.out.metrics.map { vmeta, _tsv -> ['metrics', vmeta.patient, vmeta.id] })
+        .collect(flat: false)
+        .flatMap { recs -> viewMetricsFailures(recs, params.multisample_fail_on_drop) }
+    ch_view_failed.subscribe { patient, check, reason ->
+        log.warn "multisample: ${patient}: ${check} FAILED, patient dropped (other patients continue): ${reason}"
+    }
+
+    MULTISAMPLE_SSM_DROP_FAILED(ch_view_failed.map { patient, check, reason -> [patient, check, reason, 'ssm_drop_FAILED.tsv'] })
 
     ch_failed_tsv = ch_patients.map { pmeta, _metas -> ['all', pmeta.id, []] }
         .mix(NEOEDIT_PRESENCEMATRIX.out.presence.map { pmeta, _tsv -> ['done', pmeta.patient, []] })
         .mix(ch_hla_failed.map { patient, check, reason -> ['failed', patient, [check, reason]] })
         .mix(ch_genotyping_failed.map { patient, check, reason -> ['failed', patient, [check, reason]] })
+        .mix(ch_view_failed.map { patient, check, reason -> ['failed', patient, [check, reason]] })
         .collect(flat: false)
         .map { recs -> failedPatientsTable(recs) }
         .collectFile(name: 'multisample_failed_patients.tsv', storeDir: "${params.outdir}")
@@ -491,7 +528,8 @@ workflow MULTISAMPLE_NEOEDIT {
     // written, so failing it stops nothing.
     ch_terminal_done = ch_view_metrics_tsv
         .mix(ch_per_tumor_counts_tsv, MULTISAMPLE_PEPTIDES.out.restored.map { _meta, tsv -> tsv },
-             MULTISAMPLE_GENOTYPING_FAILED.out.report.map { _patient, tsv -> tsv })
+             MULTISAMPLE_GENOTYPING_FAILED.out.report.map { _patient, tsv -> tsv },
+             MULTISAMPLE_SSM_DROP_FAILED.out.report.map { _patient, tsv -> tsv })
         .collect()
         .ifEmpty([])
         .map { _files -> true }
@@ -588,6 +626,25 @@ def genotypingFailures(List recs) {
     }
 }
 
+// Patients with at least one view that has no metrics (Ruling 18), as [patient, 'view_metrics',
+// reason], from ['view', patient, view_id] per view handed to NEOEDIT_VIEWMETRICS and
+// ['metrics', patient, view_id] per view with metrics. Fails on metrics for a view that was never
+// handed in (a wiring error).
+def viewMetricsFailures(List recs, fail_on_drop) {
+    def views   = recs.findAll { it[0] == 'view' }.collect { [it[1].toString(), it[2].toString()] }
+    def metrics = recs.findAll { it[0] == 'metrics' }.collect { [it[1].toString(), it[2].toString()] } as Set
+    def unknown = metrics - (views as Set)
+    if (unknown) {
+        error "MULTISAMPLE_NEOEDIT: view metrics for view(s) never handed to NEOEDIT_VIEWMETRICS: ${unknown.collect { it[1] }.sort()}"
+    }
+    def why = fail_on_drop ? 'a dropped joint SSM (multisample_fail_on_drop) or another error of view_ssm_metrics.py' : 'an error of view_ssm_metrics.py'
+    return views.groupBy { it[0] }.findAll { _p, vs -> vs.any { !(it in metrics) } }.collect { p, vs ->
+        def bad = vs.findAll { !(it in metrics) }.collect { it[1] }.sort()
+        [p, 'view_metrics', ("NEOEDIT_VIEWMETRICS failed for ${bad.size()} of ${vs.size()} view(s) (${bad.join(', ')}): ${why}; " +
+            "task ignored, patient dropped. The counts (n_ssm_joint, n_ssm_dropped, ...) are in each failed view's .command.err; work dir: the 'Error is ignored' line for NEOEDIT_VIEWMETRICS (<view>) in .nextflow.log").toString()]
+    }.sort { it[0] }
+}
+
 // True when at least one patient entered GBCMS_MULTI (['in', p]) and none got a GBCMS table
 // (['gbcms', p]): the run-wide-cause hint.
 def allGenotypingFailedAtGbcms(List recs) {
@@ -600,7 +657,7 @@ def taggedIds(List recs, String tag) {
 }
 
 def genotypingFailureReason(String proc, String patient, String gates) {
-    return "${proc} failed after its retries (${gates}); task ignored, patient dropped. Exit status and work dir: the 'Error is ignored' line for ${proc} (${patient}) in .nextflow.log".toString()
+    return "${proc} failed after its retries (${gates}); task ignored, patient dropped. Exit status and work dir: the 'Error is ignored' line for ${proc} (${patient}) in .nextflow.log; the script's own message (for the zero-depth gate: per-sample zero-depth counts and median depth) is in that work dir's .command.err".toString()
 }
 
 // multisample_failed_patients.tsv from tagged records: ['all', patient, []] per input

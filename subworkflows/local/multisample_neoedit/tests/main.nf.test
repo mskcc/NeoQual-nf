@@ -533,4 +533,128 @@ nextflow_workflow {
             )
         }
     }
+
+    // Ruling 18: one view of patA fails NEOEDIT_VIEWMETRICS (a dropped joint SSM under
+    // --fail-on-drop, injected by the test-only config). The process is 'ignore'd at once, patA
+    // gets no NeoantigenEditing / per-tumor / presence outputs and is listed with a reason; patB
+    // completes; the run exits non-zero via the gate.
+    test("view_drop_fails_only_that_patient") {
+
+        options "-stub"
+        config "../../../../tests/config/multisample_stub_genotyping_fail.config"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                fail_viewmetrics_views = 'patA__tA2__python'
+            }
+            workflow {
+                """
+                def fx = "${projectDir}/tests/fixtures/multisample"
+                def a1 = [id: 'tA1', patient: 'patA', order: 1, idx: 0]
+                def a2 = [id: 'tA2', patient: 'patA', order: 2, idx: 1]
+                def b1 = [id: 'tB1', patient: 'patB', order: 1, idx: 0]
+                def b2 = [id: 'tB2', patient: 'patB', order: 2, idx: 1]
+                input[0] = channel.of(
+                    [a1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [a2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")],
+                    [b1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [b2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")]
+                )
+                input[1] = channel.of([[id: 'patA', n_samples: 2], [a1, a2]], [[id: 'patB', n_samples: 2], [b1, b2]])
+                input[2] = channel.of(
+                    [a1, 'HLA-A*02:01,HLA-A*24:02'],
+                    [a2, 'HLA-A*24:02,HLA-A*02:01'],
+                    [b1, 'HLA-A*02:01,HLA-A*24:02'],
+                    [b2, 'HLA-A*24:02,HLA-A*02:01']
+                )
+                input[3] = channel.value(file("\${fx}/placeholder.maf"))
+                input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[6] = file("\${fx}/placeholder_cncf.txt")
+                """
+            }
+        }
+
+        then {
+            def names     = workflow.trace.tasks().collect { it.name }
+            def failed    = workflow.trace.failed().collect { it.name }
+            def published = getAllFilesFromDir(params.outdir, relative: true, includeDir: false).collect { it.toString() }
+            def summary   = file("${params.outdir}/multisample_failed_patients.tsv").readLines()
+            def count     = { String p -> names.findAll { it.contains(p) }.size() }
+            assertAll(
+                { assert workflow.failed },
+                // one attempt only (deterministic check, no retry), then the gate
+                { assert failed.toSet() == ['MULTISAMPLE_NEOEDIT:NEOEDIT_VIEWMETRICS (patA__tA2__python)',
+                                            'MULTISAMPLE_NEOEDIT:MULTISAMPLE_FAILED_PATIENTS (multisample_failed_patients)'] as Set },
+                { assert failed.size() == 2 },
+                { assert summary.size() == 2 },
+                { assert summary[1].startsWith('patA\tview_metrics\tNEOEDIT_VIEWMETRICS failed for 1 of 4 view(s) (patA__tA2__python): a dropped joint SSM') },
+                { assert file("${params.outdir}/patA/ssm_drop_FAILED.tsv").readLines() == summary },
+                // every patA view was checked, but nothing after the check ran for patA
+                { assert names.count { it.contains('NEOEDIT_VIEWMETRICS (patA__') } == 4 },
+                { assert names.findAll { it.contains('patA__') && !(it =~ /PHYLOWGS_SELECTVIEW|NEOANTIGENUTILS_NEOANTIGENINPUT|NEOEDIT_VIEWMETRICS/) }.isEmpty() },
+                { assert published.findAll { it.startsWith('patA/') && (it.contains('neoantigen_presence') || it.contains('_annotated') || it =~ /^patA\/tA[12]\//) }.isEmpty() },
+                // patB completed
+                { assert count('NEOEDIT_PERTUMORCOUNTS') == 4 && names.findAll { it.contains('NEOEDIT_PERTUMORCOUNTS') }.every { it.contains('(patB__') } },
+                { assert count('NEOEDIT_PRESENCEMATRIX') == 2 },
+                { assert published.findAll { it ==~ /^patB\/neoedit\/patB__(python|go)\.neoantigen_presence\.tsv$/ }.size() == 2 }
+            )
+        }
+    }
+
+    // Ruling 18, all patients fail the view check (one view each): the gate still fires.
+    test("all_patients_fail_view_metrics") {
+
+        options "-stub"
+        config "../../../../tests/config/multisample_stub_genotyping_fail.config"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                fail_viewmetrics_views = 'patA__tA1__go,patB__tB2__python'
+            }
+            workflow {
+                """
+                def fx = "${projectDir}/tests/fixtures/multisample"
+                def a1 = [id: 'tA1', patient: 'patA', order: 1, idx: 0]
+                def a2 = [id: 'tA2', patient: 'patA', order: 2, idx: 1]
+                def b1 = [id: 'tB1', patient: 'patB', order: 1, idx: 0]
+                def b2 = [id: 'tB2', patient: 'patB', order: 2, idx: 1]
+                input[0] = channel.of(
+                    [a1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [a2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")],
+                    [b1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [b2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")]
+                )
+                input[1] = channel.of([[id: 'patA', n_samples: 2], [a1, a2]], [[id: 'patB', n_samples: 2], [b1, b2]])
+                input[2] = channel.of(
+                    [a1, 'HLA-A*02:01,HLA-A*24:02'],
+                    [a2, 'HLA-A*24:02,HLA-A*02:01'],
+                    [b1, 'HLA-A*02:01,HLA-A*24:02'],
+                    [b2, 'HLA-A*24:02,HLA-A*02:01']
+                )
+                input[3] = channel.value(file("\${fx}/placeholder.maf"))
+                input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[6] = file("\${fx}/placeholder_cncf.txt")
+                """
+            }
+        }
+
+        then {
+            def names   = workflow.trace.tasks().collect { it.name }
+            def failed  = workflow.trace.failed().collect { it.name }
+            def summary = file("${params.outdir}/multisample_failed_patients.tsv").readLines()
+            assertAll(
+                { assert workflow.failed },
+                { assert failed.size() == 3 && failed.count { it.contains('NEOEDIT_VIEWMETRICS') } == 2 },
+                { assert summary.size() == 3 },
+                { assert summary[1].startsWith('patA\tview_metrics\tNEOEDIT_VIEWMETRICS failed for 1 of 4 view(s) (patA__tA1__go)') },
+                { assert summary[2].startsWith('patB\tview_metrics\tNEOEDIT_VIEWMETRICS failed for 1 of 4 view(s) (patB__tB2__python)') },
+                { assert file("${params.outdir}/patA/ssm_drop_FAILED.tsv").exists() && file("${params.outdir}/patB/ssm_drop_FAILED.tsv").exists() },
+                { assert names.findAll { it =~ /NEOANTIGEN_EDITING|CONVERTANNOTJSON|NEOEDIT_PERTUMORCOUNTS|NEOEDIT_PRESENCEMATRIX/ }.isEmpty() }
+            )
+        }
+    }
 }

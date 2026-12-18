@@ -1,9 +1,9 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
 name: "multisample_genotyping_failed"
 description: >
-  Writes <patient>/genotyping_FAILED.tsv (header `patient<TAB>check<TAB>reason`, one row) for a
-  patient whose GBCMS_MULTI or MAF_SPLITGENOTYPED task failed after its retries and was ignored
-  (spec amendment 2026-12-17, Ruling 16). Native (exec) process, no container. The same row is in
+  Writes <patient>/<report_name> (header `patient<TAB>check<TAB>reason`, one row) for a patient
+  whose GBCMS_MULTI / MAF_SPLITGENOTYPED (genotyping_FAILED.tsv, Ruling 16) or NEOEDIT_VIEWMETRICS
+  (ssm_drop_FAILED.tsv, Ruling 18) task failed and was ignored (spec amendment 2026-12-17). Native (exec) process, no container. The same row is in
   multisample_failed_patients.tsv, which is authoritative.
 keywords:
   - multisample
@@ -23,15 +23,18 @@ input:
     - reason:
         type: string
         description: short failure reason (no tab or newline)
+    - report_name:
+        type: string
+        description: file name to write (genotyping_FAILED.tsv or ssm_drop_FAILED.tsv)
 output:
   - report:
       - patient:
           type: string
           description: patient key
-      - genotyping_FAILED.tsv:
+      - "*_FAILED.tsv":
           type: file
           description: one-row failure report
-          pattern: "genotyping_FAILED.tsv"
+          pattern: "*_FAILED.tsv"
 authors:
   - "@johnoooh"
 maintainers:

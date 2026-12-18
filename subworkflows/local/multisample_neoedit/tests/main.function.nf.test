@@ -375,4 +375,72 @@ nextflow_function {
             )
         }
     }
+
+    // viewMetricsFailures (Ruling 18)
+    test("view-metrics failures name the patient and its failed views") {
+
+        function "viewMetricsFailures"
+
+        when {
+            function {
+                """
+                input[0] = [['view', 'patA', 'patA__t1__python'], ['view', 'patA', 'patA__t2__python'],
+                            ['view', 'patB', 'patB__t1__python'],
+                            ['metrics', 'patA', 'patA__t1__python'], ['metrics', 'patB', 'patB__t1__python']]
+                input[1] = true
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result.size() == 1 },
+                { assert function.result[0][0..1] == ['patA', 'view_metrics'] },
+                { assert function.result[0][2].startsWith('NEOEDIT_VIEWMETRICS failed for 1 of 2 view(s) (patA__t2__python): a dropped joint SSM') }
+            )
+        }
+    }
+
+    test("no view-metrics failure gives an empty list") {
+
+        function "viewMetricsFailures"
+
+        when {
+            function {
+                """
+                input[0] = [['view', 'patA', 'v1'], ['metrics', 'patA', 'v1']]
+                input[1] = true
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result == [] }
+            )
+        }
+    }
+
+    test("metrics for a view never handed in fails") {
+
+        function "viewMetricsFailures"
+
+        when {
+            function {
+                """
+                input[0] = [['view', 'patA', 'v1'], ['metrics', 'patA', 'v1'], ['metrics', 'patA', 'v9']]
+                input[1] = true
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.failed },
+                { assert function.stdout.any { it.contains('never handed to NEOEDIT_VIEWMETRICS: [v9]') } }
+            )
+        }
+    }
 }

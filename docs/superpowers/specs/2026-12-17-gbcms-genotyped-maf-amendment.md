@@ -68,6 +68,9 @@ and clone frequencies from the annotated JSON.
 
 ### Ruling 2 — Keep `view_ssm_metrics` and `multisample_fail_on_drop` (run-level, default true)
 
+> **SUPERSEDED in part (2026-12-18) by Ruling 18:** a failed view now fails only its patient, not
+> the run.
+
 Keep, as validation. With the union annotation MAF behind every view and, now, a genotyped row
 for every (variant, tumor), *every* joint SSM must resolve in *every* view. `n_ssm_dropped > 0`
 can then only mean a real defect — chromosome spelling, an id-scheme change (the 1.6.1 vs 1.6.2
@@ -414,7 +417,7 @@ plain text. Also `gbcms_max_zero_depth_frac` (default 0.05) and `multisample_min
 - **Real container.** `ghcr.io/msk-access/gbcms:1.2.5` is amd64-only; amd64 images segfault under
   qemu on this Mac (recorded for `neoantigen-utils-base:1.6.1`), so **no local docker run is
   attempted**. Iris has singularity; the image is **not** in
-  `/data1/core005/orgeraj/multisample_pilot/sif_cache` (only other images are) and must be pulled
+  `<sif_cache>` (the pilot's singularity image cache) (only other images are) and must be pulled
   there first. One real run on the synthetic fixture (plan G7) is the gate for the zero-depth
   question of Ruling 8 *(resolved since by Ruling 15)* and for the `--omaf` column assumptions of
   Ruling 6.
@@ -519,6 +522,29 @@ So `--baq 15` matches bam-readcount `-b 15` (count bases with quality ≥ 15). N
 `validateInputParameters`), passed as `--baq` in `conf/modules.config`. `--maq 20` and
 `--filter_duplicate 1` stay fixed. Not verified: that the old pipeline's mapping-quality setting
 was 20 too (only `-b 15` is recorded here).
+
+### Ruling 18 — A failed view check fails only that patient (2026-12-18; consistent with Rulings 16 and the HLA gate)
+
+John's policy is "fail only the patient" for HLA and GBCMS; the dropped-SSM check follows it. With
+`multisample_fail_on_drop` true, a view whose `view_ssm_metrics.py --fail-on-drop` exits non-zero
+(a joint SSM dropped by `generate_input`, for example at a multi-allelic position) — or any other
+error of that script — excludes **its patient**: no NeoantigenEditing, per-tumor tables, per-tumor
+JSONs or presence matrix for that patient. Every other patient completes. The patient is listed in
+`multisample_failed_patients.tsv` with `check` = `view_metrics` and a reason naming how many of its
+views failed and which; `<outdir>/<patient>/ssm_drop_FAILED.tsv` holds the same row. The run then
+exits non-zero through `MULTISAMPLE_FAILED_PATIENTS`, also when every patient fails.
+
+Mechanism, as Ruling 16 but without retries (the check is deterministic): `NEOEDIT_VIEWMETRICS`
+gets `errorStrategy 'ignore'` (multisample-only selector). `MULTISAMPLE_NEOEDIT` releases a
+patient to `NEOANTIGEN_EDITING` only once every one of its views (`n_samples` x engines) has
+metrics (`groupTuple` on a `groupKey` of that size), and `viewMetricsFailures()` lists every
+patient with a view that has no metrics. The per-view counts (`n_ssm_joint`, `n_ssm_dropped`, ...)
+are printed by the script to the failed task's `.command.err`; the reason points there.
+Consequences: NeoantigenEditing of a patient now waits for all of that patient's views (both
+engines with `phylowgs_engine both`); peptides/netMHC TSVs, the joint fit and the passed views'
+`ssm_metrics.tsv` of a failed patient are still published, and its passed views stay in
+`multisample_view_metrics.tsv`. With `multisample_fail_on_drop` false the check never fails on a
+drop, so only a script error can fail a patient here.
 
 ### Correction to Rulings 7 and 14 (2026-12-18, task G5)
 

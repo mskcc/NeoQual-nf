@@ -388,7 +388,7 @@ version string, the `--omaf` column layout, zero-depth behaviour and the resourc
 
 ### Task G8: `make_samplesheet.py --multisample` writes `bam` and `bai`
 
-**Files (repo `/Users/orgeraj/CCS_projects/neoantigen_reporun`, branch `feat/multisample-samplesheet`):**
+**Files (repo `<worktree>/neoantigen_reporun`, branch `feat/multisample-samplesheet`):**
 - Modify: `make_samplesheet.py`
 - Create/modify: `tests/test_make_samplesheet_multisample.py`
 

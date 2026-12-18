@@ -47,7 +47,10 @@ Genotyping details worth knowing:
   (`a = 1, d = 1`) in the per-tumor genotyped MAFs only: `create_phylowgs_inputs.py` rejects any `d = 0` cell
   (Ruling 15). The metrics count them before the floor (`n_zero_depth_cells`) and per tumor after it
   (`n_zero_depth_floored`). A patient whose zero-depth fraction exceeds `gbcms_max_zero_depth_frac` fails
-  (wrong BAM, capture kit or contig set, not biology).
+  (wrong BAM, capture kit or contig set, not biology). The failed task publishes no metrics: its error message
+  (in the task work dir's `.command.err`, and on the console) lists the fraction, the threshold and, per tumor, the
+  zero-depth cell count and median depth. **The 0.05 default is not validated on real WES** (the synthetic fixture
+  alone sits at 1/18): check `frac_zero_depth_cells` in the pilot's `genotype_metrics.tsv` before relying on it.
 - **`called` stays "this tumor's caller called it".** Per-tumor counts and the presence matrix are still computed
   from each tumor's own (pre-genotyping) MAF; genotype support is only reported alongside, in
   `n_variants_genotyped_support` (Ruling 5).
@@ -110,7 +113,7 @@ Synthetic example: patient `patA` failed at GBCMS (say one of its BAMs lacks a c
 
 ```
 patient  check        reason
-patA     GBCMS_MULTI  GBCMS_MULTI failed after its retries (non-zero exit, or output gate: no rows / barcode count != samples); task ignored, patient dropped. Exit status and work dir: the 'Error is ignored' line for GBCMS_MULTI (patA) in .nextflow.log
+patA     GBCMS_MULTI  GBCMS_MULTI failed after its retries (non-zero exit, or output gate: no rows / barcode count != samples); task ignored, patient dropped. Exit status and work dir: the 'Error is ignored' line for GBCMS_MULTI (patA) in .nextflow.log; the script's own message (for the zero-depth gate: per-sample zero-depth counts and median depth) is in that work dir's .command.err
 ```
 
 A splitter failure reads the same with `check` = `MAF_SPLITGENOTYPED` and the gates `one-sided variants, unexpected
@@ -122,7 +125,7 @@ barcode or zero-depth gate`. `<outdir>/patA/genotyping_FAILED.tsv` holds the sam
 | `genotyping_FAILED.tsv` | yes | yes |
 | `neoedit/patA.union.maf`, `neoedit/patA.union_metrics.tsv`, `neoedit/patA.gbcms_sites.maf` | yes | yes |
 | `genotyped/patA.genotyped.maf` (the GBCMS table) | no | yes |
-| `genotyped/patA.genotype_metrics.tsv` | no | no (a failed task publishes nothing; the zero-depth gate's metrics are in the work dir) |
+| `genotyped/patA.genotype_metrics.tsv` | no | no (a failed task publishes nothing; the zero-depth gate's numbers are in the work dir's `.command.err` and the metrics file there) |
 | anything else (`peptide_ids/`, `neoantigenutils/`, views, per-tumor directories, presence matrix) | no | no |
 
 On the console and in `.nextflow.log`: Nextflow's own error block and `Error is ignored` line for
@@ -132,13 +135,27 @@ the run exits non-zero, after `patB`'s outputs are complete. To recover: read th
 cause (BAM/index, reference, or a patient whose zero-depth fraction is genuine), and re-run; the stale
 `genotyping_FAILED.tsv` stays on disk, so trust the new run's `multisample_failed_patients.tsv`.
 
+### Failed patients (dropped SSM in a view)
+
+With `multisample_fail_on_drop` true (the default), a view in which `generate_input` dropped a joint SSM fails
+**that patient only** (amendment Ruling 18), like an HLA or genotyping failure. `NEOEDIT_VIEWMETRICS` is ignored at
+once (no retry: the check is deterministic); a patient goes on to NeoantigenEditing only when every one of its views
+has metrics, so a failed patient gets no NeoantigenEditing outputs, per-tumor tables/JSONs or presence matrix. It is
+listed in `multisample_failed_patients.tsv` with `check` = `view_metrics` and a reason such as
+`NEOEDIT_VIEWMETRICS failed for 1 of 4 view(s) (patA__tA2__python): ...`, and gets `<outdir>/<patient>/ssm_drop_FAILED.tsv`.
+The dropped-SSM counts are in the failed view task's `.command.err` (`n_ssm_joint=... n_ssm_dropped=...`). Still
+published for that patient: its union MAF, genotyping, joint PhyloWGS fit, restored netMHC TSVs and the passed views'
+`ssm_metrics.tsv` (and their rows in `multisample_view_metrics.tsv`). The run exits non-zero at the end, as above.
+
 ### Run-level gates
 
 The other hard gates are still **run-level**: a union-MAF annotation conflict, a site on a contig missing from the
-GBCMS reference `.fai` (in `PATIENT_UNION_MAF`), a peptide-id collision and `multisample_fail_on_drop` fail the task
+GBCMS reference `.fai` (in `PATIENT_UNION_MAF`) and a peptide-id collision fail the task
 and so stop new submissions for every patient (`errorStrategy finish`). An empty or unreadable HLA input, a missing
 `gbcms_fasta` / `gbcms_fasta_fai`, a BAI not named for its BAM, and GBCMS_MULTI's / the splitter's Groovy input
-checks are also run-level errors, not patient failures.
+checks are also run-level errors, not patient failures. Only the index's *name* is checked: an index of another BAM
+with the same file name (for example from another run directory) is not detected, since that would mean reading the
+index; GBCMS would then count from the wrong index, and only the zero-depth gate might notice.
 
 ## Samplesheet
 
@@ -188,7 +205,7 @@ Defaults verified against `nextflow.config` / `nextflow_schema.json` at HEAD.
 | `gbcms_min_base_quality` | `15` | GBCMS `--baq`: minimum Phred base quality at the site for a read to be counted (bam-readcount `-b 15` parity; Ruling 17). Integer >= 0 |
 | `gbcms_max_zero_depth_frac` | `0.05` | a patient whose fraction of zero-depth (variant, tumor) cells exceeds this fails at `MAF_SPLITGENOTYPED`. Number in [0, 1] |
 | `multisample_min_genotyped_alt` | `0` | `n_variants_genotyped_support` threshold (union variants not called in a tumor with genotyped alt >= N); `0` writes `NA` (not computed). Descriptive only, feeds nothing. Integer >= 0 |
-| `multisample_fail_on_drop` | `true` | every view gets the union MAF and union netMHC TSVs, so a dropped joint SSM is a real defect and fails the run |
+| `multisample_fail_on_drop` | `true` | every view gets the union MAF and union netMHC TSVs, so a dropped joint SSM is a real defect and fails that patient (Ruling 18) |
 | `phylowgs_engine` | `python` | `python`, `go` or `both` (`both` runs the downstream per engine) |
 | `netmhc_scatter` | `false` | patient-level only (sample-level runs with it set fail at startup); routes netMHCpan through `subworkflows/local/netmhc_scatter` (chunk scatter + merge); always netMHCpan 4, so `netmhc3` is ignored (warned) |
 | `netmhc_chunk_size` | `10000` (enumerated peptides per job) | sizes the scatter FASTA chunks (`netmhc_scatter`) and, with `netmhc_dedupe` wt/all, the peptide-list chunks (lines) of the deduplicated side |
