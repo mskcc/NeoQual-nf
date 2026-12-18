@@ -535,7 +535,13 @@ views failed and which; `<outdir>/<patient>/ssm_drop_FAILED.tsv` holds the same 
 exits non-zero through `MULTISAMPLE_FAILED_PATIENTS`, also when every patient fails.
 
 Mechanism, as Ruling 16 but without retries (the check is deterministic): `NEOEDIT_VIEWMETRICS`
-gets `errorStrategy 'ignore'` (multisample-only selector). `MULTISAMPLE_NEOEDIT` releases a
+gets `errorStrategy 'ignore'` (multisample-only selector). *(Amended 2026-12-18, fix wave 3: a
+cluster/infra exit status — the base config's retry set, 130-145 incl. 137/140/143, 104, 175-177 —
+is retried up to `maxRetries` first, so a preemption or OOM kill of a deterministic check no longer
+drops the patient; any other exit status is final at once. Same closure for `PATIENT_UNION_MAF` and
+`NEOEDIT_PERTUMORCOUNTS` (Ruling 19); pinned by `union_infra_kill_is_retried_then_patient_fails`.
+A deterministic script that happened to exit with one of those codes would be retried once for
+nothing: python exits 1 or 2 here.)* `MULTISAMPLE_NEOEDIT` releases a
 patient to `NEOANTIGEN_EDITING` only once every one of its views (`n_samples` x engines) has
 metrics (`groupTuple` on a `groupKey` of that size), and `viewMetricsFailures()` lists every
 patient with a view that has no metrics. The per-view counts (`n_ssm_joint`, `n_ssm_dropped`, ...)
@@ -557,7 +563,8 @@ table. Now each fails **that patient only**:
 
 - `conf/modules.config`: multisample-only selector
   `.*MULTISAMPLE_NEOEDIT:(PATIENT_UNION_MAF|NEOEDIT_PERTUMORCOUNTS)` sets `errorStrategy 'ignore'`
-  (deterministic data checks: no retry).
+  (deterministic data checks: a data failure is final at once; an infra exit status is retried
+  first, see the note under Ruling 18).
 - Union: `MULTISAMPLE_NEOEDIT` gates `GBCMS_MULTI`'s input on the patients with union outputs
   (`ch_union_ok_ids`, `.combine(by: 0)` before the strict `failOnMismatch` join); every later
   stage was already gated on GBCMS/split output. `unionFailures()` lists each patient handed to
@@ -585,6 +592,12 @@ Tests: subworkflow nf-tests `union_fails_only_that_patient`,
 `all_patients_fail_union` (test-only switches `fail_union_patients` / `fail_pertumor_views` in
 `tests/config/genotyping_fail.config`), and six function tests of `unionFailures` /
 `perTumorCountsFailures`. Kill: with the selector back to `finish`, the four subworkflow tests fail.
+
+*(Fix wave 3, item 4, alongside: patient ids — and the per-tumor step's tumor id, view prefix and
+`<tumor>=<maf>` specs — are single-quoted shell words in the `PATIENT_UNION_MAF`, `GBCMS_MULTI`,
+`MAF_SPLITGENOTYPED` and `NEOEDIT_PERTUMORCOUNTS` command lines, as sample ids already were;
+`per_tumor_counts.py` reads a variant id's contig as everything left of the last three `_` fields,
+so an hg38-style `chr1_KI270706v1_random` contig is non-canonical, not chromosome 1.)*
 
 ### Ruling 20 — An empty `Hugo_Symbol` is a site-list placeholder, not an error (2026-12-18, fix wave 3)
 

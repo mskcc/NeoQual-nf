@@ -98,13 +98,13 @@ process GBCMS_MULTI {
         --fasta ${fasta} \\
         --maf ${sites_maf} \\
         --omaf \\
-        --output ${pmeta.id}.genotyped.maf \\
+        --output ${gbcmsShellQuote("${pmeta.id}.genotyped.maf")} \\
         ${bam_args} \\
         ${args}
 
     # Post-run gate: GBCMS must have written rows for every one of the ${n_bams} --bam sample(s).
     # A header-only or partial table is a failure, never an output.
-    awk -F'\\t' -v s=${n_bams} -v f=${pmeta.id}.genotyped.maf '
+    awk -F'\\t' -v s=${n_bams} -v f=${gbcmsShellQuote("${pmeta.id}.genotyped.maf")} '
         NR == 1 { for (i = 1; i <= NF; i++) if (\$i == "Tumor_Sample_Barcode") c = i; next }
         { n++; if (c) seen[\$c] = 1 }
         END {
@@ -112,7 +112,7 @@ process GBCMS_MULTI {
             if (!c)     { print "GBCMS_MULTI: no Tumor_Sample_Barcode column in " f > "/dev/stderr"; exit 1 }
             if (n == 0) { print "GBCMS_MULTI: " f " has 0 data rows" > "/dev/stderr"; exit 1 }
             if (k != s) { print "GBCMS_MULTI: " f " has " k " distinct Tumor_Sample_Barcode value(s), expected " s > "/dev/stderr"; exit 1 }
-        }' ${pmeta.id}.genotyped.maf
+        }' ${gbcmsShellQuote("${pmeta.id}.genotyped.maf")}
 
     # --help exits 1, so the pipeline is guarded; an empty version is an error, never recorded
     gbcms_version=\$( { GetBaseCountsMultiSample --help 2>&1 || true; } | sed -n 's/^GetBaseCountsMultiSample //p' | head -n 1)
@@ -132,7 +132,7 @@ process GBCMS_MULTI {
     """
     # the resolved ext.args, for tests (stub-only, not an output)
     printf '%s\\n' '${args}' > .stub_ext_args
-    printf '%s\\n' '${gbcmsOmafHeader()}' > ${pmeta.id}.genotyped.maf
+    printf '%s\\n' '${gbcmsOmafHeader()}' > ${gbcmsShellQuote("${pmeta.id}.genotyped.maf")}
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":

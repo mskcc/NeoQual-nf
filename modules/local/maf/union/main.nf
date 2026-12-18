@@ -1,3 +1,8 @@
+// One single-quoted shell word (a patient id may hold any character the samplesheet allows).
+def unionShellQuote(s) {
+    return "'" + s.toString().replace("'", "'\\''") + "'"
+}
+
 process PATIENT_UNION_MAF {
     tag "$pmeta.id"
     label 'process_single'
@@ -40,11 +45,11 @@ process PATIENT_UNION_MAF {
     """
     union_maf.py \\
         --mafs ${maf_args} \\
-        --patient ${pmeta.id} \\
-        --out ${pmeta.id}.union.maf \\
-        --metrics ${pmeta.id}.union_metrics.tsv \\
+        --patient ${unionShellQuote(pmeta.id)} \\
+        --out ${unionShellQuote("${pmeta.id}.union.maf")} \\
+        --metrics ${unionShellQuote("${pmeta.id}.union_metrics.tsv")} \\
         --fai ${fai} \\
-        --gbcms-sites ${pmeta.id}.gbcms_sites.maf \\
+        --gbcms-sites ${unionShellQuote("${pmeta.id}.gbcms_sites.maf")} \\
         ${fasta_arg} \\
         ${args}
 
@@ -59,9 +64,9 @@ process PATIENT_UNION_MAF {
     """
     # the resolved ext.args, for tests (stub-only, not an output)
     printf '%s\\n' '${args}' > .stub_ext_args
-    touch ${pmeta.id}.union.maf
-    touch ${pmeta.id}.gbcms_sites.maf
-    printf 'metric\\tvalue\\n' > ${pmeta.id}.union_metrics.tsv
+    touch ${unionShellQuote("${pmeta.id}.union.maf")}
+    touch ${unionShellQuote("${pmeta.id}.gbcms_sites.maf")}
+    printf 'metric\\tvalue\\n' > ${unionShellQuote("${pmeta.id}.union_metrics.tsv")}
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":

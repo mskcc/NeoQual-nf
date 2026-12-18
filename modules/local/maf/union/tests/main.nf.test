@@ -181,6 +181,47 @@ nextflow_process {
         }
     }
 
+    test("patient_id_with_shell_characters") {
+
+        // Patient ids are interpolated into the command line single-quoted (fix wave 3 item 4):
+        // an id holding a space, ';' and a single quote reaches the script verbatim.
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def src = new File("${fx}/gbcms_sites.maf").readLines()
+        def sh0 = src[0].split('\t', -1) as List
+        def keep = (0..<sh0.size()).findAll { sh0[it] != 'gbcms_pad' }
+        def mk = { List<String> lines, String name ->
+            def d = java.nio.file.Files.createTempDirectory('umq')
+            java.nio.file.Files.write(d.resolve(name), (lines.collect { l -> def f = l.split('\t', -1) as List; keep.collect { f[it] }.join('\t') }.join('\n') + '\n').getBytes('UTF-8'))
+            d.resolve(name).toString()
+        }
+        def m1 = mk(src[0..3], 'tumor.maf'); def m2 = mk([src[0]] + src[3..6], 'tumor.maf')
+
+        when {
+            process {
+                """
+                input[0] = [
+                    [ id:"pat 1;x'y", n_samples:2 ],
+                    [ 'tumA', 'tumB' ],
+                    [ file('${m1}'), file('${m2}') ]
+                ]
+                input[1] = file("${projectDir}/tests/fixtures/multisample/ref.fa.fai", checkIfExists: true)
+                input[2] = file("${projectDir}/tests/fixtures/multisample/ref.fa", checkIfExists: true)
+                """
+            }
+        }
+
+        then {
+            def urows = path(process.out.maf[0][1]).readLines().drop(1)
+            def bi = (path(process.out.maf[0][1]).readLines()[0].split('\t', -1) as List).indexOf('Tumor_Sample_Barcode')
+            assertAll(
+                { assert process.success },
+                { assert process.out.maf[0][1].toString().endsWith("pat 1;x'y.union.maf") },
+                { assert process.out.sites[0][1].toString().endsWith("pat 1;x'y.gbcms_sites.maf") },
+                { assert urows.size() == 6 && urows.every { it.split('\t', -1)[bi] == "pat 1;x'y" } }
+            )
+        }
+    }
+
     test("sites_past_contig_end_fail") {
 
         // Ruling 21 probe: the fixture MAFs' real GRCh37 positions on contigs 1 and 2 (millions)

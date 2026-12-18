@@ -64,7 +64,7 @@ process MAF_SPLITGENOTYPED {
         --samples ${ids.collect { splitShellQuote(it) }.join(' ')} \\
         --called ${called_args} \\
         --out-dir split \\
-        --metrics ${pmeta.id}.genotype_metrics.tsv \\
+        --metrics ${splitShellQuote("${pmeta.id}.genotype_metrics.tsv")} \\
         ${args}
 
     cat <<-END_VERSIONS > versions.yml
@@ -81,7 +81,7 @@ process MAF_SPLITGENOTYPED {
     printf '%s\\n' '${args}' > .stub_ext_args
     mkdir split
     touch ${names.join(' ')}
-    printf 'metric\\tvalue\\n' > ${pmeta.id}.genotype_metrics.tsv
+    printf 'metric\\tvalue\\n' > ${splitShellQuote("${pmeta.id}.genotype_metrics.tsv")}
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":

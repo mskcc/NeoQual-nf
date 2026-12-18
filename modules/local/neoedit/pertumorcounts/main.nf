@@ -1,3 +1,8 @@
+// One single-quoted shell word (patient and sample ids are not checked for shell syntax).
+def pertumorShellQuote(s) {
+    return "'" + s.toString().replace("'", "'\\''") + "'"
+}
+
 process NEOEDIT_PERTUMORCOUNTS {
     tag "$meta.id"
     label 'process_single'
@@ -63,16 +68,16 @@ process NEOEDIT_PERTUMORCOUNTS {
     if (own_gname != "${tumor}.genotyped.maf") {
         error "NEOEDIT_PERTUMORCOUNTS (${meta.id}): genotyped MAF for '${tumor}' is ${own_gname}, expected ${tumor}.genotyped.maf"
     }
-    def maf_specs = [id_list, maf_list].transpose().collect { t, m -> "${t}=${m}" }.join(' ')
+    def maf_specs = [id_list, maf_list].transpose().collect { t, m -> pertumorShellQuote("${t}=${m}") }.join(' ')
     """
     per_tumor_counts.py \\
-        --tumor ${tumor} \\
+        --tumor ${pertumorShellQuote(tumor)} \\
         --maf ${own_maf} \\
         --all-tumors-mafs ${maf_specs} \\
         --neoantigens-tsv ${neoantigens_tsv} \\
         --input-json ${view_input} \\
         --annotated-json ${annotated_json} \\
-        --out-prefix ${prefix} \\
+        --out-prefix ${pertumorShellQuote(prefix)} \\
         --genotyped-maf ${own_genotyped} \\
         ${args}
 

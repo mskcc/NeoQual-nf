@@ -613,3 +613,17 @@ def test_genotyped_support_ignores_called_variants_on_non_canonical_contigs(tmp_
     # a CANONICAL called variant missing from the genotyped MAF still raises
     with pytest.raises(ValueError, match="1 called variant"):
         ptc.genotyped_support(str(g), "t1", called | {"1_5_A_C"}, union_ids, 1)
+
+
+def test_genotyped_support_ignores_hg38_style_contigs_with_underscores(tmp_path):
+    """An hg38-style contig name holds '_' (chr1_KI270706v1_random): the contig is everything left
+    of the last three '_' fields, so the variant is non-canonical and not expected in the
+    genotyped MAF (splitting on the first '_' would read it as chr1 and raise)."""
+    called = ptc.called_ids(FIX / "t1.maf")["mutation_ids"]
+    union_ids = ptc.called_ids(FIX / "union.maf")["mutation_ids"]
+    alt = {m: 99 for m in called}
+    alt.update(dict(zip(sorted(T2_PRIVATE), [0, 1, 5])))
+    g = _genotyped_maf(tmp_path, "t1", alt=alt)
+    base = ptc.genotyped_support(str(g), "t1", called, union_ids, 1)
+    extra = called | {"chr1_KI270706v1_random_100_A_C", "chrUn_KI270742v1_5_G_T"}
+    assert ptc.genotyped_support(str(g), "t1", extra, union_ids, 1) == base

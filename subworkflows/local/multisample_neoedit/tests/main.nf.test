@@ -914,4 +914,57 @@ nextflow_workflow {
             )
         }
     }
+
+    // Fix wave 3 item 4: an infra-style exit (140, a SLURM time limit) of the union is retried once
+    // before the patient is dropped; a data failure (exit 1, the other union tests) is not.
+    test("union_infra_kill_is_retried_then_patient_fails") {
+
+        options "-stub"
+        config "../../../../tests/config/multisample_stub_genotyping_fail.config"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                fail_union_patients = 'patA'
+                fail_exit_status = 140
+            }
+            workflow {
+                """
+                def fx = "${projectDir}/tests/fixtures/multisample"
+                def a1 = [id: 'tA1', patient: 'patA', order: 1, idx: 0]
+                def a2 = [id: 'tA2', patient: 'patA', order: 2, idx: 1]
+                def b1 = [id: 'tB1', patient: 'patB', order: 1, idx: 0]
+                def b2 = [id: 'tB2', patient: 'patB', order: 2, idx: 1]
+                input[0] = channel.of(
+                    [a1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [a2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")],
+                    [b1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [b2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")]
+                )
+                input[1] = channel.of([[id: 'patA', n_samples: 2], [a1, a2]], [[id: 'patB', n_samples: 2], [b1, b2]])
+                input[2] = channel.of(
+                    [a1, 'HLA-A*02:01,HLA-A*24:02'],
+                    [a2, 'HLA-A*24:02,HLA-A*02:01'],
+                    [b1, 'HLA-A*02:01,HLA-A*24:02'],
+                    [b2, 'HLA-A*24:02,HLA-A*02:01']
+                )
+                input[3] = channel.value(file("\${fx}/placeholder.maf"))
+                input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[6] = file("\${fx}/placeholder_cncf.txt")
+                """
+            }
+        }
+
+        then {
+            def failed  = workflow.trace.failed().collect { it.name }
+            def summary = file("${params.outdir}/multisample_failed_patients.tsv").readLines()
+            assertAll(
+                { assert workflow.failed },
+                { assert failed.findAll { !it.contains('MULTISAMPLE_FAILED_PATIENTS') } == ['MULTISAMPLE_NEOEDIT:PATIENT_UNION_MAF (patA)'] * 2 },
+                { assert summary.size() == 2 && summary[1].startsWith('patA\tunion_maf\t') },
+                { assert workflow.trace.tasks().count { it.name.contains('NEOEDIT_PRESENCEMATRIX') } == 2 }
+            )
+        }
+    }
 }

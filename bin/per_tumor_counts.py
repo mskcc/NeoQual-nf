@@ -208,8 +208,9 @@ def genotyped_support(genotyped_maf, tumor, called, union_ids, min_alt):
                              f"(data row {i})")
         alt[ids[0]] = int(v)
     # the genotyped MAF holds canonical contigs only (the GBCMS site list drops chrM, GL*, ...),
-    # so a called variant on another contig is not expected there
-    called_canon = {m for m in called if norm_chrom(m.split("_", 1)[0]) in CANONICAL}
+    # so a called variant on another contig is not expected there. Ids are chrom_pos_ref_alt and
+    # only the contig may hold '_' (hg38 `chr1_KI270706v1_random`), so split from the right.
+    called_canon = {m for m in called if norm_chrom(m.rsplit("_", 3)[0]) in CANONICAL}
     lost = called_canon - alt.keys()
     if lost:
         raise ValueError(f"genotyped MAF {genotyped_maf}: {len(lost)} called variant(s) "

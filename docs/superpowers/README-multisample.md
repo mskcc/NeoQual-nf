@@ -139,7 +139,8 @@ cause (BAM/index, reference, or a patient whose zero-depth fraction is genuine),
 
 With `multisample_fail_on_drop` true (the default), a view in which `generate_input` dropped a joint SSM fails
 **that patient only** (amendment Ruling 18), like an HLA or genotyping failure. `NEOEDIT_VIEWMETRICS` is ignored at
-once (no retry: the check is deterministic); a patient goes on to NeoantigenEditing only when every one of its views
+once on a data failure (no retry: the check is deterministic; only a cluster kill, exit 130-145/104/175-177, is retried
+first); a patient goes on to NeoantigenEditing only when every one of its views
 has metrics, so a failed patient gets no NeoantigenEditing outputs, per-tumor tables/JSONs or presence matrix. It is
 listed in `multisample_failed_patients.tsv` with `check` = `view_metrics` and a reason such as
 `NEOEDIT_VIEWMETRICS failed for 1 of 4 view(s) (patA__tA2__python): ...`, and gets `<outdir>/<patient>/ssm_drop_FAILED.tsv`.
@@ -151,8 +152,9 @@ published for that patient: its union MAF, genotyping, joint PhyloWGS fit, resto
 
 A `PATIENT_UNION_MAF` failure (annotation conflict across tumors, duplicate variant key, a site on a contig missing from
 `gbcms_fasta_fai` or past its length, reference-allele mismatch above `multisample_max_ref_mismatch_frac`) or a
-`NEOEDIT_PERTUMORCOUNTS` failure also fails **that patient only** (amendment Ruling 19). Both are ignored at once (no
-retry: deterministic checks).
+`NEOEDIT_PERTUMORCOUNTS` failure also fails **that patient only** (amendment Ruling 19). A data failure is ignored at
+once (deterministic checks); a cluster kill (exit 130-145, e.g. 137 OOM, 140 SLURM time limit, 143 SIGTERM; 104;
+175-177) is retried once first, as in the base config.
 
 | | union failure | per-tumor-count failure |
 |---|---|---|
