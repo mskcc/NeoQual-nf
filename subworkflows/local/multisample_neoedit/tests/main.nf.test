@@ -33,10 +33,10 @@ nextflow_workflow {
                 def b1 = [id: 'tB1', patient: 'patB', order: 1, idx: 0]
                 def b2 = [id: 'tB2', patient: 'patB', order: 2, idx: 1]
                 input[0] = channel.of(
-                    [a1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")],
-                    [a2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")],
-                    [b1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")],
-                    [b2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")]
+                    [a1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [a2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")],
+                    [b1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [b2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")]
                 )
                 input[1] = channel.of([[id: 'patA', n_samples: 2], [a1, a2]], [[id: 'patB', n_samples: 2], [b1, b2]])
                 input[2] = channel.of(
@@ -120,8 +120,8 @@ nextflow_workflow {
                 def a1 = [id: 'tA1', patient: 'patA', order: 1, idx: 0]
                 def a2 = [id: 'tA2', patient: 'patA', order: 2, idx: 1]
                 input[0] = channel.of(
-                    [a1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")],
-                    [a2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")]
+                    [a1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [a2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")]
                 )
                 input[1] = channel.of([[id: 'patA', n_samples: 2], [a1, a2]])
                 input[2] = channel.of([a1, 'HLA-A*02:01,HLA-A*24:02'], [a2, 'HLA-A*02:01,HLA-A*24:01'])
@@ -164,8 +164,8 @@ nextflow_workflow {
                 def mA = [id: 'tA', patient: 'patA', order: 1, idx: 0]
                 def mB = [id: 'tB', patient: 'patA', order: 2, idx: 1]
                 input[0] = channel.of(
-                    [mA, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")],
-                    [mB, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt")]
+                    [mA, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [mB, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")]
                 )
                 input[1] = channel.of([[id: 'patA', n_samples: 2], [mA, mB]])
                 input[2] = channel.of([mA, 'HLA-A*02:01,HLA-A*24:02'], [mB, 'HLA-A*24:02,HLA-A*02:01'])

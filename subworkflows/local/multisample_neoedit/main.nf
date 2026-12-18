@@ -43,7 +43,8 @@ def readViewMetrics(java.nio.file.Path tsv) {
  * path in workflows/neoqual-nf.nf is untouched.
  *
  * take:
- *   ch_tumors_in     [ meta(id, patient, order, idx), maf, facets_hisens_cncf, hla ]  (MULTISAMPLE_INPUT.out.tumors)
+ *   ch_tumors_in     [ meta(id, patient, order, idx), maf, facets_hisens_cncf, hla, bam, bai ]  (MULTISAMPLE_INPUT.out.tumors;
+ *                    bam/bai are carried through the gate and the chrom normalisation, unused until GBCMS)
  *   ch_patients      [ pmeta(id=patient, n_samples), [tumor metas sorted by order] ]  (MULTISAMPLE_INPUT.out.patients)
  *   ch_hla_string    [ meta(id=tumor), HLA string ]  (NEOANTIGENUTILS_GENERATEHLASTRING per tumor; the alleles netMHC runs with)
  *   ch_reference_fasta  value: reference genome FASTA   (GENERATE_MUTATED_PEPTIDES)
@@ -79,7 +80,7 @@ workflow MULTISAMPLE_NEOEDIT {
     // patient is listed in <outdir>/multisample_failed_patients.tsv and, once every other
     // patient has finished, MULTISAMPLE_FAILED_PATIENTS makes the run exit non-zero.
     ch_hla_grouped = ch_tumors_in
-        .map { meta, _maf, _facets, hla -> [meta.id, meta, hla] }
+        .map { meta, _maf, _facets, hla, _bam, _bai -> [meta.id, meta, hla] }
         .join(ch_hla_string.map { meta, hla_str -> [meta.id, hla_str] }, failOnDuplicate: true)
         .map { _id, meta, raw, hla_str -> [meta.patient, [meta.idx, meta.id, hla_str, raw]] }
         .groupTuple()
@@ -124,27 +125,27 @@ workflow MULTISAMPLE_NEOEDIT {
     }
 
     ch_tumors_gated = ch_tumors_in
-        .map { meta, maf, facets, hla -> [meta.patient, meta, maf, facets, hla] }
+        .map { meta, maf, facets, hla, bam, bai -> [meta.patient, meta, maf, facets, hla, bam, bai] }
         .combine(ch_patients_ok.map { patient, _pmeta -> patient }, by: 0)
-        .map { _patient, meta, maf, facets, hla -> [meta, maf, facets, hla] }
+        .map { _patient, meta, maf, facets, hla, bam, bai -> [meta, maf, facets, hla, bam, bai] }
 
     //
     // Bare chromosome names per tumor MAF: PhyloWGS drops chr-prefixed rows and names its ssms
     // bare, so every consumer below (joint input AND generate_input's ssm lookup) gets the
     // normalised MAF. Patient-level mode only; the single-sample path never reaches here.
     //
-    MAF_NORMALISE_CHROM(ch_tumors_gated.map { meta, maf, _facets, _hla -> [meta, maf] })
+    MAF_NORMALISE_CHROM(ch_tumors_gated.map { meta, maf, _facets, _hla, _bam, _bai -> [meta, maf] })
     ch_versions = ch_versions.mix(MAF_NORMALISE_CHROM.out.versions.first())
 
     ch_tumors = ch_tumors_gated
-        .map { meta, _maf, facets, hla -> [meta.id, meta, facets, hla] }
+        .map { meta, _maf, facets, hla, bam, bai -> [meta.id, meta, facets, hla, bam, bai] }
         .join(MAF_NORMALISE_CHROM.out.maf.map { meta, maf -> [meta.id, maf] }, failOnDuplicate: true)
-        .map { _id, meta, facets, hla, maf -> [meta, maf, facets, hla] }
+        .map { _id, meta, facets, hla, bam, bai, maf -> [meta, maf, facets, hla, bam, bai] }
 
     //
     // Per tumor: CNVs (unchanged module, unchanged ext.args)
     //
-    PHYLOWGS_PARSECNVS(ch_tumors.map { meta, _maf, facets, _hla -> [meta, facets] })
+    PHYLOWGS_PARSECNVS(ch_tumors.map { meta, _maf, facets, _hla, _bam, _bai -> [meta, facets] })
     ch_versions = ch_versions.mix(PHYLOWGS_PARSECNVS.out.versions)
 
     //
@@ -153,7 +154,7 @@ workflow MULTISAMPLE_NEOEDIT {
     // samples swap silently; see the contract in createinputmulti/main.nf).
     //
     ch_maf_cnv = ch_tumors
-        .map { meta, maf, _facets, _hla -> [meta.id, meta, maf] }
+        .map { meta, maf, _facets, _hla, _bam, _bai -> [meta.id, meta, maf] }
         .join(PHYLOWGS_PARSECNVS.out.cnv.map { meta, cnv -> [meta.id, cnv] }, failOnDuplicate: true)
         .map { _id, meta, maf, cnv -> [meta, maf, cnv] }
 
@@ -192,7 +193,7 @@ workflow MULTISAMPLE_NEOEDIT {
     // (plain join: ch_tumors is the gated side, so a tumor of a patient whose HLA_CHECK failed
     // is dropped here on purpose -- that patient is already in ch_hla_failed.)
     ch_primary_hla = ch_tumors
-        .map { meta, _maf, _facets, hla -> [meta.id, meta, hla] }
+        .map { meta, _maf, _facets, hla, _bam, _bai -> [meta.id, meta, hla] }
         .join(ch_hla_string.map { meta, hla_str -> [meta.id, hla_str.toString().trim()] }, failOnDuplicate: true)
         .filter { _id, meta, _hla_file, _hla_str -> meta.idx == 0 }
         .map { _id, meta, hla_file, hla_str -> [meta.patient, hla_file, hla_str] }
@@ -230,7 +231,7 @@ workflow MULTISAMPLE_NEOEDIT {
     //
     ch_view_in = ch_joint
         .map { patient, engine, summ, _muts, _mutass -> [patient, engine, summ] }
-        .combine(ch_tumors.map { meta, _maf, _facets, _hla -> [meta.patient, meta] }, by: 0)
+        .combine(ch_tumors.map { meta, _maf, _facets, _hla, _bam, _bai -> [meta.patient, meta] }, by: 0)
         .map { patient, engine, summ, meta ->
             [meta + [id: "${patient}__${meta.id}__${engine}".toString(), sample_id: meta.id, engine: engine], summ]
         }

@@ -91,15 +91,7 @@ workflow PIPELINE_INITIALISATION {
     // Create channel from input file provided through params.input
     //
 
-    def input_schema = params.multisample ? "${projectDir}/assets/schema_input_multisample.json" : "${projectDir}/assets/schema_input.json"
-
-    channel
-        .fromList(samplesheetToList(input, input_schema))
-        .map {
-            meta, maf, facets_gene, hla_file ->
-                [meta, maf, facets_gene, hla_file]
-
-        }
+    samplesheetChannel(input, params.multisample)
         .set { ch_samplesheet }
 
 
@@ -161,6 +153,23 @@ workflow PIPELINE_COMPLETION {
     FUNCTIONS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
+//
+// The samplesheet as a channel, mode-aware (spec amendment 2026-12-17, Ruling 11):
+//   --multisample: assets/schema_input_multisample.json -> [meta, maf, facets, hla, bam, bai]
+//   otherwise:     assets/schema_input.json             -> [meta, maf, facets, hla] (unchanged)
+// The sample-level schema has no bam/bai, so a sample-level run never asks for BAMs.
+//
+def samplesheetChannel(input, multisample) {
+    if (multisample) {
+        return channel
+            .fromList(samplesheetToList(input, "${projectDir}/assets/schema_input_multisample.json"))
+            .map { meta, maf, facets_gene, hla_file, bam, bai -> [meta, maf, facets_gene, hla_file, bam, bai] }
+    }
+    return channel
+        .fromList(samplesheetToList(input, "${projectDir}/assets/schema_input.json"))
+        .map { meta, maf, facets_gene, hla_file -> [meta, maf, facets_gene, hla_file] }
+}
+
 //
 // Check and validate pipeline parameters
 //

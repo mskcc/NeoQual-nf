@@ -64,7 +64,7 @@ workflow NEOQUAL_NF {
         // must pass BEFORE any netMHC task starts. In single-sample mode this module runs
         // inside GENERATE_MUTATED_PEPTIDES instead.
         NEOANTIGENUTILS_GENERATEHLASTRING(
-            ch_tumors.map { meta, _maf, _facets_hisens_cncf, hla_file -> [meta, hla_file] }
+            ch_tumors.map { meta, _maf, _facets_hisens_cncf, hla_file, _bam, _bai -> [meta, hla_file] }
         )
         ch_versions = ch_versions.mix(NEOANTIGENUTILS_GENERATEHLASTRING.out.versions)
 

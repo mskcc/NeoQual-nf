@@ -1,6 +1,6 @@
-sample,maf,facets_hisens_cncf,hla_file,patient,order
-tA1,FIXTURES/s1.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientA,1
-tA2,FIXTURES/s2.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientA,2
-tB1,FIXTURES/s1.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientB,1
-tB2,FIXTURES/s2.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientB,2
-tB3,FIXTURES/s3.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientB,3
+sample,maf,facets_hisens_cncf,hla_file,patient,order,bam,bai
+tA1,FIXTURES/s1.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientA,1,FIXTURES/bams/s1.bam,FIXTURES/bams/s1.bam.bai
+tA2,FIXTURES/s2.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientA,2,FIXTURES/bams/s2.bam,FIXTURES/bams/s2.bam.bai
+tB1,FIXTURES/s1.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientB,1,FIXTURES/bams/s1.bam,FIXTURES/bams/s1.bam.bai
+tB2,FIXTURES/s2.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientB,2,FIXTURES/bams/s2.bam,FIXTURES/bams/s2.bam.bai
+tB3,FIXTURES/s3.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientB,3,FIXTURES/bams/s3.bam,FIXTURES/bams/s3.bam.bai

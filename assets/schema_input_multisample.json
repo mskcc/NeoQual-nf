@@ -39,6 +39,20 @@
                 "pattern": "^\\S+.txt$",
                 "errorMessage": "HLA_file output by polysolver."
             },
+            "bam": {
+                "type": "string",
+                "format": "file-path",
+                "exists": true,
+                "pattern": "^\\S+\\.bam$",
+                "errorMessage": "Tumor BAM ('*.bam') that GetBaseCountsMultiSample genotypes the patient's union sites in"
+            },
+            "bai": {
+                "type": "string",
+                "format": "file-path",
+                "exists": true,
+                "pattern": "^\\S+\\.(bai|bam\\.bai)$",
+                "errorMessage": "Index of the bam column's BAM ('*.bai' or '*.bam.bai')"
+            },
             "patient": {
                 "type": "string",
                 "pattern": "^\\S+$",
@@ -62,7 +76,9 @@
             "facets_hisens_cncf",
             "hla_file",
             "patient",
-            "order"
+            "order",
+            "bam",
+            "bai"
         ]
     }
 }

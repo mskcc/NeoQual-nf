@@ -15,7 +15,7 @@ nextflow_workflow {
                 input[0] = channel
                     .fromPath("${projectDir}/tests/fixtures/multisample/samplesheet_ok.csv")
                     .splitCsv(header: true)
-                    .map { r -> [[id: r.sample, patient: r.patient, order: r.order as int], file(r.maf), file(r.facets_hisens_cncf), file(r.hla_file)] }
+                    .map { r -> [[id: r.sample, patient: r.patient, order: r.order as int], file(r.maf), file(r.facets_hisens_cncf), file(r.hla_file), file(r.bam), file(r.bai)] }
                 """
             }
         }
@@ -32,7 +32,10 @@ nextflow_workflow {
                 { assert workflow.out.rejected[0].contains('rejected 0 patients') },
                 { assert tumors.size() == 5 },
                 { assert tumors.find { it.patient == 'patientB' && it.order == 3 }.idx == 2 },
-                { assert tumors.find { it.patient == 'patientA' && it.order == 1 }.idx == 0 }
+                { assert tumors.find { it.patient == 'patientA' && it.order == 1 }.idx == 0 },
+                // bam/bai travel with their own tumor through the per-patient sort
+                { assert workflow.out.tumors.every { it.size() == 6 } },
+                { assert workflow.out.tumors.every { t -> t[4].toString().endsWith("/${t[0].id}.bam") && t[5].toString().endsWith("/${t[0].id}.bam.bai") } }
             )
         }
     }
@@ -45,7 +48,7 @@ nextflow_workflow {
                 input[0] = channel
                     .fromPath("${projectDir}/tests/fixtures/multisample/samplesheet_bad.csv")
                     .splitCsv(header: true)
-                    .map { r -> [[id: r.sample, patient: r.patient, order: r.order as int], file(r.maf), file(r.facets_hisens_cncf), file(r.hla_file)] }
+                    .map { r -> [[id: r.sample, patient: r.patient, order: r.order as int], file(r.maf), file(r.facets_hisens_cncf), file(r.hla_file), file(r.bam), file(r.bai)] }
                 """
             }
         }
@@ -71,7 +74,7 @@ nextflow_workflow {
                     .fromPath("${projectDir}/tests/fixtures/multisample/samplesheet_bad.csv")
                     .splitCsv(header: true)
                     .filter { r -> r.patient != 'patientF' }
-                    .map { r -> [[id: r.sample, patient: r.patient, order: r.order as int], file(r.maf), file(r.facets_hisens_cncf), file(r.hla_file)] }
+                    .map { r -> [[id: r.sample, patient: r.patient, order: r.order as int], file(r.maf), file(r.facets_hisens_cncf), file(r.hla_file), file(r.bam), file(r.bai)] }
                 """
             }
         }
@@ -83,6 +86,29 @@ nextflow_workflow {
                 { assert workflow.failed },
                 { assert workflow.stdout.any { it.contains('no patient passed validation') } ||
                          workflow.errorReport.contains('no patient passed validation') }
+            )
+        }
+    }
+
+    test("short_row_fails") {
+
+        // a 4-element (sample-level shaped) row must fail, not become a null bam/bai
+        when {
+            workflow {
+                """
+                input[0] = channel
+                    .fromPath("${projectDir}/tests/fixtures/multisample/samplesheet_ok.csv")
+                    .splitCsv(header: true)
+                    .map { r -> [[id: r.sample, patient: r.patient, order: r.order as int], file(r.maf), file(r.facets_hisens_cncf), file(r.hla_file)] }
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.errorReport.contains('expected 6 non-null [meta, maf, facets, hla, bam, bai]') ||
+                         workflow.stdout.any { it.contains('expected 6 non-null') } }
             )
         }
     }

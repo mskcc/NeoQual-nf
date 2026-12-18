@@ -3,8 +3,8 @@
  * (0-based rank of `order` within patient) and reject invalid patients with a
  * logged count (never a silent drop).
  *
- * take:  ch_rows  [ meta(id, patient, order), maf, facets, hla ]
- * emit:  tumors   [ meta(id, patient, order, idx), maf, facets, hla ]
+ * take:  ch_rows  [ meta(id, patient, order), maf, facets, hla, bam, bai ]
+ * emit:  tumors   [ meta(id, patient, order, idx), maf, facets, hla, bam, bai ]
  *        patients [ [id: patient, n_samples: S], [tumor metas sorted by order] ]
  *        rejected value channel: one summary string, also logged:
  *                 "multisample: rejected N patients (reason=count ...)"
@@ -13,12 +13,19 @@
 workflow MULTISAMPLE_INPUT {
 
     take:
-    ch_rows // channel: [ meta(id, patient, order), maf, facets, hla ]
+    ch_rows // channel: [ meta(id, patient, order), maf, facets, hla, bam, bai ]
 
     main:
 
     ch_checked = ch_rows
-        .map { row -> [row[0].patient, row] }
+        .map { row ->
+            // never index past a short row: a missing bam/bai would become null and only fail
+            // (or not) at the GBCMS stage
+            if (row.size() != 6 || row.any { it == null }) {
+                error "MULTISAMPLE_INPUT: row ${row[0]?.id} has ${row.size()} element(s) (${row.count { it == null }} null), expected 6 non-null [meta, maf, facets, hla, bam, bai]"
+            }
+            [row[0].patient, row]
+        }
         .groupTuple()
         .map { patient, rows ->
             def orders = rows.collect { it[0].order as int }
@@ -62,7 +69,7 @@ workflow MULTISAMPLE_INPUT {
     }
 
     tumors = ch_valid.flatMap { _patient, sorted, metas ->
-        sorted.indexed().collect { i, row -> [metas[i], row[1], row[2], row[3]] }
+        sorted.indexed().collect { i, row -> [metas[i], row[1], row[2], row[3], row[4], row[5]] }
     }
 
     patients = ch_valid.map { patient, _sorted, metas ->

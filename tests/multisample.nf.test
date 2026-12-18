@@ -132,9 +132,9 @@ nextflow_pipeline {
                         cells[ci] = 'chr' + cells[ci]
                         cells.join('\t')
                     }).join('\n') + '\n'
-                    f.text = "sample,maf,facets_hisens_cncf,hla_file,patient,order\n" +
-                             "tA1,${chr_maf.getCanonicalPath()},${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientA,1\n" +
-                             "tA2,${fx}/s2.maf,${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientA,2\n"
+                    f.text = "sample,maf,facets_hisens_cncf,hla_file,patient,order,bam,bai\n" +
+                             "tA1,${chr_maf.getCanonicalPath()},${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientA,1,${fx}/bams/s1.bam,${fx}/bams/s1.bam.bai\n" +
+                             "tA2,${fx}/s2.maf,${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientA,2,${fx}/bams/s2.bam,${fx}/bams/s2.bam.bai\n"
                     f.getCanonicalPath()
                 }
             }
@@ -180,9 +180,9 @@ nextflow_pipeline {
                 input = new File("${outputDir}/../samplesheet_stub_dedupe.csv").with { f ->
                     f.parentFile.mkdirs()
                     def fx = "${projectDir}/tests/fixtures/multisample"
-                    f.text = "sample,maf,facets_hisens_cncf,hla_file,patient,order\n" +
-                             "tA1,${fx}/s1.maf,${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientA,1\n" +
-                             "tA2,${fx}/s2.maf,${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientA,2\n"
+                    f.text = "sample,maf,facets_hisens_cncf,hla_file,patient,order,bam,bai\n" +
+                             "tA1,${fx}/s1.maf,${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientA,1,${fx}/bams/s1.bam,${fx}/bams/s1.bam.bai\n" +
+                             "tA2,${fx}/s2.maf,${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientA,2,${fx}/bams/s2.bam,${fx}/bams/s2.bam.bai\n"
                     f.getCanonicalPath()
                 }
             }

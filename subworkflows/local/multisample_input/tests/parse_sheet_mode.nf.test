@@ -1,0 +1,141 @@
+nextflow_workflow {
+
+    name "Test mode-aware samplesheet parsing (bam / bai columns)"
+    script "./parse_sheet.nf"
+    workflow "PARSE_SHEET_FOR_MODE"
+
+    tag "multisample_input"
+
+    // samplesheetChannel (subworkflows/local/utils_nfcore_neoqual-nf_pipeline) is the call
+    // PIPELINE_INITIALISATION makes: --multisample selects schema_input_multisample.json (bam and
+    // bai required, 6-element rows), otherwise schema_input.json (4-element rows, no BAMs).
+    // Sheets are written here with the FIXTURES token the wrapper resolves.
+
+    def sheet = { String name, List lines ->
+        def f = java.nio.file.Files.createTempDirectory('pss').resolve(name)
+        f.text = lines.join('\n') + '\n'
+        f.toString()
+    }
+    def head = 'sample,maf,facets_hisens_cncf,hla_file,patient,order'
+    def row  = { String id, int order -> "${id},FIXTURES/placeholder.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt,patientA,${order}" }
+
+    test("multisample_sheet_has_bam_and_bai") {
+
+        when {
+            params { multisample = true }
+            workflow {
+                """
+                input[0] = "${projectDir}/tests/fixtures/multisample/samplesheet_schema.csv"
+                """
+            }
+        }
+
+        then {
+            def rows = workflow.out.rows.sort { it[0].id }
+            assertAll(
+                { assert workflow.success },
+                { assert rows.size() == 2 },
+                { assert rows.every { it.size() == 6 } },
+                { assert rows[0][4].toString().endsWith('/bams/s1.bam') && rows[0][5].toString().endsWith('/bams/s1.bam.bai') },
+                { assert rows[1][4].toString().endsWith('/bams/s2.bam') && rows[1][5].toString().endsWith('/bams/s2.bam.bai') }
+            )
+        }
+    }
+
+    test("rejects_missing_bam_column") {
+
+        // the patient-level 6-column sheet of before G4: no bam, no bai
+        def f = sheet('six_cols.csv', [head, row('tA1', 1), row('tA2', 2)])
+
+        when {
+            params { multisample = true }
+            workflow {
+                """
+                input[0] = "${f}"
+                """
+            }
+        }
+
+        then {
+            def err = (workflow.stdout + workflow.stderr).join('\n') + workflow.errorReport
+            assertAll(
+                { assert workflow.failed },
+                { assert err.contains('Missing required field(s): bai, bam') }
+            )
+        }
+    }
+
+    test("rejects_bai_with_wrong_extension") {
+
+        // an existing file whose name is not *.bai / *.bam.bai (here: the BAM itself)
+        def f = sheet('bad_bai.csv', ["${head},bam,bai",
+                                      row('tA1', 1) + ',FIXTURES/bams/s1.bam,FIXTURES/bams/s1.bam',
+                                      row('tA2', 2) + ',FIXTURES/bams/s2.bam,FIXTURES/bams/s2.bam.bai'])
+
+        when {
+            params { multisample = true }
+            workflow {
+                """
+                input[0] = "${f}"
+                """
+            }
+        }
+
+        then {
+            def err = (workflow.stdout + workflow.stderr).join('\n') + workflow.errorReport
+            assertAll(
+                { assert workflow.failed },
+                { assert err.contains("Index of the bam column's BAM") }
+            )
+        }
+    }
+
+    test("rejects_missing_bai_file") {
+
+        def f = sheet('no_bai.csv', ["${head},bam,bai",
+                                     row('tA1', 1) + ',FIXTURES/bams/s1.bam,FIXTURES/bams/absent.bam.bai',
+                                     row('tA2', 2) + ',FIXTURES/bams/s2.bam,FIXTURES/bams/s2.bam.bai'])
+
+        when {
+            params { multisample = true }
+            workflow {
+                """
+                input[0] = "${f}"
+                """
+            }
+        }
+
+        then {
+            def err = (workflow.stdout + workflow.stderr).join('\n') + workflow.errorReport
+            assertAll(
+                { assert workflow.failed },
+                { assert err.contains('absent.bam.bai') }
+            )
+        }
+    }
+
+    test("single_sample_sheet_unchanged") {
+
+        // the sample-level 4-column sheet still validates, and rows stay 4 elements
+        def f = sheet('four_cols.csv', ['sample,maf,facets_hisens_cncf,hla_file',
+                                        'tA1,FIXTURES/placeholder.maf,FIXTURES/placeholder_cncf.txt,FIXTURES/placeholder_hla.txt'])
+
+        when {
+            params { multisample = false }
+            workflow {
+                """
+                input[0] = "${f}"
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.success },
+                { assert workflow.out.rows.size() == 1 },
+                { assert workflow.out.rows[0].size() == 4 },
+                { assert workflow.out.rows[0][0].id == 'tA1' }
+            )
+        }
+    }
+}
