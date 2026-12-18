@@ -219,6 +219,83 @@ nextflow_pipeline {
         }
     }
 
+    test("multisample_stub_per_patient_pairing") {
+
+        // Two patients whose BAMs share basenames (s1/s2 for patientA from the fixture dir,
+        // s1/s2/s3 for patientB from a copy in another dir). Each patient's GBCMS_MULTI must stage
+        // ITS OWN BAMs + indexes in rank order (checked on the staged symlinks' targets, since
+        // the names are identical), and its splitter / joint-input tasks must get its own
+        // per-patient and per-tumor files. A cross-patient pairing would pass every count check.
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                phylowgs_engine = 'python'
+                input = new File("${outputDir}/../samplesheet_stub_pairing.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    def fx = "${projectDir}/tests/fixtures/multisample"
+                    def bamsB = new File("${outputDir}/../bamsB")
+                    bamsB.mkdirs()
+                    ['s1', 's2', 's3'].each { s ->
+                        ["${s}.bam", "${s}.bam.bai"].each { n -> new File(bamsB, n).bytes = new File("${fx}/bams/${n}").bytes }
+                    }
+                    def b = bamsB.getCanonicalPath()
+                    f.text = "sample,maf,facets_hisens_cncf,hla_file,patient,order,bam,bai\n" +
+                             "tA1,${fx}/s1.maf,${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientA,1,${fx}/bams/s1.bam,${fx}/bams/s1.bam.bai\n" +
+                             "tA2,${fx}/s2.maf,${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientA,2,${fx}/bams/s2.bam,${fx}/bams/s2.bam.bai\n" +
+                             "tB1,${fx}/s1.maf,${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientB,1,${b}/s1.bam,${b}/s1.bam.bai\n" +
+                             "tB2,${fx}/s2.maf,${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientB,2,${b}/s2.bam,${b}/s2.bam.bai\n" +
+                             "tB3,${fx}/s3.maf,${fx}/placeholder_cncf.txt,${fx}/placeholder_hla.txt,patientB,3,${b}/s3.bam,${b}/s3.bam.bai\n"
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            def fxBams = new File("${projectDir}/tests/fixtures/multisample/bams").getCanonicalPath()
+            def bamsB  = new File("${outputDir}/../bamsB").getCanonicalPath()
+            def traceRows = new File("${metaDir}/trace.csv").readLines().with { ls ->
+                def h = ls[0].split('\t') as List
+                ls.drop(1).collect { l -> [h, l.split('\t') as List].transpose().collectEntries { k, v -> [(k): v] } }
+            }
+            // the work dir of the ONE task `<proc> (<patient>)`
+            def taskDir = { String proc, String patient ->
+                def rows = traceRows.findAll { it.name.endsWith(":${proc} (${patient})") }
+                assert rows.size() == 1 : "expected one ${proc} (${patient}) task, got ${rows*.name}"
+                def (a, h) = rows[0].hash.split('/')
+                new File("${workDir}/${a}").listFiles().find { it.name.startsWith(h) }
+            }
+            // staged files under <prefix><k>/, in k order: [name, canonical target]
+            def staged = { File d, String prefix ->
+                d.listFiles().findAll { it.isDirectory() && it.name ==~ /${prefix}\d+/ }.sort { it.name }
+                    .collectMany { sub -> sub.listFiles().sort { it.name }.collect { [it.name, it.getCanonicalPath()] } }
+            }
+            def rootLinks = { File d -> d.listFiles().findAll { java.nio.file.Files.isSymbolicLink(it.toPath()) }*.name.toSet() }
+            def bamsOf = { String dir, List stems -> stems.collectMany { s -> [["${s}.bam", "${dir}/${s}.bam"], ["${s}.bam.bai", "${dir}/${s}.bam.bai"]] }.collect { it*.toString() } }
+
+            def gA = taskDir('GBCMS_MULTI', 'patientA'), gB = taskDir('GBCMS_MULTI', 'patientB')
+            def sA = taskDir('MAF_SPLITGENOTYPED', 'patientA'), sB = taskDir('MAF_SPLITGENOTYPED', 'patientB')
+            def cA = taskDir('PHYLOWGS_CREATEINPUTMULTI', 'patientA'), cB = taskDir('PHYLOWGS_CREATEINPUTMULTI', 'patientB')
+            assertAll(
+                { assert workflow.success },
+                // GBCMS: each patient's own BAM + index per tumor, in rank order (same basenames,
+                // different files)
+                { assert staged(gA, 'bam') == bamsOf(fxBams, ['s1', 's2']) },
+                { assert staged(gB, 'bam') == bamsOf(bamsB, ['s1', 's2', 's3']) },
+                // the splitter: the patient's own GBCMS table and union MAF, its own tumors' MAFs
+                { assert rootLinks(sA) == ['patientA.genotyped.maf', 'patientA.union.maf'] as Set },
+                { assert rootLinks(sB) == ['patientB.genotyped.maf', 'patientB.union.maf'] as Set },
+                { assert staged(sA, 'called')*.getAt(0) == ['tA1.bare_chrom.maf', 'tA2.bare_chrom.maf'] },
+                { assert staged(sB, 'called')*.getAt(0) == ['tB1.bare_chrom.maf', 'tB2.bare_chrom.maf', 'tB3.bare_chrom.maf'] },
+                // the joint input: the patient's own genotyped per-sample MAFs, in rank order
+                { assert staged(cA, 'maf')*.getAt(0) == ['tA1.genotyped.maf', 'tA2.genotyped.maf'] },
+                { assert staged(cB, 'maf')*.getAt(0) == ['tB1.genotyped.maf', 'tB2.genotyped.maf', 'tB3.genotyped.maf'] }
+            )
+        }
+    }
+
     test("genotype_params_reach_modules") {
 
         // gbcms_max_zero_depth_frac -> MAF_SPLITGENOTYPED --max-zero-depth-frac and

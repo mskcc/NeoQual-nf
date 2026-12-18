@@ -13,9 +13,11 @@ nextflow_process {
     // (tests/fixtures/multisample/make_fixture.py). Expected numbers were obtained
     // by running create_phylowgs_inputs.py on the committed fixture:
     //   s1.maf 267 sites, s2.maf 243 sites, union 267 (all pass chrom/FILTER);
-    //   254 ssm rows survive the script's CN-region filter; 23 of those are absent from s2.
-    // (In the pipeline the inputs are MAF_SPLITGENOTYPED's genotyped MAFs, so no site is absent;
-    // here the script's own imputation still fires on the pooled fixture.)
+    //   254 ssm rows survive the script's CN-region filter.
+    // These MAFs are NOT genotyped (some s1 sites are missing from s2), so `two_samples` pins one
+    // value the container script fills in for a missing cell; that is a property of this fixture
+    // only. The module has no imputed-sites counter any more (Ruling 7), and in the pipeline its
+    // inputs are MAF_SPLITGENOTYPED's genotyped MAFs, where no cell is missing.
 
     test("two_samples") {
 
