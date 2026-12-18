@@ -597,3 +597,19 @@ def test_genotyped_mafs_as_called_source_match_original(tmp_path, view):
     orig, geno = _count_row(tmp_path / "orig"), _count_row(tmp_path / "geno")
     assert geno["n_variants_called_in_tumor"] == orig["n_variants_called_in_tumor"] == "24"
     assert geno["n_variants_private_to_tumor"] == orig["n_variants_private_to_tumor"] == "3"
+
+
+def test_genotyped_support_ignores_called_variants_on_non_canonical_contigs(tmp_path):
+    """The genotyped MAF holds canonical contigs only (the GBCMS site list drops chrM, GL*...), so a
+    called MT / GL variant must not raise 'called variant(s) not in the genotyped MAF'."""
+    called = ptc.called_ids(FIX / "t1.maf")["mutation_ids"]
+    union_ids = ptc.called_ids(FIX / "union.maf")["mutation_ids"]
+    alt = {m: 99 for m in called}
+    alt.update(dict(zip(sorted(T2_PRIVATE), [0, 1, 5])))
+    g = _genotyped_maf(tmp_path, "t1", alt=alt)
+    base = ptc.genotyped_support(str(g), "t1", called, union_ids, 1)
+    extra = called | {"MT_8993_T_G", "GL000220.1_100_A_C"}
+    assert ptc.genotyped_support(str(g), "t1", extra, union_ids, 1) == base == 2
+    # a CANONICAL called variant missing from the genotyped MAF still raises
+    with pytest.raises(ValueError, match="1 called variant"):
+        ptc.genotyped_support(str(g), "t1", called | {"1_5_A_C"}, union_ids, 1)

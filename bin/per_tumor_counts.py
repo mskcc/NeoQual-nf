@@ -54,6 +54,8 @@ import copy
 import json
 import sys
 
+from union_maf import CANONICAL, norm_chrom
+
 # generate_input.py only emits mutations of these types (1.6.1 lines 267-431).
 ALLOWED_VARIANT_TYPES = ("SNP", "DNP", "TNP", "DEL", "INS")
 REQUIRED_MAF_COLUMNS = ("Chromosome", "Start_Position", "Reference_Allele", "Tumor_Seq_Allele2",
@@ -181,8 +183,9 @@ def genotyped_support(genotyped_maf, tumor, called, union_ids, min_alt):
     """Union variants NOT called in `tumor` whose genotyped t_alt_count >= min_alt.
 
     Raises when the file is another tumor's (Tumor_Sample_Barcode), lacks t_alt_count, has a
-    count that is not a non-negative (ASCII) integer, repeats a variant, misses a called variant,
-    or holds a variant outside the union.
+    count that is not a non-negative (ASCII) integer, repeats a variant, misses a called variant
+    on a canonical contig (non-canonical ones are never genotyped), or holds a variant outside
+    the union.
     """
     rows = _read_maf(genotyped_maf)
     if "t_alt_count" not in rows[0] or "Tumor_Sample_Barcode" not in rows[0]:
@@ -204,7 +207,10 @@ def genotyped_support(genotyped_maf, tumor, called, union_ids, min_alt):
             raise ValueError(f"genotyped MAF {genotyped_maf}: duplicate variant {ids[0]} "
                              f"(data row {i})")
         alt[ids[0]] = int(v)
-    lost = called - alt.keys()
+    # the genotyped MAF holds canonical contigs only (the GBCMS site list drops chrM, GL*, ...),
+    # so a called variant on another contig is not expected there
+    called_canon = {m for m in called if norm_chrom(m.split("_", 1)[0]) in CANONICAL}
+    lost = called_canon - alt.keys()
     if lost:
         raise ValueError(f"genotyped MAF {genotyped_maf}: {len(lost)} called variant(s) "
                          f"not in the genotyped MAF, e.g. {sorted(lost)[:3]}")
