@@ -181,8 +181,8 @@ def genotyped_support(genotyped_maf, tumor, called, union_ids, min_alt):
     """Union variants NOT called in `tumor` whose genotyped t_alt_count >= min_alt.
 
     Raises when the file is another tumor's (Tumor_Sample_Barcode), lacks t_alt_count, has a
-    count that is not a non-negative integer, misses a called variant, or holds a variant
-    outside the union.
+    count that is not a non-negative (ASCII) integer, repeats a variant, misses a called variant,
+    or holds a variant outside the union.
     """
     rows = _read_maf(genotyped_maf)
     if "t_alt_count" not in rows[0] or "Tumor_Sample_Barcode" not in rows[0]:
@@ -197,9 +197,12 @@ def genotyped_support(genotyped_maf, tumor, called, union_ids, min_alt):
         if ids is None:
             continue
         v = r["t_alt_count"].strip()
-        if not v.isdigit():
+        if not (v.isascii() and v.isdigit()):
             raise ValueError(f"genotyped MAF {genotyped_maf} data row {i}: t_alt_count {v!r} "
                              "is not a non-negative integer")
+        if ids[0] in alt:
+            raise ValueError(f"genotyped MAF {genotyped_maf}: duplicate variant {ids[0]} "
+                             f"(data row {i})")
         alt[ids[0]] = int(v)
     lost = called - alt.keys()
     if lost:

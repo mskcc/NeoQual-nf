@@ -558,6 +558,21 @@ def test_genotyped_maf_bad_alt_count_raises(tmp_path, view):
     assert res.returncode != 0 and "t_alt_count" in res.stderr and "1.5" in res.stderr
 
 
+def test_genotyped_maf_non_ascii_digit_alt_count_raises(tmp_path, view):
+    first = sorted(T2_PRIVATE)[0]
+    g = _genotyped_maf(tmp_path, "t1", alt={first: "\u00b2"})
+    res = _run_cli_g(view, tmp_path / "v", ["--genotyped-maf", str(g), "--min-genotyped-alt", "1"])
+    assert res.returncode != 0 and "is not a non-negative integer" in res.stderr
+
+
+def test_genotyped_maf_duplicate_variant_raises(tmp_path, view):
+    g = _genotyped_maf(tmp_path, "t1")
+    lines = g.read_text().splitlines()
+    g.write_text("\n".join(lines + [lines[-1]]) + "\n")
+    res = _run_cli_g(view, tmp_path / "v", ["--genotyped-maf", str(g), "--min-genotyped-alt", "1"])
+    assert res.returncode != 0 and "duplicate variant" in res.stderr
+
+
 def test_genotyped_maf_missing_a_called_variant_raises(tmp_path, view):
     victim = sorted(ptc.called_ids(FIX / "t1.maf")["mutation_ids"])[0]
     g = _genotyped_maf(tmp_path, "t1")

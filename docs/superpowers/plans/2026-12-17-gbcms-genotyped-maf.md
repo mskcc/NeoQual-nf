@@ -337,6 +337,9 @@ channel map still emits 4 elements.
   `--min-genotyped-alt 0` (default) the cell is `NA`; with `n >= 1` it counts union variants not
   called in this tumor whose genotyped `t_alt_count >= n`, read from that tumor's
   `<id>.genotyped.maf` (new optional `--genotyped-maf` argument; absent ⇒ `NA`).
+  *(Deviation, accepted in the G6 review: `--min-genotyped-alt >= 1` without `--genotyped-maf` is a
+  parser error, not `NA`; an NA there would read as "computed, none". The module always passes the
+  file. `NA` remains only for `--min-genotyped-alt 0`.)*
 - Param `multisample_min_genotyped_alt` (integer, default 0).
 
 - [ ] **Step 1:** Tests: `test_called_column_honoured`, `test_called_column_false_excludes_variant`,
