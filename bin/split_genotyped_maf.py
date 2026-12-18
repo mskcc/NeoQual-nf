@@ -20,7 +20,14 @@ counted. Hard errors, each naming counts: a variant without exactly one row per 
 unexpected sample id, a variant in only one of the union / genotyped tables, a count that is not
 a non-negative integer, a Hugo_Symbol / Variant_Classification disagreement with the union row,
 a called variant absent from the union, and frac_zero_depth_cells > --max-zero-depth-frac.
-Zero-depth cells (t_ref + t_alt == 0) are kept as 0/0, never imputed (Ruling 8).
+
+Zero-depth cells (t_ref + t_alt == 0) are FLOORED to t_ref_count=1, t_alt_count=0 (a=1, d=1) in
+the per-sample MAFs (Ruling 15, superseding the zero-cell clause of Ruling 8): the vendored
+create_phylowgs_inputs.py asserts every total read count is > 0 (impute_missing_total_reads) and
+exits on a single d=0 cell. t_depth keeps GBCMS's t_total_count. Every metric, including the
+--max-zero-depth-frac gate and median_depth, is computed on the PRE-floor counts; the floored
+cells are counted per sample as n_zero_depth_floored. Only these PhyloWGS-bound MAFs are floored;
+the union annotation MAF is not touched.
 """
 import argparse
 import csv
@@ -40,7 +47,9 @@ ADDED = ["t_depth", "FILTER", "called"]
 METRIC_NAMES = ["sample_ids", "n_variants", "n_variants_noncanonical", "n_samples", "n_cells",
                 "n_zero_depth_cells", "frac_zero_depth_cells", "n_called_cells",
                 "n_genotyped_only_cells", "n_multiallelic_positions", "n_called", "median_depth",
-                "n_alt_support_ge1"]
+                "n_alt_support_ge1", "n_zero_depth_floored"]
+# Ruling 15: the (t_ref_count, t_alt_count) written for a cell with t_ref + t_alt == 0
+ZERO_DEPTH_FLOOR = (1, 0)
 _UINT = re.compile(r"^[0-9]+$")
 
 
@@ -159,15 +168,20 @@ def split(union_rows, genotyped, samples, called_by_sample):
     for k, u in index.items():
         for s in samples:
             c = genotyped[k][s]
+            ref, alt = c["t_ref_count"], c["t_alt_count"]
+            if ref + alt == 0:
+                ref, alt = ZERO_DEPTH_FLOOR
             per[s].append(dict(u, **{
-                "Chromosome": k[0], BARCODE: s, "t_ref_count": str(c["t_ref_count"]),
-                "t_alt_count": str(c["t_alt_count"]), "t_depth": str(c["t_total_count"]),
+                "Chromosome": k[0], BARCODE: s, "t_ref_count": str(ref),
+                "t_alt_count": str(alt), "t_depth": str(c["t_total_count"]),
                 "FILTER": "", "called": "TRUE" if k in called_by_sample[s] else "FALSE"}))
-    return per, _metrics(index, per, samples, n_noncanon)
+    return per, _metrics(index, genotyped, per, samples, n_noncanon)
 
 
-def _metrics(index, per, samples, n_noncanon):
-    depth = {s: [int(r["t_ref_count"]) + int(r["t_alt_count"]) for r in per[s]] for s in samples}
+def _metrics(index, genotyped, per, samples, n_noncanon):
+    # pre-floor depth (t_ref + t_alt, PhyloWGS's d) straight from the GBCMS cells, in union order
+    depth = {s: [genotyped[k][s]["t_ref_count"] + genotyped[k][s]["t_alt_count"] for k in index]
+             for s in samples}
     n_cells = len(index) * len(samples)
     n_zero = sum(d == 0 for s in samples for d in depth[s])
     n_called = [sum(r["called"] == "TRUE" for r in per[s]) for s in samples]
@@ -189,6 +203,7 @@ def _metrics(index, per, samples, n_noncanon):
         "n_called": n_called,
         "median_depth": [int(m) if m == int(m) else m for m in med],
         "n_alt_support_ge1": [sum(int(r["t_alt_count"]) >= 1 for r in per[s]) for s in samples],
+        "n_zero_depth_floored": [sum(d == 0 for d in depth[s]) for s in samples],
     }
 
 

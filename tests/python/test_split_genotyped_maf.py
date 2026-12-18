@@ -264,12 +264,46 @@ def test_called_map_must_cover_samples(tmp_path):
         sg.split(urs, sg.read_genotyped(g), SAMPLES, called)
 
 
-def test_zero_depth_cells_counted_not_imputed(tmp_path):
-    per, m = run_split(tmp_path, cells={(1, "tB"): (0, 0, 0)})
+def test_zero_depth_cell_floored_to_one_ref_read(tmp_path):
+    # Ruling 15: create_phylowgs_inputs.py exits on any d == 0 cell, so a zero-depth cell is
+    # written as a=1, d=1 (t_ref 1, t_alt 0); t_depth keeps GBCMS's DP (here 2: other alleles).
+    per, m = run_split(tmp_path, cells={(1, "tB"): (0, 0, 2)})
     r = per["tB"][1]
-    assert (r["t_ref_count"], r["t_alt_count"], r["t_depth"]) == ("0", "0", "0")
+    assert (r["t_ref_count"], r["t_alt_count"], r["t_depth"]) == ("1", "0", "2")
+    assert r["called"] == "TRUE"            # still marks whether tB called it
+    # no other cell is touched
+    for s in SAMPLES:
+        for vi, row in enumerate(per[s]):
+            if (s, vi) != ("tB", 1):
+                ref, alt, _ = counts(vi, SAMPLES.index(s))
+                assert (row["t_ref_count"], row["t_alt_count"]) == (str(ref), str(alt))
+    # metrics are PRE-floor: the cell counts as zero-depth, and is counted as floored per sample
     assert m["n_zero_depth_cells"] == 1
     assert m["frac_zero_depth_cells"] == pytest.approx(1 / 15)
+    assert m["n_zero_depth_floored"] == [0, 1, 0]
+    assert m["n_alt_support_ge1"][1] == sum(counts(vi, 1)[1] >= 1 for vi in range(len(VARIANTS))
+                                            if vi != 1)
+
+
+def test_no_zero_depth_cell_reaches_output(tmp_path):
+    # every PhyloWGS-bound cell has d = t_ref + t_alt >= 1, whatever GBCMS wrote
+    cells = {(0, "tA"): (0, 0, 0), (2, "tC"): (0, 0, 0), (4, "tA"): (0, 0, 0)}
+    res, out = run_cli(tmp_path, extra=["--max-zero-depth-frac", "1"], cells=cells)
+    assert res.returncode == 0, res.stderr
+    for s in SAMPLES:
+        _, rows = read_tsv(out / f"{s}.genotyped.maf")
+        assert all(int(r["t_ref_count"]) + int(r["t_alt_count"]) >= 1 for r in rows)
+    m = metrics(out / "pat.genotype_metrics.tsv")
+    assert m["n_zero_depth_floored"] == "2,0,1"
+    assert m["n_zero_depth_cells"] == "3"
+
+
+def test_zero_depth_gate_uses_pre_floor_fraction(tmp_path):
+    # 2 zero-depth cells of 15 (0.133): the floor must not hide them from the gate
+    res, _ = run_cli(tmp_path, extra=["--max-zero-depth-frac", "0.1"],
+                     cells={(1, "tB"): (0, 0, 0), (3, "tC"): (0, 0, 0)})
+    assert res.returncode != 0
+    assert "2 of 15 cells" in res.stderr
 
 
 def test_zero_depth_over_threshold_fails(tmp_path):
@@ -312,7 +346,8 @@ def test_metrics_has_every_documented_column(tmp_path):
     assert names == sg.METRIC_NAMES
     for doc in ["n_variants", "n_samples", "n_cells", "n_zero_depth_cells",
                 "frac_zero_depth_cells", "n_called_cells", "n_genotyped_only_cells",
-                "n_multiallelic_positions", "n_called", "median_depth", "n_alt_support_ge1"]:
+                "n_multiallelic_positions", "n_called", "median_depth", "n_alt_support_ge1",
+                "n_zero_depth_floored"]:
         assert doc in names
     m = metrics(out / "pat.genotype_metrics.tsv")
     assert m["sample_ids"] == "tA,tB,tC"

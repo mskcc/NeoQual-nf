@@ -12,7 +12,9 @@ description: >
   only one of the two tables, a repeated (variant, sample) row, a count that is not a non-negative
   integer, a Hugo_Symbol / Variant_Classification disagreement with the union row, a called
   variant absent from the union, or frac_zero_depth_cells above --max-zero-depth-frac (default
-  0.05; the metrics are still written). Zero-depth cells stay 0/0 (never imputed). Fails before
+  0.05, on the pre-floor counts; the metrics are still written). A zero-depth cell (t_ref + t_alt
+  == 0) is written as t_ref_count 1, t_alt_count 0 (Ruling 15: create_phylowgs_inputs.py exits on
+  any d == 0 cell) and counted per sample as n_zero_depth_floored. Fails before
   running when sample_ids and called_mafs differ in length or an id repeats, is empty, or holds
   '=', '/' or whitespace.
 keywords:
@@ -71,7 +73,8 @@ output:
             n_variants_noncanonical, n_samples, n_cells, n_zero_depth_cells,
             frac_zero_depth_cells, n_called_cells, n_genotyped_only_cells,
             n_multiallelic_positions, then per sample (comma-joined in sample_ids order) n_called,
-            median_depth (of t_ref + t_alt, PhyloWGS's d), n_alt_support_ge1.
+            median_depth (of t_ref + t_alt, PhyloWGS's d, pre-floor), n_alt_support_ge1,
+            n_zero_depth_floored (cells written as t_ref 1 / t_alt 0; Ruling 15).
           pattern: "*.genotype_metrics.tsv"
   - versions:
       - versions.yml:

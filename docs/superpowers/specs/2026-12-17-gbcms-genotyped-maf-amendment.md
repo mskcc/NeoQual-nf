@@ -218,6 +218,9 @@ Metrics: `n_variants`, `n_samples`, `n_cells`, `n_zero_depth_cells`, `frac_zero_
 
 ### Ruling 7 — What goes away in `CREATEINPUTMULTI`, and why the old counter had to go anyway
 
+> **CORRECTED (2026-12-18):** reason 2 below is wrong; see "Correction to Rulings 7 and 14" after
+> Ruling 15. The removal stands on reason 1.
+
 `PHYLOWGS_CREATEINPUTMULTI` keeps its interface (`[pmeta, sample_ids, mafs, cnvs]` → `cnv_data.txt`,
 `ssm_data.txt`, `sample_order.tsv`) and its container, script and (absent) `ext.args`. Removed:
 the whole awk/`sort`/`comm` imputed-sites block, the `imputed` output, `PHYLOWGS_JOINT.out.imputed`
@@ -255,6 +258,10 @@ Verified by reading the vendored script (`MafParser._parse_maf` / `_filter`, `pa
 
 So the requirements on GBCMS counts are exactly: non-negative integers, `FILTER` not `TRUE`, a bare
 canonical contig, and a sensible `d`.
+
+> **SUPERSEDED (2026-12-18) by Ruling 15:** the next paragraph is wrong. A single `d = 0` cell makes
+> `create_phylowgs_inputs.py` exit (an assert in `impute_missing_total_reads`), so zero-depth cells
+> are floored to `a = 1, d = 1` by the splitter.
 
 **Zero-depth cells are kept as `a = 0, d = 0`, not imputed.** A site with no coverage in one tumor
 is genuinely uninformative there, and `d = 0` is the honest encoding of that; the old imputation
@@ -395,6 +402,9 @@ plain text. Also `gbcms_max_zero_depth_frac` (default 0.05) and `multisample_min
 
 ### Ruling 14 — Multi-allelic positions stay a counted, known defect
 
+> **CORRECTED (2026-12-18):** on the MAF path the parser keys on `chrom_pos_ref_alt`, not
+> `(CHROM, POS)`; see "Correction to Rulings 7 and 14" after Ruling 15.
+
 `create_phylowgs_inputs.py` keys variants on `(CHROM, POS)` only (`VariantId(..., ID=None)`), so two
 union rows at one position with different alternate alleles collapse into **one** ssm, with the
 later row's counts winning per sample. This is pre-existing and also affects the single-sample
@@ -403,6 +413,43 @@ now holds the same rows in the same order, the collapse is at least identical ac
 (previously each tumor's own MAF could resolve it differently). `n_multiallelic_positions` is
 counted in both `union_metrics.tsv` and `genotype_metrics.tsv` and logged per patient. Reported to
 John as a separate pre-existing defect (open question 5).
+
+### Ruling 15 — Zero-depth cells are floored to `a = 1, d = 1` (2026-12-18, supersedes Ruling 8's zero-cell clause)
+
+Verified (task G5) by running `create_phylowgs_inputs.py` from `phylowgs:v1.5.2-msk` (docker,
+amd64 emulation) on fixture `s1.maf` plus a copy of it with one row's counts set to `0/0`: exit 1,
+`AssertionError` at line 1379, `impute_missing_total_reads`:
+`assert np.sum(total_reads <= 0) == np.sum(np.isnan(total_reads)) == 0`. The function runs on
+every call, so the parser rejects any `d = 0` cell before the sampler is reached. The same input
+with that cell set to `1/0` exits 0, and the ssm row carries `a = 1`, `d = 1` for that sample.
+
+Therefore `split_genotyped_maf.py` writes a cell with `t_ref + t_alt == 0` as `t_ref_count = 1`,
+`t_alt_count = 0` in the per-sample (PhyloWGS-bound) MAFs only. The rest of the cell is handled
+as follows:
+- `t_depth` keeps GBCMS's DP.
+- The union annotation MAF is untouched.
+- Every metric uses the pre-floor counts, including `n_zero_depth_cells`,
+  `frac_zero_depth_cells`, the `--max-zero-depth-frac` gate and `median_depth`.
+- The floored cells are counted per sample as `n_zero_depth_floored`, the last row of
+  `genotype_metrics.tsv`.
+
+The bias is tiny: one reference read against the tens to hundreds at an informative site, and it
+points toward "absent", which is what a site with no coverage reads as anyway. `called` still
+records whether the tumor itself called the variant.
+
+### Correction to Rulings 7 and 14 (2026-12-18, task G5)
+
+On the MAF path, `ssm_data.txt`'s `gene` column is `chrom_pos_ref_alt` with `-` written as `I`/`D`
+(for example `1_8425918_C_T`), not `chrom_pos`. The reason is that `MafVariant.__init__` sets
+`self.ID = generate_id()`, so the `ID` branch of `parse_variants` / `format_variants` is live.
+This has two consequences:
+- **Ruling 7's second reason is wrong.** The removed `comm -12` counter did match; the old module
+  test asserted 23 imputed sites. The removal still stands on reason 1: with genotyped inputs no
+  cell is missing, so the count is identically zero.
+- **Ruling 14's premise ("keyed on `(CHROM, POS)` only") does not hold for MAF input.** Two
+  alternate alleles at one position have distinct ids. This has not been re-checked end to end
+  (whether the sampler or `write_results` treats them as separate ssms). Flagged for John
+  (open question 5).
 
 ## 4. Flow after this amendment (patient-level mode)
 

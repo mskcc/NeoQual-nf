@@ -110,7 +110,8 @@ nextflow_process {
             def met = path(process.out.metrics[0][1]).readLines().drop(1).collectEntries { def f = it.split('\t', -1); [(f[0]): f[1]] }
             def names = ['sample_ids', 'n_variants', 'n_variants_noncanonical', 'n_samples', 'n_cells',
                          'n_zero_depth_cells', 'frac_zero_depth_cells', 'n_called_cells', 'n_genotyped_only_cells',
-                         'n_multiallelic_positions', 'n_called', 'median_depth', 'n_alt_support_ge1']
+                         'n_multiallelic_positions', 'n_called', 'median_depth', 'n_alt_support_ge1',
+                         'n_zero_depth_floored']
             def expCounts = { int vi, int si -> def r = 10 + vi + si; def a = (vi + 2 * si) % 4; [ "${r}", "${a}", "${r + a}" ]*.toString() }
 
             assertAll(
@@ -141,7 +142,71 @@ nextflow_process {
                 { assert met['n_variants'] == "${keys.size()}".toString() },
                 { assert met['n_samples'] == '3' && met['n_cells'] == "${3 * keys.size()}".toString() },
                 { assert met['n_zero_depth_cells'] == '0' },
+                { assert met['n_zero_depth_floored'] == '0,0,0' },
                 { assert met['n_called'] == ids.collect { calledBy[it].size() }.join(',') }
+            )
+        }
+    }
+
+    // Ruling 15: the designed zero-coverage cell (s2 at 1:600, 0/0 in gbcms_expected_counts.tsv)
+    // reaches the PhyloWGS-bound MAF as t_ref 1 / t_alt 0 (create_phylowgs_inputs.py exits on any
+    // d == 0 cell), while the metrics count it pre-floor. 1 of 18 cells is 0.056 > the default
+    // 0.05 gate, so the gate is loosened here (and the fixture itself fails the default gate).
+    test("zero_depth_cell_floored") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def sids = ['s1', 's2', 's3']
+        def bams = sids.collect { stageBam(fx, it) }
+        def bin  = fakeBin(fx)
+
+        setup {
+            run("GBCMS_MULTI") {
+                script "../../../gbcms/multibam/main.nf"
+                process {
+                    """
+                    input[0] = [ [ id:'pat' ], [ ${sids.collect(q).join(', ')} ],
+                        [ ${bams.collect { "file('${it[0]}')" }.join(', ')} ],
+                        [ ${bams.collect { "file('${it[1]}')" }.join(', ')} ],
+                        file('${fx}/gbcms_sites.maf', checkIfExists: true) ]
+                    input[1] = file('${fx}/ref.fa', checkIfExists: true)
+                    input[2] = file('${fx}/ref.fa.fai', checkIfExists: true)
+                    """
+                }
+            }
+        }
+
+        when {
+            params {
+                fake_gbcms_bin       = bin
+                fake_gbcms_args      = "--counts ${fx}/gbcms_expected_counts.tsv"
+                split_genotyped_args = '--max-zero-depth-frac 0.1'
+            }
+            process {
+                """
+                input[0] = GBCMS_MULTI.out.maf.map { pm, gt ->
+                    [ pm, [ ${sids.collect(q).join(', ')} ], gt, file('${fx}/gbcms_sites.maf'),
+                      [ file('${fx}/gbcms_sites.maf'), file('${fx}/gbcms_sites.maf'), file('${fx}/gbcms_sites.maf') ] ] }
+                """
+            }
+        }
+
+        then {
+            def got = process.out.mafs[0][1].collect { load(it.toString()) }
+            def met = path(process.out.metrics[0][1]).readLines().drop(1).collectEntries { def f = it.split('\t', -1); [(f[0]): f[1]] }
+            def cell = { int si, String pos, String alt -> got[si].find { it['Start_Position'] == pos && it['Tumor_Seq_Allele2'] == alt } }
+            assertAll(
+                { assert process.success },
+                // the 0/0 cell is floored to 1/0; t_depth keeps GBCMS's DP (0)
+                { assert [cell(1, '600', 'C')['t_ref_count'], cell(1, '600', 'C')['t_alt_count'], cell(1, '600', 'C')['t_depth']] == ['1', '0', '0'] },
+                // the same site in the other tumors is untouched (designed 8/2 and 7/3)
+                { assert [cell(0, '600', 'C')['t_ref_count'], cell(0, '600', 'C')['t_alt_count']] == ['8', '2'] },
+                { assert [cell(2, '600', 'C')['t_ref_count'], cell(2, '600', 'C')['t_alt_count']] == ['7', '3'] },
+                // no PhyloWGS-bound cell has d == 0
+                { assert got.every { rows -> rows.every { (it['t_ref_count'] as int) + (it['t_alt_count'] as int) >= 1 } } },
+                // metrics are pre-floor
+                { assert met['n_zero_depth_cells'] == '1' },
+                { assert met['n_zero_depth_floored'] == '0,1,0' },
+                { assert met['n_cells'] == '18' }
             )
         }
     }
