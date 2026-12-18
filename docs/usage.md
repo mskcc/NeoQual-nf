@@ -26,7 +26,7 @@ An [example samplesheet](../assets/samplesheet.csv) has been provided with the p
 
 ## Multisample (patient-level) mode
 
-With `--multisample true` each patient is analysed jointly: a union MAF of the variants called in any of the patient's tumors, every union site genotyped in every one of the patient's BAMs with GetBaseCountsMultiSample, one joint PhyloWGS fit over all tumors, and per-tumor neoantigen tables. `sample` ids must be unique across the whole sheet. The samplesheet gains four columns:
+With `--multisample true` each patient is analysed jointly: a union MAF of the variants called in any of the patient's tumors, every union site genotyped in every one of the patient's BAMs with GetBaseCountsMultiSample, one joint PhyloWGS fit over all tumors, and per-tumor neoantigen tables. `sample` ids must be unique across the whole sheet. In this mode `sample` and `patient` may hold only letters, digits, `.`, `_` and `-`, and must start with a letter or digit. The samplesheet gains four columns:
 
 | Column    | Description                                                                                   |
 | --------- | --------------------------------------------------------------------------------------------- |

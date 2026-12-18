@@ -1,3 +1,8 @@
+// One single-quoted shell word (defence in depth: ids are also restricted by the samplesheet schema).
+def viewmetricsShellQuote(s) {
+    return "'" + s.toString().replace("'", "'\\''") + "'"
+}
+
 process NEOEDIT_VIEWMETRICS {
     tag "$meta.id"
     label 'process_single'
@@ -24,7 +29,7 @@ process NEOEDIT_VIEWMETRICS {
     view_ssm_metrics.py \\
         --summ ${summ} \\
         --input ${view_input} \\
-        --out ${meta.id}.ssm_metrics.tsv \\
+        --out ${viewmetricsShellQuote("${meta.id}.ssm_metrics.tsv")} \\
         ${args}
 
     cat <<-END_VERSIONS > versions.yml

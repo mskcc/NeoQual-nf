@@ -757,6 +757,62 @@ nextflow_pipeline {
         }
     }
 
+    test("sample_id_starting_with_dash_rejected") {
+
+        // fix wave 4 m1: ids are [A-Za-z0-9][A-Za-z0-9._-]* (an id like '-x' would reach argparse as an option)
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                input = new File("${outputDir}/../samplesheet_stub_sample_id_starting_with_dash_rejected.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                        .replaceFirst(/(?m)^tA1,/, '-x,')
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('Sample name must be provided, start with a letter or digit') } }
+            )
+        }
+    }
+
+    test("patient_id_with_space_rejected") {
+
+        // fix wave 4 m1: a patient id with a space is rejected by the schema
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                input = new File("${outputDir}/../samplesheet_stub_patient_id_with_space_rejected.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                        .replace(',patientB,', ',a b,')
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('Patient name must be provided, start with a letter or digit') } }
+            )
+        }
+    }
+
     test("single_sample_unchanged") {
 
         // Guard for the default (single-sample) path: with multisample = false the

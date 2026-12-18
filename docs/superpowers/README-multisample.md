@@ -184,7 +184,7 @@ Per-tumor rows (schema `assets/schema_input_multisample.json`): the sample-level
 
 | Column | Meaning |
 |---|---|
-| `patient` | patient key shared by all of the patient's tumors |
+| `patient` | patient key shared by all of the patient's tumors. Like `sample`, it must match `^[A-Za-z0-9][A-Za-z0-9._-]*$` (letters, digits, `.`, `_`, `-`; not starting with `.`, `_` or `-`): ids reach file names and command lines |
 | `order` | integer; 1 = primary, 2.. = later in time; unique per patient |
 | `bam` | the tumor's BAM (`*.bam`, must exist); GBCMS genotypes the patient's union sites in it |
 | `bai` | its index (`*.bai` or `*.bam.bai`, must exist), **named for its own BAM**: `<bam>.bai` or `<bam stem>.bai` (GBCMS looks for `X.bai`, then `X.bam.bai`) |

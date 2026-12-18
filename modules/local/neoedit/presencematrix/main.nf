@@ -1,3 +1,8 @@
+// One single-quoted shell word (defence in depth: ids are also restricted by the samplesheet schema).
+def presenceShellQuote(s) {
+    return "'" + s.toString().replace("'", "'\\''") + "'"
+}
+
 process NEOEDIT_PRESENCEMATRIX {
     tag "$pmeta.id"
     label 'process_single'
@@ -30,12 +35,12 @@ process NEOEDIT_PRESENCEMATRIX {
     if (maf_list.size() != id_list.size()) {
         error "NEOEDIT_PRESENCEMATRIX (${pmeta.id}): tumor_ids=${id_list.size()} tumor_mafs=${maf_list.size()} differ in length"
     }
-    def maf_specs = [id_list, maf_list].transpose().collect { t, m -> "${t}=${m}" }.join(' ')
+    def maf_specs = [id_list, maf_list].transpose().collect { t, m -> presenceShellQuote("${t}=${m}") }.join(' ')
     """
     presence_matrix.py \\
         --neoantigens-tsv ${neoantigens_tsv} \\
         --all-tumors-mafs ${maf_specs} \\
-        --out ${prefix}.neoantigen_presence.tsv \\
+        --out ${presenceShellQuote("${prefix}.neoantigen_presence.tsv")} \\
         ${args}
 
     cat <<-END_VERSIONS > versions.yml

@@ -369,6 +369,14 @@ tumor with no BAM or no usable index **fails the sheet build** with counts (`no_
 `whitespace`) instead of dropping rows; `--no-check-bams` skips the filesystem checks off-cluster.
 Not yet run against the real BAM directory.
 
+*(Fix wave 4, re-review m1: in `assets/schema_input_multisample.json` both `sample` and `patient` must
+match `^[A-Za-z0-9][A-Za-z0-9._-]*$` (was `^\S+$`). Ids reach file names and command lines; an id
+starting with `-` would reach argparse as an option. Every committed fixture sheet conforms. The
+sample-level `assets/schema_input.json` is unchanged. Command lines still single-quote ids as
+defence in depth, now also in `NEOEDIT_PRESENCEMATRIX`, `NEOEDIT_VIEWMETRICS` and
+`NEOEDIT_PERTUMORCOUNTS --genotyped-maf`. Tests: `sample_id_starting_with_dash_rejected`,
+`patient_id_with_space_rejected`.)*
+
 ### Ruling 12 — Resources: one GBCMS job per patient
 
 `label 'process_medium'` plus, in `conf/modules.config`:

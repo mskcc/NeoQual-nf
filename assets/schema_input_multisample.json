@@ -12,8 +12,8 @@
         "properties": {
             "sample": {
                 "type": "string",
-                "pattern": "^\\S+$",
-                "errorMessage": "Sample name must be provided and cannot contain spaces",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                "errorMessage": "Sample name must be provided, start with a letter or digit and contain only letters, digits, '.', '_' and '-'",
                 "meta": [
                     "id"
                 ]
@@ -55,8 +55,8 @@
             },
             "patient": {
                 "type": "string",
-                "pattern": "^\\S+$",
-                "errorMessage": "Patient name must be provided and cannot contain spaces",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                "errorMessage": "Patient name must be provided, start with a letter or digit and contain only letters, digits, '.', '_' and '-'",
                 "meta": [
                     "patient"
                 ]

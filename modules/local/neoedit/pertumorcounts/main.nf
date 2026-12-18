@@ -78,7 +78,7 @@ process NEOEDIT_PERTUMORCOUNTS {
         --input-json ${view_input} \\
         --annotated-json ${annotated_json} \\
         --out-prefix ${pertumorShellQuote(prefix)} \\
-        --genotyped-maf ${own_genotyped} \\
+        --genotyped-maf ${pertumorShellQuote(own_genotyped)} \\
         ${args}
 
     cat <<-END_VERSIONS > versions.yml
