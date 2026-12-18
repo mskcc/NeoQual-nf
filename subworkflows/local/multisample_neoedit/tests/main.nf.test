@@ -720,6 +720,7 @@ nextflow_workflow {
                 { assert summary[1].startsWith('patA\tunion_maf\tPATIENT_UNION_MAF failed (annotation conflict across tumors') },
                 { assert summary[1].contains(".command.err") && summary[1].contains("'Error is ignored' line for PATIENT_UNION_MAF (patA)") },
                 { assert file("${params.outdir}/patA/union_FAILED.tsv").readLines() == summary },
+                { assert !(workflow.stdout + workflow.stderr).any { it.contains('PATIENT_UNION_MAF failed for EVERY patient') } },
                 // patA's only outputs: the HLA marker/metrics and the report
                 { assert published.findAll { it.startsWith('patA/') }.toSet() == ['patA/union_FAILED.tsv', 'patA/hla/patA.hla_check.txt',
                                                                                    'patA/hla/patA.hla_check_metrics.tsv'] as Set },
@@ -910,7 +911,9 @@ nextflow_workflow {
                 { assert summary.size() == 3 },
                 { assert summary.drop(1).collect { it.split('\t')[0..1] } == [['patA', 'union_maf'], ['patB', 'union_maf']] },
                 { assert names.findAll { it =~ /GBCMS_MULTI|MAF_SPLITGENOTYPED|GENERATEMUTFASTA|PHYLOWGS_JOINT/ }.isEmpty() },
-                { assert names.count { it.contains('MULTISAMPLE_FAILED_PATIENTS') } == 1 }
+                { assert names.count { it.contains('MULTISAMPLE_FAILED_PATIENTS') } == 1 },
+                // run-wide hint (fix wave 4 m3)
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('PATIENT_UNION_MAF failed for EVERY patient (2)') } }
             )
         }
     }

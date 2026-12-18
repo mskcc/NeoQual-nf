@@ -545,6 +545,15 @@ workflow MULTISAMPLE_NEOEDIT {
         .mix(NEOEDIT_PERTUMORCOUNTS.out.counts.map { vmeta, _tsv -> ['counts', vmeta.patient, vmeta.id] })
         .collect(flat: false)
         .flatMap { recs -> perTumorCountsFailures(recs) }
+    // Every patient handed to the union failed there: most likely a run-wide cause (reference build)
+    ch_patient_mafs.map { pmeta, _ids, _mafs -> ['in', pmeta.id] }
+        .mix(ch_union_ok_ids.map { patient -> ['out', patient] })
+        .collect(flat: false)
+        .subscribe { recs ->
+            if (allFailedAtUnion(recs)) {
+                log.error "multisample: PATIENT_UNION_MAF failed for EVERY patient (${taggedIds(recs, 'in').size()}): likely a run-wide cause -- check that params.gbcms_fasta / gbcms_fasta_fai are the genome build the MAFs were called on (positions past contig ends, reference-allele mismatches), and the MAF annotation source"
+            }
+        }
     ch_union_failed.mix(ch_pertumor_failed).subscribe { patient, check, reason ->
         log.warn "multisample: ${patient}: ${check} FAILED, patient dropped (other patients continue): ${reason}"
     }
@@ -745,6 +754,12 @@ def unionFailures(List recs) {
 // (['gbcms', p]): the run-wide-cause hint.
 def allGenotypingFailedAtGbcms(List recs) {
     return !taggedIds(recs, 'in').isEmpty() && taggedIds(recs, 'gbcms').isEmpty()
+}
+
+// True when at least one patient entered PATIENT_UNION_MAF (['in', p]) and none left union
+// outputs (['out', p]): the run-wide-cause hint (fix wave 4).
+def allFailedAtUnion(List recs) {
+    return !taggedIds(recs, 'in').isEmpty() && taggedIds(recs, 'out').isEmpty()
 }
 
 // The patient keys (as String) of the records tagged `tag`.

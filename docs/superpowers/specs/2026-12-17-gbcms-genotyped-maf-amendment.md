@@ -591,6 +591,10 @@ table. Now each fails **that patient only**:
 - Both join `failedPatientsTable` and `ch_terminal_done`, so `MULTISAMPLE_FAILED_PATIENTS` exits
   non-zero after every other patient finished, also when every patient fails (an empty downstream
   is fine: every `collect` feeding the gate is guarded).
+- *(Fix wave 4, re-review m3.)* When every patient handed to the union failed there,
+  `allFailedAtUnion()` triggers one `log.error` naming the likely run-wide cause (gbcms_fasta /
+  `.fai` build vs the MAFs, annotation source), as `allGenotypingFailedAtGbcms` does for GBCMS.
+  Asserted present in `all_patients_fail_union`, absent in `union_fails_only_that_patient`.
 - Still run-level: the Groovy list-length/tumor-id checks in both modules' script blocks
   (Nextflow terminates the run on those whatever the errorStrategy says), and the startup checks of
   Ruling 21. Sample-level mode is untouched (selectors anchored on `MULTISAMPLE_NEOEDIT:`).

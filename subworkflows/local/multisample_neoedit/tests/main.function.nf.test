@@ -570,4 +570,45 @@ nextflow_function {
             )
         }
     }
+
+    // allFailedAtUnion (fix wave 4 m3)
+    test("run-wide union hint: every patient that entered failed") {
+
+        function "allFailedAtUnion"
+
+        when {
+            function {
+                """
+                input[0] = [['in', 'patA'], ['in', 'patB']]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result == true }
+            )
+        }
+    }
+
+    test("run-wide union hint: not when any patient has union outputs, nor with no patient") {
+
+        function "allFailedAtUnion"
+
+        when {
+            function {
+                """
+                input[0] = [['in', 'patA'], ['in', 'patB'], ['out', 'patB']]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result == false }
+            )
+        }
+    }
 }
