@@ -65,6 +65,15 @@ input:
         type: file
         description: the SAME view's *_annotated.json from NEOANTIGEN_EDITING
         pattern: "*_annotated.json"
+    - genotyped_mafs:
+        type: file
+        description: >
+          MAF_SPLITGENOTYPED's <id>.genotyped.maf per tumor, parallel to tumor_ids (staged as
+          genotyped<k>/). Only this tumor's is used (its name must be <tumor>.genotyped.maf, else
+          the task fails), for n_variants_genotyped_support with ext.args --min-genotyped-alt N
+          (N = 0 writes NA). `called` never comes from it; a MAF with a `called` column handed in
+          as tumor_mafs is read through that column (TRUE/FALSE, anything else fails).
+        pattern: "*.genotyped.maf"
 output:
   - neoantigens:
       - meta:
@@ -110,7 +119,9 @@ output:
             n_neoantigens_union, n_neoantigens_called_in_tumor,
             n_neoantigens_eligible_called_in_tumor (is_eligible_fitness, i.e. compute_fitness's
             Kd <= kd_cutoff_fitness), n_mut_with_neoantigen_called_in_tumor, n_mutations_removed,
-            n_neoantigens_removed. The stub writes NA and a STUB_ view.
+            n_neoantigens_removed, n_variants_genotyped_support (union variants not called in this
+            tumor with genotyped t_alt_count >= --min-genotyped-alt; NA when that is 0,
+            descriptive only). The stub writes NA and a STUB_ view.
           pattern: "*.per_tumor_counts.tsv"
   - clone_counts:
       - meta:

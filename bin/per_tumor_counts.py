@@ -36,6 +36,14 @@ Two id spellings, both built per tumor and each matched against its own field (1
                   | DEL {chrom}_{start}_{ref}_D
   neoantigen_keys the same, except DEL {chrom}_{start-1}_{ref}_D   (1.6.1)
 
+Genotyped MAFs (amendment 2026-12-17, Rulings 5-6). A per-sample `<id>.genotyped.maf` holds EVERY
+union variant, so membership would make `called` trivially TRUE. When a MAF has a `called` column
+it is honoured instead: TRUE rows are called, FALSE rows are not, anything else raises (never a
+default). `n_variants_genotyped_support` (last count column) is descriptive only: with
+`--min-genotyped-alt N >= 1` and that tumor's `--genotyped-maf`, the union variants this tumor did
+NOT call whose genotyped t_alt_count >= N; with N = 0 (default) it is `NA` (not computed, never 0).
+It never feeds any other count.
+
 It RAISES, never reports a plausible 0, on: a header-only MAF, a tumor key absent from the
 supplied MAFs, a neoantigen whose mutation id is in no tumor's MAF (naming the 1.6.1/1.6.2 DEL
 spelling when that is the cause), a TSV that is not the annotated JSON's view, and duplicate ids.
@@ -61,7 +69,9 @@ COUNT_COLUMNS = [
     "n_variants_private_to_tumor", "n_missense_called_in_tumor", "n_neoantigens_union",
     "n_neoantigens_called_in_tumor", "n_neoantigens_eligible_called_in_tumor",
     "n_mut_with_neoantigen_called_in_tumor", "n_mutations_removed", "n_neoantigens_removed",
+    "n_variants_genotyped_support",
 ]
+CALLED_VALUES = ("TRUE", "FALSE")
 CLONE_COLUMNS = [
     "tree_rank", "tree_key", "score", "clone_id", "neoantigen_load", "NA_Mut",
     "neoantigen_load_called", "NA_Mut_called",
@@ -103,33 +113,54 @@ def _clean(value):
     return "" if value == '""' else value
 
 
+def variant_ids(row, where="MAF"):
+    """(mutation_id, neoantigen_key) of one MAF row, or None for a type generate_input skips."""
+    variant_type = _clean(row["Variant_Type"])
+    if variant_type not in ALLOWED_VARIANT_TYPES:
+        return None
+    chrom = _clean(row["Chromosome"])
+    start_raw = _clean(row["Start_Position"])
+    try:
+        start = int(float(start_raw))
+    except ValueError:
+        raise ValueError(f"{where}: unparseable Start_Position {start_raw!r}") from None
+    ref, alt = _clean(row["Reference_Allele"]), _clean(row["Tumor_Seq_Allele2"])
+    if variant_type == "DEL":
+        return f"{chrom}_{start}_{ref}_D", f"{chrom}_{start - 1}_{ref}_D"
+    if variant_type == "INS":
+        return (f"{chrom}_{start}_I_{alt}",) * 2
+    return (f"{chrom}_{start}_{ref}_{alt}",) * 2
+
+
+def _check_called_column(maf_path, rows):
+    """Raise when a `called` column holds anything but TRUE/FALSE (naming values and count)."""
+    bad = [r["called"] for r in rows if r["called"].strip() not in CALLED_VALUES]
+    if bad:
+        raise ValueError(
+            f"MAF {maf_path}: {len(bad)} row(s) have a 'called' value other than TRUE/FALSE: "
+            f"{sorted(set(bad))[:5]}"
+        )
+
+
 def called_ids(maf_path):
     """Return {'mutation_ids': set, 'neoantigen_keys': set} for one tumor's own MAF.
 
-    Raises on a header-only MAF, a missing required column, an unparseable position and a
-    duplicated variant (generate_input would emit it twice, so it is an input error).
+    A `called` column, when present, decides membership (genotyped MAFs hold every union row).
+    Raises on a header-only MAF, a missing required column, an unparseable position, a
+    duplicated variant (generate_input would emit it twice, so it is an input error) and a
+    `called` value other than TRUE/FALSE.
     """
+    rows = _read_maf(maf_path)
+    if "called" in rows[0]:
+        _check_called_column(maf_path, rows)
     mutation_ids, neoantigen_keys, seen = set(), set(), {}
-    for i, row in enumerate(_read_maf(maf_path)):
-        variant_type = _clean(row["Variant_Type"])
-        if variant_type not in ALLOWED_VARIANT_TYPES:
+    for i, row in enumerate(rows):
+        if "called" in row and row["called"].strip() == "FALSE":
             continue
-        chrom = _clean(row["Chromosome"])
-        start_raw = _clean(row["Start_Position"])
-        try:
-            start = int(float(start_raw))
-        except ValueError:
-            raise ValueError(
-                f"MAF {maf_path} data row {i}: unparseable Start_Position {start_raw!r}"
-            ) from None
-        ref, alt = _clean(row["Reference_Allele"]), _clean(row["Tumor_Seq_Allele2"])
-        if variant_type == "DEL":
-            mutation_id = f"{chrom}_{start}_{ref}_D"
-            neoantigen_key = f"{chrom}_{start - 1}_{ref}_D"
-        elif variant_type == "INS":
-            mutation_id = neoantigen_key = f"{chrom}_{start}_I_{alt}"
-        else:
-            mutation_id = neoantigen_key = f"{chrom}_{start}_{ref}_{alt}"
+        ids = variant_ids(row, f"MAF {maf_path} data row {i}")
+        if ids is None:
+            continue
+        mutation_id, neoantigen_key = ids
         if mutation_id in seen:
             raise ValueError(
                 f"MAF {maf_path}: duplicate variant {mutation_id} (rows {seen[mutation_id]} "
@@ -144,6 +175,41 @@ def called_ids(maf_path):
             "report 0 called"
         )
     return {"mutation_ids": mutation_ids, "neoantigen_keys": neoantigen_keys}
+
+
+def genotyped_support(genotyped_maf, tumor, called, union_ids, min_alt):
+    """Union variants NOT called in `tumor` whose genotyped t_alt_count >= min_alt.
+
+    Raises when the file is another tumor's (Tumor_Sample_Barcode), lacks t_alt_count, has a
+    count that is not a non-negative integer, misses a called variant, or holds a variant
+    outside the union.
+    """
+    rows = _read_maf(genotyped_maf)
+    if "t_alt_count" not in rows[0] or "Tumor_Sample_Barcode" not in rows[0]:
+        raise ValueError(f"genotyped MAF {genotyped_maf}: needs t_alt_count and Tumor_Sample_Barcode")
+    barcodes = {r["Tumor_Sample_Barcode"] for r in rows}
+    if barcodes != {tumor}:
+        raise ValueError(f"genotyped MAF {genotyped_maf}: Tumor_Sample_Barcode {sorted(barcodes)}, "
+                         f"expected only {tumor!r}")
+    alt = {}
+    for i, r in enumerate(rows):
+        ids = variant_ids(r, f"genotyped MAF {genotyped_maf} data row {i}")
+        if ids is None:
+            continue
+        v = r["t_alt_count"].strip()
+        if not v.isdigit():
+            raise ValueError(f"genotyped MAF {genotyped_maf} data row {i}: t_alt_count {v!r} "
+                             "is not a non-negative integer")
+        alt[ids[0]] = int(v)
+    lost = called - alt.keys()
+    if lost:
+        raise ValueError(f"genotyped MAF {genotyped_maf}: {len(lost)} called variant(s) "
+                         f"not in the genotyped MAF, e.g. {sorted(lost)[:3]}")
+    extra = alt.keys() - union_ids
+    if extra:
+        raise ValueError(f"genotyped MAF {genotyped_maf}: {len(extra)} variant(s) not in the "
+                         f"view's union mutations[], e.g. {sorted(extra)[:3]}")
+    return sum(1 for m, a in alt.items() if m not in called and a >= min_alt)
 
 
 def parse_specs(specs, flag):
@@ -405,7 +471,7 @@ def per_tumor_input_json(input_json, called):
 # --- counts ---------------------------------------------------------------------------------------
 
 def per_tumor_counts(tumor, called_by_tumor, input_json, neoantigens_tsv, annotated_json,
-                     view=""):
+                     view="", genotyped_maf=None, min_genotyped_alt=0):
     """The per-(view, tumor) counts in COUNT_COLUMNS.
 
     Eligibility (`n_neoantigens_eligible_called_in_tumor`) is the annotated JSON's own
@@ -449,6 +515,8 @@ def per_tumor_counts(tumor, called_by_tumor, input_json, neoantigens_tsv, annota
         "n_mut_with_neoantigen_called_in_tumor": len({r["mutation_id"] for r in called_rows}),
         "n_mutations_removed": len(mutations) - len(called_mutations),
         "n_neoantigens_removed": len(rows) - len(called_rows),
+        "n_variants_genotyped_support": "NA" if min_genotyped_alt < 1 else genotyped_support(
+            genotyped_maf, tumor, called["mutation_ids"], union_ids, min_genotyped_alt),
     }
 
 
@@ -479,7 +547,17 @@ def parse_args(argv=None):
     parser.add_argument("--annotated-json", required=True,
                         help="the view's *_annotated.json (holds is_eligible_fitness)")
     parser.add_argument("--out-prefix", required=True)
-    return parser.parse_args(argv)
+    parser.add_argument("--genotyped-maf",
+                        help="this tumor's <id>.genotyped.maf (MAF_SPLITGENOTYPED)")
+    parser.add_argument("--min-genotyped-alt", type=int, default=0,
+                        help="n_variants_genotyped_support threshold; 0 (default) writes NA")
+    args = parser.parse_args(argv)
+    if args.min_genotyped_alt < 0:
+        parser.error(f"--min-genotyped-alt must be >= 0; got {args.min_genotyped_alt}")
+    if args.min_genotyped_alt >= 1 and not args.genotyped_maf:
+        parser.error(f"--min-genotyped-alt {args.min_genotyped_alt} needs --genotyped-maf "
+                     "(it would otherwise be a silent NA)")
+    return args
 
 
 def main(argv=None):
@@ -494,7 +572,8 @@ def main(argv=None):
 
     view = args.out_prefix.rsplit("/", 1)[-1]
     counts = per_tumor_counts(args.tumor, called_by_tumor, data, args.neoantigens_tsv,
-                              annotated, view=view)
+                              annotated, view=view, genotyped_maf=args.genotyped_maf,
+                              min_genotyped_alt=args.min_genotyped_alt)
     filter_neoantigens_tsv(args.neoantigens_tsv, own, f"{args.out_prefix}_neoantigens.tsv")
     write_json(f"{args.out_prefix}.annotated.json", per_tumor_annotated_json(data, annotated, own))
     write_json(f"{args.out_prefix}.input.json", per_tumor_input_json(data, own))

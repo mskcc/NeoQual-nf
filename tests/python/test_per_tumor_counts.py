@@ -440,3 +440,145 @@ def test_cli_header_only_maf_exits_nonzero(tmp_path, view):
     res = _run_cli(view, tmp_path / "x", maf=empty, check=False)
     assert res.returncode == 2
     assert "no data rows" in res.stderr
+
+
+# --- genotyped MAFs: the `called` column guard and genotype support (amendment Ruling 5) --------
+
+def _genotyped_maf(tmp_path, tumor, alt=None, called_value=None, name=None):
+    """A per-sample genotyped MAF as MAF_SPLITGENOTYPED writes it: EVERY union row, barcode =
+    tumor, t_alt_count from `alt` (mutation_id -> count, default 7), and `called` TRUE/FALSE from
+    the tumor's own MAF (or `called_value(mutation_id, default)` to corrupt it)."""
+    own = ptc.called_ids(FIX / f"{tumor}.maf")["mutation_ids"]
+    lines = (FIX / "union.maf").read_text().splitlines()
+    out = [lines[0], lines[1] + "\tcalled"]
+    header = lines[1].split("\t")
+    for line in lines[2:]:
+        row = dict(zip(header, line.split("\t")))
+        mid = ptc.variant_ids(row)[0]
+        row["Tumor_Sample_Barcode"] = tumor
+        row["t_alt_count"] = str((alt or {}).get(mid, 7))
+        flag = "TRUE" if mid in own else "FALSE"
+        if called_value:
+            flag = called_value(mid, flag)
+        out.append("\t".join(row[c] for c in header) + "\t" + flag)
+    path = tmp_path / (name or f"{tumor}.genotyped.maf")
+    path.write_text("\n".join(out) + "\n")
+    return path
+
+
+def test_called_column_honoured(tmp_path):
+    g = _genotyped_maf(tmp_path, "t1")
+    assert len(ptc.called_ids(FIX / "union.maf")["mutation_ids"]) == 27   # every union row
+    assert ptc.called_ids(g) == ptc.called_ids(FIX / "t1.maf")            # 24, not 27
+
+
+def test_called_column_false_excludes_variant(tmp_path):
+    victim = sorted(ptc.called_ids(FIX / "t1.maf")["mutation_ids"])[0]
+    g = _genotyped_maf(tmp_path, "t1", called_value=lambda m, f: "FALSE" if m == victim else f)
+    ids = ptc.called_ids(g)["mutation_ids"]
+    assert victim not in ids
+    assert ids == ptc.called_ids(FIX / "t1.maf")["mutation_ids"] - {victim}
+
+
+@pytest.mark.parametrize("bad", ["", "NA", "0", "true"])
+def test_called_column_unknown_value_raises(tmp_path, bad):
+    hit = sorted(ptc.called_ids(FIX / "t1.maf")["mutation_ids"])[:2]
+    g = _genotyped_maf(tmp_path, "t1", called_value=lambda m, f: bad if m in hit else f)
+    with pytest.raises(ValueError, match=rf"2 row\(s\).*'called'.*{bad!r}"):
+        ptc.called_ids(g)
+
+
+def test_maf_without_called_column_unchanged():
+    assert "called" not in (FIX / "t1.maf").read_text().splitlines()[1].split("\t")
+    assert len(ptc.called_ids(FIX / "t1.maf")["mutation_ids"]) == 24
+    assert len(ptc.called_ids(FIX / "t2.maf")["mutation_ids"]) == 24
+
+
+def _run_cli_g(view, prefix, extra=(), mafs=None):
+    t1, t2 = mafs or (FIX / "t1.maf", FIX / "t2.maf")
+    return subprocess.run(
+        [sys.executable, str(BIN / "per_tumor_counts.py"),
+         "--tumor", "t1", "--maf", str(t1),
+         "--all-tumors-mafs", f"t1={t1}", f"t2={t2}",
+         "--neoantigens-tsv", str(view["tsv"]),
+         "--input-json", str(view["input_path"]),
+         "--annotated-json", str(view["annotated_path"]),
+         "--out-prefix", str(prefix), *extra],
+        capture_output=True, text=True,
+    )
+
+
+def _count_row(prefix):
+    lines = pathlib.Path(f"{prefix}.per_tumor_counts.tsv").read_text().splitlines()
+    return dict(zip(lines[0].split("\t"), lines[1].split("\t")))
+
+
+def test_genotyped_support_na_when_threshold_zero(tmp_path, view):
+    g = _genotyped_maf(tmp_path, "t1")
+    for extra in ([], ["--genotyped-maf", str(g)], ["--genotyped-maf", str(g), "--min-genotyped-alt", "0"]):
+        res = _run_cli_g(view, tmp_path / "v", extra)
+        assert res.returncode == 0, res.stderr
+        assert _count_row(tmp_path / "v")["n_variants_genotyped_support"] == "NA"
+    assert ptc.COUNT_COLUMNS[-1] == "n_variants_genotyped_support"
+
+
+def test_genotyped_support_counts_uncalled_with_alt_support(tmp_path, view):
+    # t1 does not call t2's 3 private variants: give them alt 0, 1, 5; called variants get 99
+    alt = {m: 99 for m in ptc.called_ids(FIX / "t1.maf")["mutation_ids"]}
+    alt.update(dict(zip(sorted(T2_PRIVATE), [0, 1, 5])))
+    g = _genotyped_maf(tmp_path, "t1", alt=alt)
+    for n, expect in [(1, "2"), (2, "1"), (5, "1"), (6, "0")]:
+        res = _run_cli_g(view, tmp_path / f"v{n}", ["--genotyped-maf", str(g), "--min-genotyped-alt", str(n)])
+        assert res.returncode == 0, res.stderr
+        row = _count_row(tmp_path / f"v{n}")
+        assert row["n_variants_genotyped_support"] == expect
+        assert row["n_variants_called_in_tumor"] == "24"   # descriptive only, never folded in
+
+
+def test_genotyped_support_needs_the_genotyped_maf(tmp_path, view):
+    res = _run_cli_g(view, tmp_path / "v", ["--min-genotyped-alt", "1"])
+    assert res.returncode != 0 and "--genotyped-maf" in res.stderr
+
+
+def test_genotyped_support_rejects_negative_threshold(tmp_path, view):
+    res = _run_cli_g(view, tmp_path / "v", ["--min-genotyped-alt", "-1"])
+    assert res.returncode != 0 and "--min-genotyped-alt" in res.stderr
+
+
+def test_genotyped_maf_of_another_tumor_raises(tmp_path, view):
+    g = _genotyped_maf(tmp_path, "t2", name="t2.genotyped.maf")
+    res = _run_cli_g(view, tmp_path / "v", ["--genotyped-maf", str(g), "--min-genotyped-alt", "1"])
+    assert res.returncode != 0 and "Tumor_Sample_Barcode" in res.stderr
+
+
+def test_genotyped_maf_bad_alt_count_raises(tmp_path, view):
+    first = sorted(T2_PRIVATE)[0]
+    g = _genotyped_maf(tmp_path, "t1", alt={first: "1.5"})
+    res = _run_cli_g(view, tmp_path / "v", ["--genotyped-maf", str(g), "--min-genotyped-alt", "1"])
+    assert res.returncode != 0 and "t_alt_count" in res.stderr and "1.5" in res.stderr
+
+
+def test_genotyped_maf_missing_a_called_variant_raises(tmp_path, view):
+    victim = sorted(ptc.called_ids(FIX / "t1.maf")["mutation_ids"])[0]
+    g = _genotyped_maf(tmp_path, "t1")
+    lines = g.read_text().splitlines()
+    header = lines[1].split("\t")
+    keep = lines[:2] + [ln for ln in lines[2:]
+                        if ptc.variant_ids(dict(zip(header, ln.split("\t"))))[0] != victim]
+    assert len(keep) == len(lines) - 1
+    g.write_text("\n".join(keep) + "\n")
+    res = _run_cli_g(view, tmp_path / "v", ["--genotyped-maf", str(g), "--min-genotyped-alt", "1"])
+    assert res.returncode != 0 and "1 called variant(s)" in res.stderr and "not in the genotyped MAF" in res.stderr
+
+
+def test_genotyped_mafs_as_called_source_match_original(tmp_path, view):
+    """Review Focus 1: genotyped MAFs (every union row) handed in as --maf/--all-tumors-mafs
+    give the same called count as the original MAFs, because the `called` column is honoured."""
+    g1 = _genotyped_maf(tmp_path, "t1")
+    g2 = _genotyped_maf(tmp_path, "t2")
+    assert _run_cli_g(view, tmp_path / "orig").returncode == 0
+    res = _run_cli_g(view, tmp_path / "geno", mafs=(g1, g2))
+    assert res.returncode == 0, res.stderr
+    orig, geno = _count_row(tmp_path / "orig"), _count_row(tmp_path / "geno")
+    assert geno["n_variants_called_in_tumor"] == orig["n_variants_called_in_tumor"] == "24"
+    assert geno["n_variants_private_to_tumor"] == orig["n_variants_private_to_tumor"] == "3"

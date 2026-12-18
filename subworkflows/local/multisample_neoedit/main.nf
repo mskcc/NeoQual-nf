@@ -378,8 +378,14 @@ workflow MULTISAMPLE_NEOEDIT {
               failOnMismatch: true, failOnDuplicate: true)
         .map { _id, vmeta, tsv, view_input, annotated -> [vmeta.patient, vmeta, tsv, view_input, annotated] }
         .combine(ch_patient_mafs.map { pmeta, ids, mafs -> [pmeta.id, ids, mafs] }, by: 0)
-        .map { _patient, vmeta, tsv, view_input, annotated, ids, mafs ->
-            [vmeta, ids, mafs, tsv, view_input, annotated]
+        // the patient's genotyped MAFs, in the same id order (ch_joint_in checked it by name):
+        // only for the descriptive n_variants_genotyped_support; `called` stays the bare_chrom MAFs
+        .combine(ch_joint_in.map { pmeta, ids, gmafs, _cnvs -> [pmeta.id, ids, gmafs] }, by: 0)
+        .map { _patient, vmeta, tsv, view_input, annotated, ids, mafs, gids, gmafs ->
+            if (gids != ids) {
+                error "MULTISAMPLE_NEOEDIT (${vmeta.patient}): genotyped MAF ids ${gids} differ from the tumor MAF ids ${ids}"
+            }
+            [vmeta, ids, mafs, tsv, view_input, annotated, gmafs]
         }
 
     NEOEDIT_PERTUMORCOUNTS(ch_pertumor_in)

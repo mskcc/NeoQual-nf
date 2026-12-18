@@ -63,6 +63,23 @@
                     "description": "Multisample mode: fail a view (and so the run) when generate_input.py dropped any joint SSM from it (NEOEDIT_VIEWMETRICS --fail-on-drop).",
                     "help_text": "Every view is fed the patient's union MAF and the patient's union netMHC output, so a joint SSM can no longer be missing from a view's inputs by design: a dropped SSM means a real mismatch (chromosome spelling, an id scheme change, a mis-wired join) and fails the run. The dropped-SSM metric is always reported per view in multisample_view_metrics.tsv; set this to false only to inspect such a run."
                 },
+                "multisample_min_genotyped_alt": {
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0,
+                    "fa_icon": "fas fa-filter",
+                    "description": "Multisample mode: per_tumor_counts.tsv's n_variants_genotyped_support counts union variants NOT called in a tumor whose GBCMS alt count is at least this value. 0 (default) writes NA (not computed).",
+                    "help_text": "Descriptive only: it never changes `called`, TMB, F_I, F_P, neoantigen_load_called or the cBioPortal export (spec amendment 2026-12-17, Ruling 5)."
+                },
+                "gbcms_max_zero_depth_frac": {
+                    "type": "number",
+                    "default": 0.05,
+                    "minimum": 0,
+                    "maximum": 1,
+                    "fa_icon": "fas fa-ban",
+                    "description": "Multisample mode: MAF_SPLITGENOTYPED fails a patient when more than this fraction of its (variant, tumor) cells have zero GBCMS depth (wrong BAM, capture kit or contig set).",
+                    "help_text": "Passed to split_genotyped_maf.py as --max-zero-depth-frac. Must be a finite number in [0, 1]."
+                },
                 "kd_cutoff": {
                     "type": "number",
                     "default": 2000,

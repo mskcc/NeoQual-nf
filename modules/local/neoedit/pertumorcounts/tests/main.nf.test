@@ -3,6 +3,7 @@ nextflow_process {
     name "Test Process NEOEDIT_PERTUMORCOUNTS"
     script "../main.nf"
     process "NEOEDIT_PERTUMORCOUNTS"
+    config "./nextflow.config"
 
     tag "modules"
     tag "modules_local"
@@ -27,7 +28,9 @@ nextflow_process {
                       file("\${projectDir}/tests/python/fixtures/per_tumor/t2.maf") ],
                     file("\${projectDir}/tests/python/fixtures/per_tumor/union_neoantigens.tsv"),
                     file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_input.json"),
-                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_annotated.json") ]
+                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_annotated.json"),
+                    [ file("\${projectDir}/tests/python/fixtures/per_tumor/t1.genotyped.maf"),
+                      file("\${projectDir}/tests/python/fixtures/per_tumor/t2.genotyped.maf") ] ]
                 """
             }
         }
@@ -49,6 +52,8 @@ nextflow_process {
                 { assert row.n_neoantigens_called_in_tumor == '24' },
                 { assert row.n_neoantigens_eligible_called_in_tumor == '22' },
                 { assert row.n_neoantigens_removed == '3' },
+                // no --min-genotyped-alt: not computed, NA (never 0)
+                { assert row.n_variants_genotyped_support == 'NA' },
                 // Option B: the sample-level columns only, 24 rows, no called_in_tumor.
                 { assert neo[0] == 'id\tmutation_id\tGene\tHLA_gene_id\tsequence\tWT_sequence\tmutated_position\tKd\tKdWT\tR\tlogC\tlogA\tquality\tNMD\tgit_branch' },
                 { assert neo.size() == 25 },
@@ -72,7 +77,9 @@ nextflow_process {
                       file("\${projectDir}/tests/python/fixtures/per_tumor/t2.maf") ],
                     file("\${projectDir}/tests/python/fixtures/per_tumor/union_neoantigens.tsv"),
                     file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_input.json"),
-                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_annotated.json") ]
+                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_annotated.json"),
+                    [ file("\${projectDir}/tests/python/fixtures/per_tumor/t1.genotyped.maf"),
+                      file("\${projectDir}/tests/python/fixtures/per_tumor/t2.genotyped.maf") ] ]
                 """
             }
         }
@@ -112,7 +119,9 @@ nextflow_process {
                       file("\${projectDir}/tests/python/fixtures/per_tumor/t2.maf") ],
                     file("\${projectDir}/tests/python/fixtures/per_tumor/union_neoantigens.tsv"),
                     file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_input.json"),
-                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_annotated.json") ]
+                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_annotated.json"),
+                    [ file("\${projectDir}/tests/python/fixtures/per_tumor/t1.genotyped.maf"),
+                      file("\${projectDir}/tests/python/fixtures/per_tumor/t2.genotyped.maf") ] ]
                 """
             }
         }
@@ -137,7 +146,9 @@ nextflow_process {
                       file("\${projectDir}/tests/python/fixtures/per_tumor/t2.maf") ],
                     file("\${projectDir}/tests/python/fixtures/per_tumor/union_neoantigens.tsv"),
                     file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_input.json"),
-                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_annotated.json") ]
+                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_annotated.json"),
+                    [ file("\${projectDir}/tests/python/fixtures/per_tumor/t1.genotyped.maf"),
+                      file("\${projectDir}/tests/python/fixtures/per_tumor/t2.genotyped.maf") ] ]
                 """
             }
         }
@@ -163,7 +174,9 @@ nextflow_process {
                       file("\${projectDir}/tests/python/fixtures/per_tumor/t2.maf") ],
                     file("\${projectDir}/tests/python/fixtures/per_tumor/union_neoantigens.tsv"),
                     file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_input.json"),
-                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_annotated.json") ]
+                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_annotated.json"),
+                    [ file("\${projectDir}/tests/python/fixtures/per_tumor/t1.genotyped.maf"),
+                      file("\${projectDir}/tests/python/fixtures/per_tumor/t2.genotyped.maf") ] ]
                 """
             }
         }
@@ -172,9 +185,69 @@ nextflow_process {
             def counts = path(process.out.counts[0][1]).readLines()
             assertAll(
                 { assert process.success },
-                { assert counts[0].split('\t').size() == 12 },
+                { assert counts[0].split('\t').size() == 13 },
+                { assert counts[0].endsWith('n_variants_genotyped_support') },
                 { assert counts[1].startsWith('STUB_pat__t1__python\tt1\tNA') },
                 { assert path(process.out.clone_counts[0][1]).readLines()[0].endsWith('neoantigen_load_called\tNA_Mut_called') }
+            )
+        }
+    }
+
+    test("genotype support counted with --min-genotyped-alt") {
+
+        // t1.genotyped.maf: every union row, t_alt_count 7, called TRUE for t1's 24 variants.
+        // The 3 union variants t1 did not call (t2's private ones) have alt 7 >= 1.
+        when {
+            params { pertumor_args = '--min-genotyped-alt 1' }
+            process {
+                """
+                input[0] = [ [ id:'pat__t1__python', sample_id:'t1' ],
+                    [ 't1', 't2' ],
+                    [ file("\${projectDir}/tests/python/fixtures/per_tumor/t1.maf"),
+                      file("\${projectDir}/tests/python/fixtures/per_tumor/t2.maf") ],
+                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_neoantigens.tsv"),
+                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_input.json"),
+                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_annotated.json"),
+                    [ file("\${projectDir}/tests/python/fixtures/per_tumor/t1.genotyped.maf"),
+                      file("\${projectDir}/tests/python/fixtures/per_tumor/t2.genotyped.maf") ] ]
+                """
+            }
+        }
+
+        then {
+            def counts = path(process.out.counts[0][1]).readLines()
+            def row = [counts[0].split('\t').toList(), counts[1].split('\t').toList()].transpose().collectEntries()
+            assertAll(
+                { assert process.success },
+                { assert row.n_variants_genotyped_support == '3' },
+                { assert row.n_variants_called_in_tumor == '24' }
+            )
+        }
+    }
+
+    test("a genotyped MAF of another tumor fails before the script runs") {
+
+        when {
+            params { pertumor_args = '--min-genotyped-alt 1' }
+            process {
+                """
+                input[0] = [ [ id:'pat__t1__python', sample_id:'t1' ],
+                    [ 't1', 't2' ],
+                    [ file("\${projectDir}/tests/python/fixtures/per_tumor/t1.maf"),
+                      file("\${projectDir}/tests/python/fixtures/per_tumor/t2.maf") ],
+                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_neoantigens.tsv"),
+                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_input.json"),
+                    file("\${projectDir}/tests/python/fixtures/per_tumor/union_t1_annotated.json"),
+                    [ file("\${projectDir}/tests/python/fixtures/per_tumor/t2.genotyped.maf"),
+                      file("\${projectDir}/tests/python/fixtures/per_tumor/t1.genotyped.maf") ] ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains("genotyped MAF for 't1' is t2.genotyped.maf, expected t1.genotyped.maf") }
             )
         }
     }

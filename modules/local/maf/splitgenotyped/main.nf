@@ -69,8 +69,11 @@ process MAF_SPLITGENOTYPED {
     """
 
     stub:
+    def args  = task.ext.args ?: ''
     def names = splitGenotypedNames(pmeta, sample_ids, called_mafs)
     """
+    # the resolved ext.args, for tests (stub-only, not an output)
+    printf '%s\\n' '${args}' > .stub_ext_args
     mkdir split
     touch ${names.join(' ')}
     printf 'metric\\tvalue\\n' > ${pmeta.id}.genotype_metrics.tsv

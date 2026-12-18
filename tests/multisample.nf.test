@@ -219,6 +219,200 @@ nextflow_pipeline {
         }
     }
 
+    test("genotype_params_reach_modules") {
+
+        // gbcms_max_zero_depth_frac -> MAF_SPLITGENOTYPED --max-zero-depth-frac and
+        // multisample_min_genotyped_alt -> NEOEDIT_PERTUMORCOUNTS --min-genotyped-alt, through
+        // conf/modules.config. -stub: the stubs write the resolved task.ext.args to .stub_ext_args
+        // in the task dir (work dir from trace.csv's hash), so this checks the config path, not
+        // the script (the script's flags are tested in pytest and the module nf-tests).
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                gbcms_max_zero_depth_frac = 0.2
+                multisample_min_genotyped_alt = 3
+                input = new File("${outputDir}/../samplesheet_stub_params.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            def traceRows = new File("${metaDir}/trace.csv").readLines().with { ls ->
+                def h = ls[0].split('\t') as List
+                ls.drop(1).collect { l -> [h, l.split('\t') as List].transpose().collectEntries { k, v -> [(k): v] } }
+            }
+            def extArgs = { String proc ->
+                traceRows.findAll { it.name.contains(proc) }.collect { t ->
+                    def (a, b) = t.hash.split('/')
+                    def d = new File("${workDir}/${a}").listFiles().find { it.name.startsWith(b) }
+                    assert d != null : "no work dir for ${t.name} (${t.hash})"
+                    new File(d, '.stub_ext_args').text.trim()
+                }
+            }
+            assertAll(
+                { assert workflow.success },
+                { assert extArgs(':MAF_SPLITGENOTYPED') == ['--max-zero-depth-frac 0.2'] * 2 },
+                { assert extArgs(':NEOEDIT_PERTUMORCOUNTS').size() == 10 },
+                { assert extArgs(':NEOEDIT_PERTUMORCOUNTS').every { it == '--min-genotyped-alt 3' } }
+            )
+        }
+    }
+
+    test("genotype_params_defaults_reach_modules") {
+
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                input = new File("${outputDir}/../samplesheet_stub_pdefault.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            def traceRows = new File("${metaDir}/trace.csv").readLines().with { ls ->
+                def h = ls[0].split('\t') as List
+                ls.drop(1).collect { l -> [h, l.split('\t') as List].transpose().collectEntries { k, v -> [(k): v] } }
+            }
+            def extArgs = { String proc ->
+                traceRows.findAll { it.name.contains(proc) }.collect { t ->
+                    def (a, b) = t.hash.split('/')
+                    def d = new File("${workDir}/${a}").listFiles().find { it.name.startsWith(b) }
+                    new File(d, '.stub_ext_args').text.trim()
+                }
+            }
+            assertAll(
+                { assert workflow.success },
+                { assert extArgs(':MAF_SPLITGENOTYPED') == ['--max-zero-depth-frac 0.05'] * 2 },
+                { assert extArgs(':NEOEDIT_PERTUMORCOUNTS').toSet() == ['--min-genotyped-alt 0'] as Set }
+            )
+        }
+    }
+
+    test("zero_depth_frac_above_one_fails_schema") {
+
+        // schema layer (nf-schema validateParameters)
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                gbcms_max_zero_depth_frac = 1.5
+                input = new File("${outputDir}/../samplesheet_stub_pz1.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('--gbcms_max_zero_depth_frac (1.5)') } }
+            )
+        }
+    }
+    test("zero_depth_frac_above_one_fails_without_schema") {
+
+        // pipeline layer: validateInputParameters, reached with --validate_params false
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                gbcms_max_zero_depth_frac = 1.5
+                validate_params = false
+                input = new File("${outputDir}/../samplesheet_stub_pz2.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('--gbcms_max_zero_depth_frac must be a finite number in [0, 1]; got 1.5') } }
+            )
+        }
+    }
+    test("negative_min_genotyped_alt_fails_schema") {
+
+        // schema layer (nf-schema validateParameters)
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                multisample_min_genotyped_alt = -1
+                input = new File("${outputDir}/../samplesheet_stub_pn1.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('--multisample_min_genotyped_alt (-1)') } }
+            )
+        }
+    }
+    test("negative_min_genotyped_alt_fails_without_schema") {
+
+        // pipeline layer: validateInputParameters, reached with --validate_params false
+        config "./config/multisample_stub.config"
+        options "-stub"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                multisample_min_genotyped_alt = -1
+                validate_params = false
+                input = new File("${outputDir}/../samplesheet_stub_pn2.csv").with { f ->
+                    f.parentFile.mkdirs()
+                    f.text = new File("${projectDir}/tests/fixtures/multisample/samplesheet_stub.csv")
+                        .text.replace('FIXTURES', "${projectDir}/tests/fixtures/multisample")
+                    f.getCanonicalPath()
+                }
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.failed },
+                { assert workflow.trace.tasks().isEmpty() },
+                { assert (workflow.stdout + workflow.stderr).any { it.contains('--multisample_min_genotyped_alt must be an integer >= 0; got -1') } }
+            )
+        }
+    }
+
     test("multisample_requires_gbcms_reference") {
 
         // --multisample without the GBCMS reference fails at startup, before any task runs.

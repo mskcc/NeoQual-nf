@@ -180,6 +180,15 @@ def validateInputParameters() {
     if (params.multisample && (!params.gbcms_fasta || !params.gbcms_fasta_fai)) {
         error("--multisample requires --gbcms_fasta and --gbcms_fasta_fai (uncompressed reference FASTA matching the BAMs' contig names, and its .fai); got gbcms_fasta=${params.gbcms_fasta}, gbcms_fasta_fai=${params.gbcms_fasta_fai}")
     }
+    // NaN or a value outside [0, 1] would silently disable (or always trip) the zero-depth gate
+    def zf = params.gbcms_max_zero_depth_frac
+    if (!(zf instanceof Number) || !(zf >= 0 && zf <= 1)) {
+        error("--gbcms_max_zero_depth_frac must be a finite number in [0, 1]; got ${zf}")
+    }
+    def ma = params.multisample_min_genotyped_alt
+    if (!(ma instanceof Integer || ma instanceof Long) || ma < 0) {
+        error("--multisample_min_genotyped_alt must be an integer >= 0; got ${ma}")
+    }
 }
 
 //
