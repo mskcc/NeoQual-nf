@@ -170,6 +170,12 @@ def union_mafs(paths, patient):
     return rows, metrics
 
 
+def fai_names(fai_path):
+    """Contig names (first column) of a .fai, in file order."""
+    with open(fai_path) as fh:
+        return [ln.split("\t", 1)[0].rstrip("\r\n") for ln in fh if ln.strip()]
+
+
 def contig_style(fai_path):
     """'chr' or 'bare': how the reference .fai spells the canonical contigs (1-22, X, Y).
 
@@ -177,8 +183,7 @@ def contig_style(fai_path):
     only some of them). Neither spelling present, or both, is an error naming both styles
     and the first five .fai names: never a guess.
     """
-    with open(fai_path) as fh:
-        names = [ln.split("\t", 1)[0].rstrip("\r\n") for ln in fh if ln.strip()]
+    names = fai_names(fai_path)
     present = set(names)
     n_bare = sum(c in present for c in CANONICAL)
     n_chr = sum("chr" + c in present for c in CANONICAL)
@@ -202,6 +207,11 @@ def write_gbcms_sites(rows, fai_path, out_path):
         raise ValueError("no union rows to write as GBCMS sites")
     style = contig_style(fai_path)
     header = list(rows[0].keys())
+    # A None cell is a short row (csv would write it as empty): an error, never an empty value.
+    # Other GBCMS columns (t_ref_count, n_alt_count...) may legitimately be empty strings.
+    n_short = sum(any(v is None for v in r.values()) or None in r for r in rows)
+    if n_short:
+        raise ValueError(f"GBCMS site list: {n_short} union row(s) have missing (None) cells")
     missing = [c for c in GBCMS_REQUIRED if c not in header]
     if missing:
         raise ValueError(f"GBCMS site list: required column(s) {missing} missing from the union MAF")
@@ -221,9 +231,7 @@ def write_gbcms_sites(rows, fai_path, out_path):
         raise ValueError(f"GBCMS site list: empty {detail} (GBCMS exits on an empty value)")
     if not out:
         raise ValueError(f"GBCMS site list: all {n_noncanon} union rows are on non-canonical contigs")
-    n_bad_cells = sum(any(ch in (v or "") for ch in "\t\r\n") for r in out for v in r.values())
-    if n_bad_cells:
-        raise ValueError(f"GBCMS site list: {n_bad_cells} cell(s) contain a tab, CR or LF")
+    _check_sites(out, set(fai_names(fai_path)), fai_path)
     positions = {}
     for r in out:
         p = (r["Chromosome"], r["Start_Position"])
@@ -239,6 +247,22 @@ def write_gbcms_sites(rows, fai_path, out_path):
         "n_sites_noncanonical": n_noncanon,
         "n_multiallelic_positions": sum(n > 1 for n in positions.values()),
     }
+
+
+def _check_sites(out, fai_set, fai_path):
+    """Raise on a site whose contig the GBCMS reference lacks (named, with row counts per
+    contig) or on a cell holding a tab, CR or LF."""
+    absent = {}
+    for r in out:
+        if r["Chromosome"] not in fai_set:
+            absent[r["Chromosome"]] = absent.get(r["Chromosome"], 0) + 1
+    if absent:
+        detail = ", ".join(f"{c}: {n} row(s)" for c, n in sorted(absent.items()))
+        raise ValueError(f"GBCMS site list: {sum(absent.values())} site(s) on contig(s) absent "
+                         f"from {fai_path} ({detail})")
+    n_bad_cells = sum(any(ch in v for ch in "\t\r\n") for r in out for v in r.values())
+    if n_bad_cells:
+        raise ValueError(f"GBCMS site list: {n_bad_cells} cell(s) contain a tab, CR or LF")
 
 
 def write_metrics(path, m):

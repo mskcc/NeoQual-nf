@@ -430,3 +430,55 @@ def test_gbcms_sites_without_fai_raises(tmp_path):
     assert (met["n_sites_gbcms"], met["n_sites_noncanonical"], met["n_multiallelic_positions"]) == ("2", "0", "0")
     assert (tmp_path / "s.maf").read_bytes().count(b"\r") == 0
     assert not (tmp_path / "s.maf").read_text().startswith("#")
+
+
+def test_sites_contig_missing_from_fai_raises(tmp_path):
+    with pytest.raises(ValueError) as e:
+        sites_for(tmp_path, [grow("GA", 100), grow("GB", 200, chrom="2")],
+                  [grow("GC", 300, chrom="2"), grow("GD", 400, chrom="X")], names=["chr1"])
+    msg = str(e.value)
+    assert "chr2: 2 row(s)" in msg and "chrX: 1 row(s)" in msg and "3 site(s)" in msg
+    assert "chr1:" not in msg
+
+
+def test_sites_indels_written_verbatim(tmp_path):
+    dele = grow("GDEL", 100, Reference_Allele="CA", Tumor_Seq_Allele2="-", Variant_Type="DEL",
+                End_Position="101")
+    ins = grow("GINS", 200, Reference_Allele="-", Tumor_Seq_Allele2="TG", Variant_Type="INS",
+               End_Position="201")
+    _, _, out = sites_for(tmp_path, [dele], [ins])
+    _, srows = read_sites(out)
+    got = [(r["Start_Position"], r["End_Position"], r["Reference_Allele"], r["Tumor_Seq_Allele1"],
+            r["Tumor_Seq_Allele2"], r["Variant_Type"]) for r in srows]
+    assert got == [("100", "101", "CA", "CA", "-", "DEL"), ("200", "201", "-", "-", "TG", "INS")]
+
+
+def test_sites_chr_maf_to_bare_fai(tmp_path):
+    _, _, out = sites_for(tmp_path, [grow("GA", 100, chrom="chr1")], [grow("GB", 200, chrom="chrX")],
+                          names=["1", "2", "X"])
+    _, srows = read_sites(out)
+    assert [r["Chromosome"] for r in srows] == ["1", "X"]
+
+
+def test_sites_chr_maf_to_chr_fai_no_double_prefix(tmp_path):
+    _, _, out = sites_for(tmp_path, [grow("GA", 100, chrom="chr1")], [grow("GB", 200, chrom="chrX")],
+                          names=["chr1", "chr2", "chrX"])
+    _, srows = read_sites(out)
+    assert [r["Chromosome"] for r in srows] == ["chr1", "chrX"]
+
+
+def test_sites_multiallelic_both_alleles_written(tmp_path):
+    _, _, out = sites_for(tmp_path, [grow("GA", 100), grow("GA", 100, Tumor_Seq_Allele2="A")],
+                          [grow("GB", 200)])
+    _, srows = read_sites(out)
+    at100 = [r for r in srows if r["Start_Position"] == "100"]
+    assert sorted(r["Tumor_Seq_Allele2"] for r in at100) == ["A", "T"]
+    assert all(r["Tumor_Seq_Allele1"] == "C" for r in at100)
+
+
+def test_sites_none_cell_raises(tmp_path):
+    rows = [dict(grow("GA", 100)), dict(grow("GB", 200))]
+    rows[1]["n_alt_count"] = None
+    with pytest.raises(ValueError, match=r"1 union row\(s\) have missing \(None\) cells"):
+        um.write_gbcms_sites(rows, fai(tmp_path / "r.fai", CANON), str(tmp_path / "s.maf"))
+    assert not (tmp_path / "s.maf").exists()

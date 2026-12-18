@@ -30,6 +30,10 @@ nextflow_process {
             d.resolve(name).toString()
         }
         def m1 = mk('s1.maf', 'tumor.maf'); def m2 = mk('s2.maf', 'tumor.maf')
+        // the fixture MAFs span 1-22 and X: a bare full-genome .fai (names only matter here) so
+        // the site list (checked in emits_gbcms_sites) does not fail on contig membership
+        def full_fai = java.nio.file.Files.createTempDirectory('umf').resolve('full.fa.fai')
+        java.nio.file.Files.write(full_fai, (((1..22).collect { "${it}" } + ['X', 'Y']).collect { "${it}\t1000\t0\t60\t61" }.join('\n') + '\n').getBytes('UTF-8'))
 
         when {
             process {
@@ -39,7 +43,7 @@ nextflow_process {
                     [ 'tumA', 'tumB' ],
                     [ file('${m1}'), file('${m2}') ]
                 ]
-                input[1] = file("${projectDir}/tests/fixtures/multisample/ref.fa.fai", checkIfExists: true)
+                input[1] = file('${full_fai}')
                 """
             }
         }
@@ -96,14 +100,17 @@ nextflow_process {
 
     test("emits_gbcms_sites") {
 
-        // The fixture MAFs (s1, s2; normalised "" -> empty as above) + the bare two-contig
-        // test reference .fai. Expected values come from the input MAFs, not module output.
+        // The fixture MAFs (s1, s2; normalised "" -> empty as above) RESTRICTED to contigs 1 and 2,
+        // the only contigs of the bare two-contig test reference .fai (a site on a contig the .fai
+        // lacks fails the task). Expected values come from the staged inputs, not module output.
         def fx = "${projectDir}/tests/fixtures/multisample"
         def mk = { String src, String name ->
             def d = java.nio.file.Files.createTempDirectory('ums')
-            def lines = new File(fx + "/" + src).readLines().collect { l ->
-                l.startsWith('#') ? l : l.split('\t', -1).collect { it == '""' ? '' : it }.join('\t')
-            }
+            def all = new File(fx + "/" + src).readLines()
+            def hdr = all.find { !it.startsWith('#') }
+            def ci = (hdr.split('\t', -1) as List).indexOf('Chromosome')
+            def lines = all.findAll { l -> l.startsWith('#') || l == hdr || (l.split('\t', -1)[ci] in ['1', '2']) }
+                .collect { l -> l.startsWith('#') ? l : l.split('\t', -1).collect { it == '""' ? '' : it }.join('\t') }
             java.nio.file.Files.write(d.resolve(name), (lines.join('\n') + '\n').getBytes('UTF-8'))
             d.resolve(name).toString()
         }
@@ -135,7 +142,7 @@ nextflow_process {
                 ls.drop(1).collect { l -> def v = l.split('\t', -1) as List; [h, v].transpose().collectEntries { a, b -> [(a): b] } }
             }
             def keyOf = { r -> keyCols.collect { it == 'Chromosome' ? r[it].replaceFirst(/(?i)^chr/, '') : r[it] }.join('|') }
-            def union = (load("${fx}/s1.maf") + load("${fx}/s2.maf")).collectEntries { [(keyOf(it)): it] }
+            def union = (load(m1) + load(m2)).collectEntries { [(keyOf(it)): it] }
             def n_noncanon = union.values().count { !(it['Chromosome'].replaceFirst(/(?i)^chr/, '') in canon) }
 
             def text = path(process.out.sites[0][1]).text
@@ -148,7 +155,8 @@ nextflow_process {
                 { assert process.success },
                 { assert process.out.sites[0][0].id == 'pat' },
                 { assert process.out.sites[0][1].toString().endsWith('pat.gbcms_sites.maf') },
-                { assert union.size() > n_noncanon },
+                { assert union.size() > 0 && union.size() > n_noncanon },
+                { assert srows.collect { it['Chromosome'] }.toSet() == ['1', '2'] as Set },
                 { assert srows.size() == union.size() - n_noncanon },
                 { assert sh.containsAll(gbcms14) },
                 { assert !text.contains('\r') && sl.last() == '' && !sl[0].startsWith('#') },
@@ -157,6 +165,43 @@ nextflow_process {
                 { assert srows.every { it['Chromosome'] in canon } },
                 { assert met['n_sites_gbcms'] == "${srows.size()}".toString() },
                 { assert met['n_sites_noncanonical'] == "${n_noncanon}".toString() }
+            )
+        }
+    }
+
+    test("site_on_contig_missing_from_fai_fails") {
+
+        // The full fixture MAFs (contigs 1-22, X) against the two-contig test .fai (1, 2):
+        // a site the GBCMS reference cannot genotype fails the task, naming the contigs.
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def mk = { String src, String name ->
+            def d = java.nio.file.Files.createTempDirectory('umm')
+            def lines = new File(fx + "/" + src).readLines().collect { l ->
+                l.startsWith('#') ? l : l.split('\t', -1).collect { it == '""' ? '' : it }.join('\t')
+            }
+            java.nio.file.Files.write(d.resolve(name), (lines.join('\n') + '\n').getBytes('UTF-8'))
+            d.resolve(name).toString()
+        }
+        def m1 = mk('s1.maf', 'tumor.maf'); def m2 = mk('s2.maf', 'tumor.maf')
+
+        when {
+            process {
+                """
+                input[0] = [
+                    [ id:'pat', n_samples:2 ],
+                    [ 'tumA', 'tumB' ],
+                    [ file('${m1}'), file('${m2}') ]
+                ]
+                input[1] = file("${projectDir}/tests/fixtures/multisample/ref.fa.fai", checkIfExists: true)
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('absent from') },
+                { assert process.errorReport.contains('22: ') && process.errorReport.contains('X: ') }
             )
         }
     }
