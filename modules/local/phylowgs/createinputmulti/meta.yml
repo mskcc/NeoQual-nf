@@ -3,8 +3,10 @@ name: "phylowgs_createinputmulti"
 description: >
   Joint PhyloWGS input for a multi-tumor patient. Runs create_phylowgs_inputs.py once with
   one --cnvs/--vcf-type/MAF triplet per tumor (labels S1..Sn in `order` rank), so ssm_data.txt
-  and cnv_data.txt carry n comma-separated values per row. Sites absent from a MAF are
-  imputed by the script (alt = 0 at imputed depth); their count is emitted per patient.
+  and cnv_data.txt carry n comma-separated values per row. In the pipeline the MAFs are the
+  per-sample GBCMS-genotyped MAFs (MAF_SPLITGENOTYPED), so no site is absent from any of them and
+  the script's own imputation does not fire. The task fails unless ssm_data.txt has an `a` and a
+  `d` column, at least one ssm row, and exactly n comma-separated a and d values on every row.
 keywords:
   - phylowgs
   - multisample
@@ -55,13 +57,6 @@ output:
           type: file
           description: "`index<TAB>sample` (0-based index, sample = the sample_ids entry), one line per tumor in order rank"
           pattern: "sample_order.tsv"
-  - imputed:
-      - pmeta:
-          type: map
-          description: Groovy Map as in input
-      - n_imputed:
-          type: string
-          description: stdout, integer count of ssm rows absent from at least one MAF (no trailing newline)
   - versions:
       - versions.yml:
           type: file

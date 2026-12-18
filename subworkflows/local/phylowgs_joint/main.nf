@@ -11,6 +11,7 @@ include { PHYLOWGS_WRITERESULTSGO  } from '../../../modules/local/phylowgs/write
  * MULTIEVOLVE(GO) / WRITERESULTS(GO) modules run with meta = patient.
  *
  * take: ch_joint_in  [ pmeta(id=patient, n_samples), [sample_ids], [mafs], [cnvs] ]
+ *                    mafs: the per-sample GBCMS-genotyped MAFs (MAF_SPLITGENOTYPED)
  *                    the three lists MUST already be rank-sorted and parallel
  *                    (see the interface contract in createinputmulti/main.nf)
  */
@@ -69,6 +70,5 @@ workflow PHYLOWGS_JOINT {
     go_muts   = ch_go_muts                            // channel: [ val(pmeta), muts ]
     go_mutass = ch_go_mutass                          // channel: [ val(pmeta), mutass ]
     order     = PHYLOWGS_CREATEINPUTMULTI.out.order   // channel: [ val(pmeta), sample_order.tsv ]
-    imputed   = PHYLOWGS_CREATEINPUTMULTI.out.imputed // channel: [ val(pmeta), val(count) ]
     versions  = ch_versions                           // channel: [ versions.yml ]
 }

@@ -63,6 +63,21 @@ nextflow_workflow {
             // every task that names a patA patient/tumor (tags carry the patient or tumor id)
             def patA_tasks = names.findAll { it =~ /patA|tA[12]/ }
             def count     = { String p -> names.findAll { it.contains(p) }.size() }
+            // file names staged under <prefix><k>/ in each task of a process (work dir from the
+            // hash column of the run's trace.csv)
+            def traceRows = new File("${metaDir}/trace.csv").readLines().with { ls ->
+                def h = ls[0].split('\t') as List
+                ls.drop(1).collect { l -> [h, l.split('\t') as List].transpose().collectEntries { k, v -> [(k): v] } }
+            }
+            def staged    = { String proc, String prefix ->
+                traceRows.findAll { it.name.contains(proc) }.collect { t ->
+                    def (a, b) = t.hash.split('/')
+                    def d = new File("${workDir}/${a}").listFiles().find { it.name.startsWith(b) }
+                    assert d != null : "no work dir for ${t.name} (${t.hash})"
+                    d.listFiles().findAll { it.isDirectory() && it.name ==~ /${prefix}\d+/ }
+                        .sort { it.name }.collectMany { it.listFiles()*.name.sort() }
+                }
+            }
 
             assertAll(
                 // the run fails, and ONLY through the run-level gate
@@ -83,6 +98,21 @@ nextflow_workflow {
                 { assert count('PEPTIDE_RENAME_IDS') == 2 },
                 { assert count('PHYLOWGS_PARSECNVS') == 2 },
                 { assert count('PHYLOWGS_CREATEINPUTMULTI') == 1 },
+                // GBCMS genotyping and its split: once per passing patient (patB), never for patA
+                { assert names.findAll { it.contains('GBCMS_MULTI') } == ['MULTISAMPLE_NEOEDIT:GBCMS_MULTI (patB)'] },
+                { assert names.findAll { it.contains('MAF_SPLITGENOTYPED') } == ['MULTISAMPLE_NEOEDIT:MAF_SPLITGENOTYPED (patB)'] },
+                // GBCMS gets both tumors' BAM + index, in rank order, staged together per tumor
+                { assert staged('GBCMS_MULTI', 'bam') == [['s1.bam', 's1.bam.bai', 's2.bam', 's2.bam.bai']] },
+                // the joint PhyloWGS input is the genotyped per-sample MAFs, in rank order ...
+                { assert staged('PHYLOWGS_CREATEINPUTMULTI', 'maf') == [['tB1.genotyped.maf', 'tB2.genotyped.maf']] },
+                // ... while `called` (the splitter) and the per-tumor post-steps keep the
+                // pre-genotyping per-tumor MAFs
+                { assert staged('MAF_SPLITGENOTYPED', 'called') == [['tB1.bare_chrom.maf', 'tB2.bare_chrom.maf']] },
+                { assert staged('NEOEDIT_PERTUMORCOUNTS', 'maf').size() == 4 },
+                { assert staged('NEOEDIT_PERTUMORCOUNTS', 'maf').every { it == ['tB1.bare_chrom.maf', 'tB2.bare_chrom.maf'] } },
+                { assert staged('NEOEDIT_PRESENCEMATRIX', 'maf').every { it == ['tB1.bare_chrom.maf', 'tB2.bare_chrom.maf'] } },
+                // the pooled flow is gone: no imputed-sites log line
+                { assert !workflow.stdout.any { it.contains('imputed ssm sites') } },
                 { assert names.findAll { it.contains('PHYLOWGS_JOINT:') }.every { it.endsWith('(patB)') } },
                 { assert count('MUTALYZER_RETRIEVER') == 1 },
                 { assert count('NEOEDIT_VIEWMETRICS') == 4 },

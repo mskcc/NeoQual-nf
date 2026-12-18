@@ -17,7 +17,6 @@ process PHYLOWGS_CREATEINPUTMULTI {
     output:
     tuple val(pmeta), path("cnv_data.txt"), path("ssm_data.txt"), emit: phylowgsinput
     tuple val(pmeta), path("sample_order.tsv")                   , emit: order
-    tuple val(pmeta), stdout                                     , emit: imputed
     path "versions.yml"                                          , emit: versions
 
     when:
@@ -35,7 +34,6 @@ process PHYLOWGS_CREATEINPUTMULTI {
     def type_args = maf_list.indexed().collect { i, f -> "--vcf-type S${i + 1}=maf" }.join(' ')
     def maf_args  = maf_list.indexed().collect { i, f -> "S${i + 1}=${f}" }.join(' ')
     def order_cmds = id_list.indexed().collect { i, id -> "printf '%s\\t%s\\n' ${i} '${id.toString().replace("'", "'\\''")}'" }.join('\n    ')
-    def maf_files = maf_list.collect { "${it}" }.join(' ')
     """
     create_phylowgs_inputs.py \\
         ${cnv_args} \\
@@ -46,29 +44,22 @@ process PHYLOWGS_CREATEINPUTMULTI {
     { ${order_cmds}
     } > sample_order.tsv
 
-    # Imputed sites: ssm rows whose key (chrom_pos_ref_alt, as written in ssm_data.txt
-    # column 'gene') is absent from >=1 MAF after the script's chrom/FILTER rules.
-    k=0
-    for maf in ${maf_files}; do
-        k=\$((k + 1))
-        awk -F'\\t' '
-            /^#/ { next }
-            !h { for (i = 1; i <= NF; i++) c[\$i] = i; h = 1; next }
-            {
-                chr = \$c["Chromosome"]
-                if (chr !~ /^([1-9]|1[0-9]|2[0-2]|X|Y)\$/) next
-                if (\$c["FILTER"] == "TRUE") next
-                pos = \$c["Start_Position"] + 0
-                if (\$c["Variant_Type"] == "DEL") pos--
-                ref = \$c["Reference_Allele"]; alt = \$c["Tumor_Seq_Allele2"]
-                if (ref == "-") ref = "I"
-                if (alt == "-") alt = "D"
-                print chr "_" pos "_" ref "_" alt
-            }' \$maf | sort -u > keys_\$k.keys
-    done
-    cat *.keys | sort | uniq -c | awk -v n=${maf_list.size()} '\$1 < n { print \$2 }' | sort > partial.keys
-    tail -n +2 ssm_data.txt | cut -f2 | sort | comm -12 - partial.keys | wc -l | tr -d ' \\n'
-    rm -f *.keys
+    # Every ssm row must carry exactly ${maf_list.size()} comma-separated a and d values (one per sample)
+    # and the file must have rows: a short row or a header-only file fails the task, never
+    # reaches PhyloWGS (spec amendment 2026-12-17, Ruling 7).
+    awk -F'\\t' -v s=${maf_list.size()} '
+        NR == 1 { for (i = 1; i <= NF; i++) c[\$i] = i
+                  if (!("a" in c) || !("d" in c)) { print "PHYLOWGS_CREATEINPUTMULTI: ssm_data.txt has no a/d column: " \$0 > "/dev/stderr"; nohdr = 1; exit 1 }
+                  next }
+        { n++
+          na = split(\$c["a"], av, ","); nd = split(\$c["d"], dv, ",")
+          if (na != s || nd != s) { bad++; if (!ex) ex = \$0 } }
+        END {
+            if (nohdr)   exit 1
+            if (NR == 0) { print "PHYLOWGS_CREATEINPUTMULTI: ssm_data.txt is empty" > "/dev/stderr"; exit 1 }
+            if (n == 0)  { print "PHYLOWGS_CREATEINPUTMULTI: ssm_data.txt has 0 ssm rows" > "/dev/stderr"; exit 1 }
+            if (bad)     { print "PHYLOWGS_CREATEINPUTMULTI: " bad " of " n " ssm row(s) do not have exactly " s " a/d values, e.g. " ex > "/dev/stderr"; exit 1 }
+        }' ssm_data.txt
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":
@@ -84,7 +75,6 @@ process PHYLOWGS_CREATEINPUTMULTI {
     touch ssm_data.txt
     { ${order_cmds}
     } > sample_order.tsv
-    printf 0
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":

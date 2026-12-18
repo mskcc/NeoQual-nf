@@ -14,6 +14,8 @@ nextflow_process {
     // by running create_phylowgs_inputs.py on the committed fixture:
     //   s1.maf 267 sites, s2.maf 243 sites, union 267 (all pass chrom/FILTER);
     //   254 ssm rows survive the script's CN-region filter; 23 of those are absent from s2.
+    // (In the pipeline the inputs are MAF_SPLITGENOTYPED's genotyped MAFs, so no site is absent;
+    // here the script's own imputation still fires on the pooled fixture.)
 
     test("two_samples") {
 
@@ -69,8 +71,8 @@ nextflow_process {
                 // NOTE: the second value below is the script's own imputation, not independently derived.
                 { assert bySite['2_38301947_C_T'][2] == '331,323' },
                 { assert bySite['2_38301947_C_T'][3] == '339,323' },
-                { assert process.out.imputed[0][1].toString().trim() == '23' },
-                { assert process.out.imputed[0][0].id == 'pat' }
+                // the module's imputed-sites counter is gone (Ruling 7): no such output
+                { assert !process.out.containsKey('imputed') }
             )
         }
     }
@@ -100,6 +102,113 @@ nextflow_process {
                 { assert path(process.out.order[0][1]).readLines() == ['0\ttumA', '1\ttumB'] },
                 { assert process.out.phylowgsinput[0][1].toString().endsWith('cnv_data.txt') },
                 { assert process.out.phylowgsinput[0][2].toString().endsWith('ssm_data.txt') }
+            )
+        }
+    }
+
+    // The module's check on its own ssm_data.txt (Ruling 7): every row has exactly S a and S d
+    // values, and there are rows. The real script cannot write a malformed file from MAF input
+    // (a variant missing from one MAF is imputed, not left short), so these run containerless
+    // against tests/fixtures/multisample/fake_create_phylowgs_inputs.py (see that file).
+    def fakeCpiBin = { String pd ->
+        def d = java.nio.file.Files.createTempDirectory('cpi_bin')
+        java.nio.file.Files.createSymbolicLink(d.resolve('create_phylowgs_inputs.py'),
+            java.nio.file.Paths.get("${pd}/tests/fixtures/multisample/fake_create_phylowgs_inputs.py"))
+        d.toString()
+    }
+    def twoSampleInput = { String pd -> """
+                input[0] = [
+                    [ id:'pat', n_samples:2 ],
+                    [ 'tumA', 'tumB' ],
+                    [ file("${pd}/tests/fixtures/multisample/s1.maf", checkIfExists: true),
+                      file("${pd}/tests/fixtures/multisample/s2.maf", checkIfExists: true) ],
+                    [ file("${pd}/tests/fixtures/multisample/s1.cnvs.txt", checkIfExists: true),
+                      file("${pd}/tests/fixtures/multisample/s2.cnvs.txt", checkIfExists: true) ]
+                ]
+                """ }
+
+    test("well_formed_ssm_passes_the_check") {
+
+        // positive control for the three failure cases below: the fake path itself succeeds
+        config "../../../../../tests/config/createinput_fake.config"
+        def bin = fakeCpiBin(projectDir.toString())
+
+        when {
+            params {
+                fake_cpi_bin  = bin
+                fake_cpi_mode = 'ok'
+            }
+            process { twoSampleInput(projectDir.toString()) }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert path(process.out.phylowgsinput[0][2]).readLines().size() == 3 },
+                { assert path(process.out.order[0][1]).readLines() == ['0\ttumA', '1\ttumB'] }
+            )
+        }
+    }
+
+    test("fails_when_a_sample_column_is_missing") {
+
+        config "../../../../../tests/config/createinput_fake.config"
+        def bin = fakeCpiBin(projectDir.toString())
+
+        when {
+            params {
+                fake_cpi_bin  = bin
+                fake_cpi_mode = 'short'
+            }
+            process { twoSampleInput(projectDir.toString()) }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('1 of 2 ssm row(s) do not have exactly 2 a/d values') }
+            )
+        }
+    }
+
+    test("fails_when_ssm_has_no_d_column") {
+
+        config "../../../../../tests/config/createinput_fake.config"
+        def bin = fakeCpiBin(projectDir.toString())
+
+        when {
+            params {
+                fake_cpi_bin  = bin
+                fake_cpi_mode = 'no_d'
+            }
+            process { twoSampleInput(projectDir.toString()) }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('ssm_data.txt has no a/d column') }
+            )
+        }
+    }
+
+    test("fails_when_ssm_has_no_rows") {
+
+        config "../../../../../tests/config/createinput_fake.config"
+        def bin = fakeCpiBin(projectDir.toString())
+
+        when {
+            params {
+                fake_cpi_bin  = bin
+                fake_cpi_mode = 'no_rows'
+            }
+            process { twoSampleInput(projectDir.toString()) }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('ssm_data.txt has 0 ssm rows') }
             )
         }
     }

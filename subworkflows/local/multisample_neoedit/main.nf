@@ -7,6 +7,8 @@ include { MAF_NORMALISE_CHROM            } from '../../../modules/local/maf/norm
 include { HLA_CHECK                       } from '../../../modules/local/hla/check/main'
 include { NEOEDIT_VIEWMETRICS             } from '../../../modules/local/neoedit/viewmetrics/main'
 include { PATIENT_UNION_MAF               } from '../../../modules/local/maf/union/main'
+include { GBCMS_MULTI                     } from '../../../modules/local/gbcms/multibam/main'
+include { MAF_SPLITGENOTYPED              } from '../../../modules/local/maf/splitgenotyped/main'
 include { MULTISAMPLE_PEPTIDES            } from '../multisample_peptides/main'
 include { NEOANTIGENUTILS_CONVERTANNOTJSON } from '../../../modules/msk/neoantigenutils/convertannotjson/main'
 include { NEOEDIT_PERTUMORCOUNTS          } from '../../../modules/local/neoedit/pertumorcounts/main'
@@ -31,7 +33,8 @@ def readViewMetrics(java.nio.file.Path tsv) {
 
 /*
  * MULTISAMPLE_NEOEDIT: HLA check -> per-patient union MAF -> ONE peptide/netMHC run per
- * patient on that union MAF (MULTISAMPLE_PEPTIDES) -> per-patient joint PhyloWGS fit ->
+ * patient on that union MAF (MULTISAMPLE_PEPTIDES); GBCMS genotyping of every union site in
+ * every tumor's BAM -> per-sample genotyped MAFs -> per-patient joint PhyloWGS fit ->
  * per-tumor summ.json view -> generate_input per view on the UNION inputs ->
  * NeoantigenEditing per view, plus the per-tumor Option B outputs (NEOEDIT_PERTUMORCOUNTS /
  * NEOEDIT_PRESENCEMATRIX). NeoantigenEditing steps 3-4 (the primary/later pair step) are not
@@ -44,7 +47,7 @@ def readViewMetrics(java.nio.file.Path tsv) {
  *
  * take:
  *   ch_tumors_in     [ meta(id, patient, order, idx), maf, facets_hisens_cncf, hla, bam, bai ]  (MULTISAMPLE_INPUT.out.tumors;
- *                    bam/bai are carried through the gate and the chrom normalisation, unused until GBCMS)
+ *                    bam/bai are carried through the gate and the chrom normalisation to GBCMS_MULTI)
  *   ch_patients      [ pmeta(id=patient, n_samples), [tumor metas sorted by order] ]  (MULTISAMPLE_INPUT.out.patients)
  *   ch_hla_string    [ meta(id=tumor), HLA string ]  (NEOANTIGENUTILS_GENERATEHLASTRING per tumor; the alleles netMHC runs with)
  *   ch_reference_fasta  value: reference genome FASTA   (GENERATE_MUTATED_PEPTIDES)
@@ -149,17 +152,16 @@ workflow MULTISAMPLE_NEOEDIT {
     ch_versions = ch_versions.mix(PHYLOWGS_PARSECNVS.out.versions)
 
     //
-    // Per patient: ONE rank-sorted [idx, id, maf, cnv] stream -> the three parallel lists
-    // PHYLOWGS_CREATEINPUTMULTI requires (building them from separate joins would let
-    // samples swap silently; see the contract in createinputmulti/main.nf).
+    // Per patient: ONE rank-sorted [idx, id, maf, cnv, bam, bai] stream. Every per-patient list
+    // below (union MAF, GBCMS BAMs/indexes, splitter `called` MAFs, joint MAFs/CNVs) is a column
+    // of it, never a separate join: GBCMS_MULTI's index-pairing check cannot see a swap between
+    // two same-named BAMs, and PhyloWGS labels samples by position (see the contracts in
+    // createinputmulti/main.nf and gbcms/multibam/main.nf).
     //
-    ch_maf_cnv = ch_tumors
-        .map { meta, maf, _facets, _hla, _bam, _bai -> [meta.id, meta, maf] }
+    ch_patient_stream = ch_tumors
+        .map { meta, maf, _facets, _hla, bam, bai -> [meta.id, meta, maf, bam, bai] }
         .join(PHYLOWGS_PARSECNVS.out.cnv.map { meta, cnv -> [meta.id, cnv] }, failOnDuplicate: true)
-        .map { _id, meta, maf, cnv -> [meta, maf, cnv] }
-
-    ch_joint_in = ch_maf_cnv
-        .map { meta, maf, cnv -> [meta.patient, [meta.idx, meta.id, maf, cnv]] }
+        .map { _id, meta, maf, bam, bai, cnv -> [meta.patient, [meta.idx, meta.id, maf, cnv, bam, bai]] }
         .groupTuple()
         // only HLA-passed patients; failOnMismatch: a passed patient that lost all its tumors
         // on the way here is an error, not a silent drop
@@ -172,20 +174,68 @@ workflow MULTISAMPLE_NEOEDIT {
             if (ranked.collect { it[0] } != (0..<ranked.size()).toList()) {
                 error "MULTISAMPLE_NEOEDIT (${patient}): tumor idx values are not a 0-based dense rank: ${ranked.collect { it[0] }}"
             }
-            [pmeta, ranked.collect { it[1] }, ranked.collect { it[2] }, ranked.collect { it[3] }]
+            // [pmeta, ids, mafs, cnvs, bams, bais]
+            [pmeta] + (1..5).collect { c -> ranked.collect { it[c] } }
         }
 
     //
-    // Per patient: the union MAF, and the peptide/netMHC stage on it. Both read the SAME
-    // rank-sorted stream the joint input uses (primary first), so no join can reorder or swap
-    // a tumor between PhyloWGS, the union MAF and the per-tumor post-step below.
+    // Per patient: the union MAF (annotation, one row per variant; peptides, netMHC and every
+    // view's generate_input read it -- Ruling 9) and the GBCMS site list derived from it, in
+    // the contig style of params.gbcms_fasta_fai (Rulings 3-4). The per-tumor MAFs here are
+    // the PRE-genotyping (MAF_NORMALISE_CHROM) ones; they also define `called` for the splitter
+    // and the per-tumor post-steps (NEOEDIT_PERTUMORCOUNTS / NEOEDIT_PRESENCEMATRIX).
     //
-    ch_patient_mafs = ch_joint_in.map { pmeta, ids, mafs, _cnvs -> [pmeta, ids, mafs] }
+    ch_patient_mafs = ch_patient_stream.map { pmeta, ids, mafs, _cnvs, _bams, _bais -> [pmeta, ids, mafs] }
 
-    // The GBCMS reference's .fai fixes the contig style of the site list PATIENT_UNION_MAF
-    // writes next to the union MAF (`sites`; consumed once GBCMS_MULTI is wired in).
-    PATIENT_UNION_MAF(ch_patient_mafs, channel.value(file(params.gbcms_fasta_fai, checkIfExists: true)))
+    ch_gbcms_fai = channel.value(file(params.gbcms_fasta_fai, checkIfExists: true))
+    PATIENT_UNION_MAF(ch_patient_mafs, ch_gbcms_fai)
     ch_versions = ch_versions.mix(PATIENT_UNION_MAF.out.versions.first())
+
+    //
+    // Per patient: genotype every union site in every tumor's BAM (GBCMS_MULTI, one job per
+    // patient), then split the S-rows-per-variant table into one MAF per tumor carrying real
+    // counts (MAF_SPLITGENOTYPED). Replaces the pooled per-tumor MAFs as the PhyloWGS input: a
+    // variant a tumor did not call now gets its own read counts there instead of an imputed
+    // depth. A GBCMS failure fails the run (errorStrategy finish), not only that patient
+    // (spec amendment 2026-12-17, risk 1 / open question 3).
+    //
+    ch_gbcms_in = ch_patient_stream
+        .map { pmeta, ids, _mafs, _cnvs, bams, bais -> [pmeta.id, pmeta, ids, bams, bais] }
+        .join(PATIENT_UNION_MAF.out.sites.map { pmeta, sites -> [pmeta.id, sites] },
+              failOnMismatch: true, failOnDuplicate: true)
+        .map { _patient, pmeta, ids, bams, bais, sites -> [pmeta, ids, bams, bais, sites] }
+
+    GBCMS_MULTI(
+        ch_gbcms_in,
+        channel.value(file(params.gbcms_fasta, checkIfExists: true)),
+        ch_gbcms_fai
+    )
+    ch_versions = ch_versions.mix(GBCMS_MULTI.out.versions.first())
+
+    ch_split_in = ch_patient_stream
+        .map { pmeta, ids, mafs, _cnvs, _bams, _bais -> [pmeta.id, pmeta, ids, mafs] }
+        .join(GBCMS_MULTI.out.maf.map { pmeta, gt -> [pmeta.id, gt] },
+              failOnMismatch: true, failOnDuplicate: true)
+        .join(PATIENT_UNION_MAF.out.maf.map { pmeta, union -> [pmeta.id, union] },
+              failOnMismatch: true, failOnDuplicate: true)
+        .map { _patient, pmeta, ids, mafs, gt, union -> [pmeta, ids, gt, union, mafs] }
+
+    MAF_SPLITGENOTYPED(ch_split_in)
+    ch_versions = ch_versions.mix(MAF_SPLITGENOTYPED.out.versions.first())
+
+    //
+    // Per patient: the joint PhyloWGS input [pmeta, ids, genotyped per-sample MAFs, cnvs].
+    // The genotyped MAFs come back from MAF_SPLITGENOTYPED in sample_ids order; checkGenotypedOrder
+    // asserts that by name before they are paired with the stream's ids and CNVs.
+    //
+    ch_joint_in = ch_patient_stream
+        .map { pmeta, ids, _mafs, cnvs, _bams, _bais -> [pmeta.id, pmeta, ids, cnvs] }
+        .join(MAF_SPLITGENOTYPED.out.mafs.map { pmeta, gmafs -> [pmeta.id, gmafs] },
+              failOnMismatch: true, failOnDuplicate: true)
+        .map { _patient, pmeta, ids, cnvs, gmafs ->
+            checkGenotypedOrder(pmeta, ids, gmafs)
+            [pmeta, ids, gmafs, cnvs]
+        }
 
     // The patient's HLA is the PRIMARY tumor's (idx == 0), released only after HLA_CHECK
     // passed, so netMHC runs with alleles every tumor of the patient shares. generate_input
@@ -212,10 +262,6 @@ workflow MULTISAMPLE_NEOEDIT {
 
     PHYLOWGS_JOINT(ch_joint_in)
     ch_versions = ch_versions.mix(PHYLOWGS_JOINT.out.versions)
-
-    PHYLOWGS_JOINT.out.imputed.subscribe { pmeta, count ->
-        log.info "multisample: ${pmeta.id}: ${count} imputed ssm sites (absent from >=1 tumor MAF)"
-    }
 
     //
     // Joint outputs per (patient, engine). meta.engine is added here and keys every join
@@ -428,6 +474,18 @@ def checkViewInputs(Map vmeta, String maf_name, String summ_name) {
     }
     if (summ_name != "${vmeta.id}.summ.json.gz") {
         error "MULTISAMPLE_NEOEDIT (${vmeta.id}): generate_input must be given this view's own summ (${vmeta.id}.summ.json.gz), got ${summ_name}"
+    }
+    return true
+}
+
+// The genotyped per-sample MAFs handed to PHYLOWGS_CREATEINPUTMULTI must be `<id>.genotyped.maf`
+// for the stream's ids, in that order: CREATEINPUTMULTI labels samples by position only, so a
+// reordered list would silently give one tumor another's counts.
+def checkGenotypedOrder(Map pmeta, List ids, gmafs) {
+    def names = (gmafs instanceof List ? gmafs : [gmafs]).collect { it.name }
+    def expected = ids.collect { "${it}.genotyped.maf".toString() }
+    if (names != expected) {
+        error "MULTISAMPLE_NEOEDIT (${pmeta.id}): genotyped MAFs ${names} do not match the rank-ordered sample ids (expected ${expected})"
     }
     return true
 }

@@ -154,4 +154,99 @@ nextflow_function {
             assert function.failed
         }
     }
+
+    // checkGenotypedOrder: MAF_SPLITGENOTYPED's per-sample MAFs must be <id>.genotyped.maf for the
+    // stream's rank-ordered ids before they are paired with the ids and CNVs for PhyloWGS (which
+    // labels samples by position only). Like checkViewInputs, only a code change could break
+    // this, so it is tested directly.
+    test("genotyped MAFs in rank order pass") {
+
+        function "checkGenotypedOrder"
+
+        when {
+            function {
+                """
+                input[0] = [id: 'patA', n_samples: 2]
+                input[1] = ['tA2', 'tA1']
+                input[2] = [file('/x/split/tA2.genotyped.maf'), file('/x/split/tA1.genotyped.maf')]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result == true }
+            )
+        }
+    }
+
+    test("genotyped MAFs out of rank order fail") {
+
+        function "checkGenotypedOrder"
+
+        when {
+            function {
+                """
+                input[0] = [id: 'patA', n_samples: 2]
+                input[1] = ['tA2', 'tA1']
+                input[2] = [file('/x/split/tA1.genotyped.maf'), file('/x/split/tA2.genotyped.maf')]
+                """
+            }
+        }
+
+        then {
+            def msg = "genotyped MAFs [tA1.genotyped.maf, tA2.genotyped.maf] do not match the rank-ordered sample ids (expected [tA2.genotyped.maf, tA1.genotyped.maf])"
+            assertAll(
+                { assert function.failed },
+                { assert function.stdout.any { it.contains(msg) } || function.errorReport.contains(msg) }
+            )
+        }
+    }
+
+    test("a missing genotyped MAF fails") {
+
+        function "checkGenotypedOrder"
+
+        when {
+            function {
+                """
+                input[0] = [id: 'patA', n_samples: 2]
+                input[1] = ['tA1', 'tA2']
+                input[2] = file('/x/split/tA1.genotyped.maf')
+                """
+            }
+        }
+
+        then {
+            def msg = "genotyped MAFs [tA1.genotyped.maf] do not match the rank-ordered sample ids"
+            assertAll(
+                { assert function.failed },
+                { assert function.stdout.any { it.contains(msg) } || function.errorReport.contains(msg) }
+            )
+        }
+    }
+
+    test("a pre-genotyping MAF in place of a genotyped one fails") {
+
+        function "checkGenotypedOrder"
+
+        when {
+            function {
+                """
+                input[0] = [id: 'patA', n_samples: 2]
+                input[1] = ['tA1', 'tA2']
+                input[2] = [file('/x/tA1.bare_chrom.maf'), file('/x/tA2.bare_chrom.maf')]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.failed },
+                { assert function.stdout.any { it.contains('do not match the rank-ordered sample ids') } ||
+                         function.errorReport.contains('do not match the rank-ordered sample ids') }
+            )
+        }
+    }
 }

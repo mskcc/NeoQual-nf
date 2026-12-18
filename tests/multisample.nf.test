@@ -67,6 +67,12 @@ nextflow_pipeline {
                 { assert pan_tasks.size() == 4 },
                 { assert restore_tasks.size() == 8 },
                 { assert published.findAll { it ==~ /^patient[AB]\/neoedit\/patient[AB]\.union\.maf$/ }.size() == 2 },
+                // --- GBCMS genotyping: one GBCMS_MULTI and one split per patient; the genotyped
+                // table and the genotype metrics are published, the per-sample MAFs are not ---
+                { assert tasks.findAll { it.name.contains(':MULTISAMPLE_NEOEDIT:GBCMS_MULTI') }.collect { it.name.replaceAll(/.*\((.*)\)$/, '$1') }.toSet() == ['patientA', 'patientB'] as Set },
+                { assert tasks.findAll { it.name.contains(':MULTISAMPLE_NEOEDIT:GBCMS_MULTI') }.size() == 2 },
+                { assert tasks.findAll { it.name.contains(':MULTISAMPLE_NEOEDIT:MAF_SPLITGENOTYPED') }.size() == 2 },
+                { assert published.findAll { it.contains('/genotyped/') }.toSet() == ['patientA', 'patientB'].collectMany { p -> ["${p}/genotyped/${p}.genotyped.maf".toString(), "${p}/genotyped/${p}.genotype_metrics.tsv".toString()] }.toSet() },
                 // --- only LEGACY-id netMHC artifacts are published (Ruling 5) ---
                 // the restored TSVs (MUT/WT x pan/stab per patient) and the rename sidecars are,
                 { assert published.findAll { it ==~ /^patient[AB]\/neoantigenutils\/patient[AB]\.(MUT|WT)\.(PAN|STAB)\.tsv$/ }.size() == 8 },
@@ -270,7 +276,7 @@ nextflow_pipeline {
                 { assert workflow.success },
                 { assert processes.every { !(it ==~ /.*(MULTISAMPLE|SELECTVIEW|CREATEINPUTMULTI).*/) } },
                 // nothing from the patient-level peptide/netMHC stage or the per-tumor post-step
-                { assert processes.every { !(it ==~ /.*(PATIENT_UNION_MAF|PEPTIDE_RENAME_IDS|PEPTIDE_RESTORE_IDS|NETMHC_SCATTER|NEOEDIT_PERTUMORCOUNTS|NEOEDIT_PRESENCEMATRIX|MAF_NORMALISE_CHROM|HLA_CHECK).*/) } },
+                { assert processes.every { !(it ==~ /.*(PATIENT_UNION_MAF|GBCMS_MULTI|MAF_SPLITGENOTYPED|PEPTIDE_RENAME_IDS|PEPTIDE_RESTORE_IDS|NETMHC_SCATTER|NEOEDIT_PERTUMORCOUNTS|NEOEDIT_PRESENCEMATRIX|MAF_NORMALISE_CHROM|HLA_CHECK).*/) } },
                 // the HLA string still comes from inside GENERATE_MUTATED_PEPTIDES, not top level
                 { assert processes.findAll { it.contains('GENERATEHLASTRING') }.every { it.contains('GENERATE_MUTATED_PEPTIDES:') } },
                 { assert processes.any { it.contains('PHYLOWGS:PHYLOWGS_CREATEINPUT') } },
