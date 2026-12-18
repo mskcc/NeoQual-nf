@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Split GetBaseCountsMultiSample's genotyped multi-sample MAF into per-sample MAFs.
+
+Amendment 2026-12-17, Ruling 6. GBCMS (`--omaf`) writes one row per (variant, sample) and keeps
+only Hugo_Symbol / Variant_Classification / Caller of the annotation, so each output row is the
+patient UNION MAF's full row for that variant with:
+  t_ref_count, t_alt_count  <- GBCMS t_ref_count, t_alt_count of that sample
+  t_depth                   <- GBCMS t_total_count
+  Tumor_Sample_Barcode      <- the sample id
+  FILTER                    <- empty (create_phylowgs_inputs.py drops FILTER == "TRUE")
+  called                    <- TRUE/FALSE: the variant is a row of that tumor's own (pre-genotyping)
+                               MAF (Ruling 5)
+  Chromosome                <- bare (Ruling 4; GBCMS writes the FASTA's style, maybe "chr1")
+t_depth, FILTER and called are appended to the header when the union lacks them.
+
+Rows are matched by key (Chromosome without "chr", Start_Position, Reference_Allele,
+Tumor_Seq_Allele2) and sample, never by row order (real GBCMS sorts by position). Union rows on
+non-canonical contigs (the GBCMS site list omits them; PhyloWGS drops them) are skipped and
+counted. Hard errors, each naming counts: a variant without exactly one row per sample, an
+unexpected sample id, a variant in only one of the union / genotyped tables, a count that is not
+a non-negative integer, a Hugo_Symbol / Variant_Classification disagreement with the union row,
+a called variant absent from the union, and frac_zero_depth_cells > --max-zero-depth-frac.
+Zero-depth cells (t_ref + t_alt == 0) are kept as 0/0, never imputed (Ruling 8).
+"""
+import argparse
+import csv
+import os
+import re
+import statistics
+import sys
+
+from union_maf import CANONICAL, _clean, norm_chrom, read_maf
+
+KEY = ["Chromosome", "Start_Position", "Reference_Allele", "Tumor_Seq_Allele2"]
+BARCODE = "Tumor_Sample_Barcode"
+COUNTS = ["t_ref_count", "t_alt_count", "t_total_count"]
+AGREE = ["Hugo_Symbol", "Variant_Classification"]
+GENOTYPED_REQUIRED = KEY + [BARCODE] + COUNTS + AGREE
+ADDED = ["t_depth", "FILTER", "called"]
+METRIC_NAMES = ["sample_ids", "n_variants", "n_variants_noncanonical", "n_samples", "n_cells",
+                "n_zero_depth_cells", "frac_zero_depth_cells", "n_called_cells",
+                "n_genotyped_only_cells", "n_multiallelic_positions", "n_called", "median_depth",
+                "n_alt_support_ge1"]
+_UINT = re.compile(r"^[0-9]+$")
+
+
+def variant_key(r):
+    return (norm_chrom(r["Chromosome"]), r["Start_Position"], r["Reference_Allele"],
+            r["Tumor_Seq_Allele2"])
+
+
+def read_genotyped(path):
+    """dict[(chrom, pos, ref, alt)][sample] = {t_ref_count, t_alt_count, t_total_count (ints),
+    Hugo_Symbol, Variant_Classification}. Chromosome is compared bare."""
+    _, header, rows = read_maf(path)
+    missing = [c for c in GENOTYPED_REQUIRED if c not in header]
+    if missing:
+        raise ValueError(f"{path}: genotyped MAF lacks column(s) {missing}")
+    out, n_dup, bad = {}, 0, []
+    for r in rows:
+        cells = out.setdefault(variant_key(r), {})
+        s = r[BARCODE]
+        n_dup += s in cells
+        vals = {c: r[c] for c in COUNTS}
+        bad += [v for v in vals.values() if not _UINT.match(v)]
+        cells[s] = dict({c: int(v) if _UINT.match(v) else None for c, v in vals.items()},
+                        **{c: r[c] for c in AGREE})
+    if bad:
+        raise ValueError(f"{path}: {len(bad)} count cell(s) are not non-negative integers, "
+                         f"e.g. {bad[:3]}")
+    if n_dup:
+        raise ValueError(f"{path}: {n_dup} repeated (variant, sample) row(s)")
+    return out
+
+
+def read_union(path):
+    """(comments, header, rows) of the union MAF."""
+    return read_maf(path)
+
+
+def _canonical_union(union_rows):
+    index, n_noncanon = {}, 0
+    for r in union_rows:
+        if norm_chrom(r["Chromosome"]) not in CANONICAL:
+            n_noncanon += 1
+            continue
+        k = variant_key(r)
+        if k in index:
+            raise ValueError(f"union MAF: variant {k} appears twice (key Chromosome, "
+                             f"Start_Position, Reference_Allele, Tumor_Seq_Allele2)")
+        index[k] = r
+    if not index:
+        raise ValueError(f"union MAF: no rows on canonical contigs ({n_noncanon} non-canonical)")
+    return index, n_noncanon
+
+
+def _check_tables(index, genotyped, samples):
+    only_u = [k for k in index if k not in genotyped]
+    only_g = [k for k in genotyped if k not in index]
+    msgs = []
+    if only_u:
+        msgs.append(f"{len(only_u)} union variant(s) are not in the genotyped table, e.g. {only_u[0]}")
+    if only_g:
+        msgs.append(f"{len(only_g)} variant(s) in the genotyped table are not in the union, "
+                    f"e.g. {only_g[0]}")
+    if msgs:
+        raise ValueError("; ".join(msgs))
+    expected = set(samples)
+    unexpected = {}
+    for cells in genotyped.values():
+        for s in cells:
+            if s not in expected:
+                unexpected[s] = unexpected.get(s, 0) + 1
+    if unexpected:
+        raise ValueError(f"unexpected sample id(s) in the genotyped table: {unexpected} "
+                         f"(rows per id); expected {samples}")
+    bad = {k: cells for k, cells in genotyped.items() if len(cells) != len(samples)}
+    if bad:
+        k, cells = next(iter(bad.items()))
+        absent = {s: sum(s not in c for c in bad.values()) for s in samples}
+        raise ValueError(
+            f"{len(bad)} of {len(genotyped)} variant(s) do not have one row per sample: e.g. {k} "
+            f"has {len(cells)} row(s), expected {len(samples)}; missing cells per sample: "
+            f"{ {s: n for s, n in absent.items() if n} }")
+
+
+def _check_agree(index, genotyped):
+    bad = {c: 0 for c in AGREE}
+    for k, cells in genotyped.items():
+        for cell in cells.values():
+            for c in AGREE:
+                bad[c] += _clean(cell[c]) != _clean(index[k][c])
+    n = sum(bad.values())
+    if n:
+        raise ValueError(f"{n} genotyped row(s) disagree with the union row: "
+                         f"{ {c: v for c, v in bad.items() if v} }")
+
+
+def _check_called(index, samples, called_by_sample):
+    if len(set(samples)) != len(samples) or not samples:
+        raise ValueError(f"--samples must be non-empty and unique; got {samples}")
+    if set(called_by_sample) != set(samples):
+        raise ValueError(f"called MAFs given for {sorted(called_by_sample)}, samples are {samples}")
+    for s in samples:
+        keys = {k for k in called_by_sample[s] if k[0] in CANONICAL}
+        absent = keys - index.keys()
+        if absent:
+            raise ValueError(f"{s}: {len(absent)} called variant(s) not in the union, "
+                             f"e.g. {sorted(absent)[0]}")
+
+
+def split(union_rows, genotyped, samples, called_by_sample):
+    """(dict[sample] -> output rows in union order, metrics). Raises ValueError."""
+    index, n_noncanon = _canonical_union(union_rows)
+    _check_called(index, samples, called_by_sample)
+    _check_tables(index, genotyped, samples)
+    _check_agree(index, genotyped)
+    per = {s: [] for s in samples}
+    for k, u in index.items():
+        for s in samples:
+            c = genotyped[k][s]
+            per[s].append(dict(u, **{
+                "Chromosome": k[0], BARCODE: s, "t_ref_count": str(c["t_ref_count"]),
+                "t_alt_count": str(c["t_alt_count"]), "t_depth": str(c["t_total_count"]),
+                "FILTER": "", "called": "TRUE" if k in called_by_sample[s] else "FALSE"}))
+    return per, _metrics(index, per, samples, n_noncanon)
+
+
+def _metrics(index, per, samples, n_noncanon):
+    depth = {s: [int(r["t_ref_count"]) + int(r["t_alt_count"]) for r in per[s]] for s in samples}
+    n_cells = len(index) * len(samples)
+    n_zero = sum(d == 0 for s in samples for d in depth[s])
+    n_called = [sum(r["called"] == "TRUE" for r in per[s]) for s in samples]
+    positions = {}
+    for k in index:
+        positions[k[:2]] = positions.get(k[:2], 0) + 1
+    med = [statistics.median(depth[s]) for s in samples]
+    return {
+        "sample_ids": list(samples),
+        "n_variants": len(index),
+        "n_variants_noncanonical": n_noncanon,
+        "n_samples": len(samples),
+        "n_cells": n_cells,
+        "n_zero_depth_cells": n_zero,
+        "frac_zero_depth_cells": n_zero / n_cells,
+        "n_called_cells": sum(n_called),
+        "n_genotyped_only_cells": n_cells - sum(n_called),
+        "n_multiallelic_positions": sum(n > 1 for n in positions.values()),
+        "n_called": n_called,
+        "median_depth": [int(m) if m == int(m) else m for m in med],
+        "n_alt_support_ge1": [sum(int(r["t_alt_count"]) >= 1 for r in per[s]) for s in samples],
+    }
+
+
+def write_metrics(path, m):
+    with open(path, "w") as fh:
+        fh.write("metric\tvalue\n")
+        for k in METRIC_NAMES:
+            v = m[k]
+            v = ",".join(map(str, v)) if isinstance(v, list) else (
+                f"{v:.6g}" if isinstance(v, float) else v)
+            fh.write(f"{k}\t{v}\n")
+
+
+def write_maf(path, comments, header, rows):
+    if "called" in header:
+        raise ValueError("union MAF already has a 'called' column")
+    fields = header + [c for c in ADDED if c not in header]
+    with open(path, "w", newline="") as fh:
+        for c in comments:
+            fh.write(c + "\n")
+        w = csv.DictWriter(fh, fieldnames=fields, delimiter="\t", quoting=csv.QUOTE_NONE,
+                           quotechar=None, extrasaction="raise", lineterminator="\n")
+        w.writeheader()
+        w.writerows(rows)
+
+
+def parse_called(items, ap):
+    out = {}
+    for it in items:
+        sid, sep, path = it.partition("=")
+        if not sep or not sid or not path or sid in out:
+            ap.error(f"--called: bad or repeated entry {it!r} (want <sample_id>=<maf>)")
+        out[sid] = {variant_key(r) for r in read_maf(path)[2]}
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--genotyped", required=True, help="GBCMS --omaf output")
+    ap.add_argument("--union", required=True, help="the patient's union MAF")
+    ap.add_argument("--samples", nargs="+", required=True, help="sample ids in rank order")
+    ap.add_argument("--called", nargs="+", required=True, help="<sample_id>=<per-tumor MAF>")
+    ap.add_argument("--out-dir", required=True)
+    ap.add_argument("--metrics", required=True)
+    ap.add_argument("--max-zero-depth-frac", type=float, default=0.05)
+    a = ap.parse_args(argv)
+    try:
+        called = parse_called(a.called, ap)
+        comments, header, urows = read_union(a.union)
+        per, m = split(urows, read_genotyped(a.genotyped), a.samples, called)
+        write_metrics(a.metrics, m)
+        if m["frac_zero_depth_cells"] > a.max_zero_depth_frac:
+            raise ValueError(
+                f"frac_zero_depth_cells {m['frac_zero_depth_cells']:.6g} "
+                f"({m['n_zero_depth_cells']} of {m['n_cells']} cells) > --max-zero-depth-frac "
+                f"{a.max_zero_depth_frac}: wrong BAM, capture kit or contig set?")
+        for s in a.samples:
+            write_maf(os.path.join(a.out_dir, f"{s}.genotyped.maf"), comments, header, per[s])
+    except ValueError as e:
+        print(f"split_genotyped_maf: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

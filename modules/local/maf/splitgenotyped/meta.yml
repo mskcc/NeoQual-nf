@@ -1,0 +1,84 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nf-core/modules/master/modules/meta-schema.json
+name: "maf_splitgenotyped"
+description: >
+  Split one patient's GBCMS genotyped MAF (GBCMS_MULTI, S rows per variant) into one MAF per
+  tumor (bin/split_genotyped_maf.py; spec amendment 2026-12-17, Ruling 6). Each output row is the
+  union MAF's full annotation row with that tumor's GBCMS t_ref_count / t_alt_count,
+  t_depth = t_total_count, Tumor_Sample_Barcode = the sample id, FILTER empty, Chromosome bare and
+  a `called` TRUE/FALSE column (membership in that tumor's own pre-genotyping MAF). Rows are
+  matched by (bare Chromosome, Start_Position, Reference_Allele, Tumor_Seq_Allele2) and sample,
+  never by row order. Union rows on non-canonical contigs are skipped and counted. Fails, naming
+  counts, on a variant without exactly one row per sample, an unexpected sample id, a variant in
+  only one of the two tables, a repeated (variant, sample) row, a count that is not a non-negative
+  integer, a Hugo_Symbol / Variant_Classification disagreement with the union row, a called
+  variant absent from the union, or frac_zero_depth_cells above --max-zero-depth-frac (default
+  0.05; the metrics are still written). Zero-depth cells stay 0/0 (never imputed). Fails before
+  running when sample_ids and called_mafs differ in length or an id repeats, is empty, or holds
+  '=', '/' or whitespace.
+keywords:
+  - maf
+  - multisample
+  - gbcms
+  - genotyping
+tools:
+  - "split_genotyped_maf":
+      description: "split a GBCMS multi-sample MAF into per-sample MAFs (bin/split_genotyped_maf.py)"
+      homepage: "https://github.com/mskcc-omics-workflows/neoantigen-nf"
+      identifier: ""
+input:
+  - - pmeta:
+        type: map
+        description: Groovy Map with the patient id, e.g. `[ id:'pat' ]`
+    - sample_ids:
+        type: list
+        description: |
+          Sample ids, one per tumor, in rank order (the GBCMS `--bam` names). sample_ids and
+          called_mafs are parallel lists built from one rank-sorted stream.
+    - genotyped:
+        type: file
+        description: GBCMS_MULTI `<patient>.genotyped.maf` (`--omaf` table)
+        pattern: "*.genotyped.maf"
+    - union_maf:
+        type: file
+        description: PATIENT_UNION_MAF `<patient>.union.maf` (annotation source, one row per variant)
+        pattern: "*.union.maf"
+    - called_mafs:
+        type: file
+        description: |
+          Each tumor's own pre-genotyping MAF (MAF_NORMALISE_CHROM output), same order; defines
+          `called`. Staged as called<k>/, so equal basenames are fine.
+        pattern: "*.maf"
+output:
+  - mafs:
+      - pmeta:
+          type: map
+          description: Groovy Map as in input
+      - split/<sample_id>.genotyped.maf:
+          type: file
+          description: |
+            One MAF per tumor, in sample_ids order (explicit names: a missing file fails the
+            task). Union columns, then t_depth / FILTER / called appended when absent. Not
+            published (intermediate for PHYLOWGS_CREATEINPUTMULTI).
+          pattern: "*.genotyped.maf"
+  - metrics:
+      - pmeta:
+          type: map
+          description: Groovy Map as in input
+      - ${pmeta.id}.genotype_metrics.tsv:
+          type: file
+          description: |
+            `metric<TAB>value`, rows in this order: sample_ids, n_variants,
+            n_variants_noncanonical, n_samples, n_cells, n_zero_depth_cells,
+            frac_zero_depth_cells, n_called_cells, n_genotyped_only_cells,
+            n_multiallelic_positions, then per sample (comma-joined in sample_ids order) n_called,
+            median_depth (of t_ref + t_alt, PhyloWGS's d), n_alt_support_ge1.
+          pattern: "*.genotype_metrics.tsv"
+  - versions:
+      - versions.yml:
+          type: file
+          description: File containing software versions
+          pattern: "versions.yml"
+authors:
+  - "@johnoooh"
+maintainers:
+  - "@johnoooh"

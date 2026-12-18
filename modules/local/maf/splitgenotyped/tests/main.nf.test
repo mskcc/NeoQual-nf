@@ -1,0 +1,232 @@
+nextflow_process {
+
+    name "Test Process MAF_SPLITGENOTYPED"
+    script "../main.nf"
+    process "MAF_SPLITGENOTYPED"
+    config "../../../../../tests/config/gbcms_fake.config"
+
+    tag "modules"
+    tag "modules_local"
+    tag "maf"
+    tag "maf/splitgenotyped"
+
+    // Containerless. Chain: PATIENT_UNION_MAF over the fixture tumor MAFs (s1/s2/s3.maf; "" cells
+    // normalised to empty as in the union test) against a full-genome chr-STYLE .fai, so the GBCMS
+    // site list is `chr1...`; then GBCMS_MULTI with the fake GetBaseCountsMultiSample (default
+    // deterministic counts: the fixture BAMs cover only 2 kb, so --counts cannot be used on this
+    // union: the fake refuses a partial table) over the three fixture BAMs; then the splitter.
+    // Ids are given in a NON-alphabetical rank order (s3, s1, s2) to show the emitted list follows
+    // sample_ids. Expected values come from the input MAFs and the fake's documented default
+    // formula (t_ref = 10 + vi + si, t_alt = (vi + 2 si) % 4, t_total = t_ref + t_alt, vi = site
+    // index in input order, si = --bam index), never from module output.
+
+    def ids  = ['s3', 's1', 's2']
+
+    def mk = { String fx, String src ->
+        def d = java.nio.file.Files.createTempDirectory('sgm')
+        def lines = new File("${fx}/${src}").readLines().collect { l ->
+            l.startsWith('#') ? l : l.split('\t', -1).collect { it == '""' ? '' : it }.join('\t')
+        }
+        java.nio.file.Files.write(d.resolve('tumor.maf'), (lines.join('\n') + '\n').getBytes('UTF-8'))
+        d.resolve('tumor.maf').toString()
+    }
+    def fakeBin = { String fx ->
+        def d = java.nio.file.Files.createTempDirectory('gbcms_bin')
+        java.nio.file.Files.createSymbolicLink(d.resolve('GetBaseCountsMultiSample'),
+            java.nio.file.Paths.get("${fx}/fake_gbcms.py"))
+        d.toString()
+    }
+    def stageBam = { String fx, String s ->
+        def d = java.nio.file.Files.createTempDirectory('sgb')
+        java.nio.file.Files.copy(java.nio.file.Paths.get("${fx}/bams/${s}.bam"), d.resolve("${s}.bam"))
+        java.nio.file.Files.copy(java.nio.file.Paths.get("${fx}/bams/${s}.bam.bai"), d.resolve("${s}.bam.bai"))
+        [ d.resolve("${s}.bam").toString(), d.resolve("${s}.bam.bai").toString() ]
+    }
+    def load = { String f ->
+        def ls = new File(f).readLines().findAll { it && !it.startsWith('#') }
+        def h = ls[0].split('\t', -1) as List
+        ls.drop(1).collect { l -> def v = l.split('\t', -1) as List; [h, v].transpose().collectEntries { a, b -> [(a): b] } }
+    }
+    def keyOf = { r -> [r['Chromosome'].replaceFirst(/(?i)^chr/, ''), r['Start_Position'], r['Reference_Allele'], r['Tumor_Seq_Allele2']].join('|') }
+    def q = { "'${it}'" }
+
+    test("split_three_samples") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def mafs = ids.collectEntries { [(it): mk(fx, "${it}.maf")] }
+        def bams = ids.collect { stageBam(fx, it) }
+        def bin  = fakeBin(fx)
+        def fai  = java.nio.file.Files.createTempDirectory('sgf').resolve('chr.fa.fai')
+        java.nio.file.Files.write(fai, (((1..22).collect { "chr${it}" } + ['chrX', 'chrY']).collect { "${it}\t1000\t0\t60\t61" }.join('\n') + '\n').getBytes('UTF-8'))
+        def mafList = ids.collect { "file('${mafs[it]}')" }.join(', ')
+
+        setup {
+            run("PATIENT_UNION_MAF") {
+                script "../../union/main.nf"
+                process {
+                    """
+                    input[0] = [ [ id:'pat' ], [ ${ids.collect(q).join(', ')} ], [ ${mafList} ] ]
+                    input[1] = file('${fai}')
+                    """
+                }
+            }
+            run("GBCMS_MULTI") {
+                script "../../../gbcms/multibam/main.nf"
+                process {
+                    """
+                    input[0] = PATIENT_UNION_MAF.out.sites.map { pm, sites -> [ pm, [ ${ids.collect(q).join(', ')} ],
+                        [ ${bams.collect { "file('${it[0]}')" }.join(', ')} ],
+                        [ ${bams.collect { "file('${it[1]}')" }.join(', ')} ], sites ] }
+                    input[1] = file('${fx}/ref.fa', checkIfExists: true)
+                    input[2] = file('${fx}/ref.fa.fai', checkIfExists: true)
+                    """
+                }
+            }
+        }
+
+        when {
+            params {
+                fake_gbcms_bin  = bin
+                fake_gbcms_args = ''
+            }
+            process {
+                """
+                input[0] = PATIENT_UNION_MAF.out.maf.join(GBCMS_MULTI.out.maf).map { pm, union, gt ->
+                    [ pm, [ ${ids.collect(q).join(', ')} ], gt, union, [ ${mafList} ] ] }
+                """
+            }
+        }
+
+        then {
+            // independent expectation from the inputs: union keys in rank order, first-seen row wins
+            def rowsBy = ids.collectEntries { [(it): load(mafs[it])] }
+            def union = [:]
+            ids.each { s -> rowsBy[s].each { r -> union.putIfAbsent(keyOf(r), r) } }
+            def keys = union.keySet() as List
+            def calledBy = ids.collectEntries { s -> [(s): rowsBy[s].collect(keyOf) as Set] }
+
+            def outs = process.out.mafs[0][1].collect { it.toString() }
+            def got = outs.collect { load(it) }
+            def met = path(process.out.metrics[0][1]).readLines().drop(1).collectEntries { def f = it.split('\t', -1); [(f[0]): f[1]] }
+            def names = ['sample_ids', 'n_variants', 'n_variants_noncanonical', 'n_samples', 'n_cells',
+                         'n_zero_depth_cells', 'frac_zero_depth_cells', 'n_called_cells', 'n_genotyped_only_cells',
+                         'n_multiallelic_positions', 'n_called', 'median_depth', 'n_alt_support_ge1']
+            def expCounts = { int vi, int si -> def r = 10 + vi + si; def a = (vi + 2 * si) % 4; [ "${r}", "${a}", "${r + a}" ]*.toString() }
+
+            assertAll(
+                { assert process.success },
+                { assert process.out.mafs[0][0] == [ id:'pat' ] },
+                // emitted in rank order, named for the ids
+                { assert outs.collect { it.tokenize('/').last() } == ids.collect { "${it}.genotyped.maf".toString() } },
+                { assert keys.size() > 100 },
+                // S x union rows: every file has the union's row count and key order
+                { assert got.every { rows -> rows.collect(keyOf) == keys } },
+                { assert got.withIndex().every { rows, si -> rows.every { it['Tumor_Sample_Barcode'] == ids[si] } } },
+                // the site list was chr-style (chr .fai); the per-sample MAFs are bare again
+                { assert got.every { rows -> rows.every { !it['Chromosome'].toLowerCase().startsWith('chr') } } },
+                { assert got.every { rows -> rows.every { it['FILTER'] == '' } } },
+                // annotation restored from the union (GBCMS drops HGVSp_Short / Feature)
+                { assert got.every { rows -> rows.every { it['HGVSp_Short'] == union[keyOf(it)]['HGVSp_Short'] && it['Feature'] == union[keyOf(it)]['Feature'] } } },
+                // counts are the fake's, per (variant, sample), matched by key
+                { assert got.withIndex().every { rows, si -> rows.withIndex().every { r, vi -> [r['t_ref_count'], r['t_alt_count'], r['t_depth']] == expCounts(vi, si) } } },
+                // called = membership in that tumor's own MAF
+                { assert got.withIndex().every { rows, si -> rows.every { it['called'] == (keyOf(it) in calledBy[ids[si]] ? 'TRUE' : 'FALSE') } } },
+                { assert got.withIndex().collect { rows, si -> rows.count { it['called'] == 'TRUE' } } == ids.collect { calledBy[it].size() } },
+                // not trivially all TRUE (a tumor may call every union variant, the patient cannot)
+                { assert got.any { rows -> rows.any { it['called'] == 'FALSE' } } },
+                { assert met['n_genotyped_only_cells'] == "${got.sum { rows -> rows.count { it['called'] == 'FALSE' } }}".toString() },
+                // metrics: every documented row, values from the inputs
+                { assert met.keySet() as List == names },
+                { assert met['sample_ids'] == ids.join(',') },
+                { assert met['n_variants'] == "${keys.size()}".toString() },
+                { assert met['n_samples'] == '3' && met['n_cells'] == "${3 * keys.size()}".toString() },
+                { assert met['n_zero_depth_cells'] == '0' },
+                { assert met['n_called'] == ids.collect { calledBy[it].size() }.join(',') }
+            )
+        }
+    }
+
+    test("sample_ids_and_called_mafs_length_mismatch_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat' ], [ 's1', 's2' ], file('${fx}/gbcms_sites.maf'), file('${fx}/gbcms_sites.maf'),
+                             [ file('${fx}/s1.maf') ] ]
+                """
+            }
+        }
+
+        then {
+            assert process.failed
+            assert workflow.errorReport.contains('sample_ids=2 called_mafs=1 differ in length')
+        }
+    }
+
+    test("repeated_sample_id_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat' ], [ 's1', 's1' ], file('${fx}/gbcms_sites.maf'), file('${fx}/gbcms_sites.maf'),
+                             [ file('${fx}/s1.maf'), file('${fx}/s2.maf') ] ]
+                """
+            }
+        }
+
+        then {
+            assert process.failed
+            assert workflow.errorReport.contains('sample id(s) [s1] repeated')
+        }
+    }
+
+    test("equals_sign_in_sample_id_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat' ], [ 's1', 'a=b' ], file('${fx}/gbcms_sites.maf'), file('${fx}/gbcms_sites.maf'),
+                             [ file('${fx}/s1.maf'), file('${fx}/s2.maf') ] ]
+                """
+            }
+        }
+
+        then {
+            assert process.failed
+            assert workflow.errorReport.contains("empty or containing '=', '/' or whitespace")
+        }
+    }
+
+    test("stub") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        options "-stub"
+
+        when {
+            process {
+                """
+                input[0] = [ [ id:'pat' ], [ ${ids.collect(q).join(', ')} ], file('${fx}/gbcms_sites.maf'), file('${fx}/gbcms_sites.maf'),
+                             [ ${ids.collect { "file('${fx}/${it}.maf')" }.join(', ')} ] ]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert process.success },
+                { assert process.out.mafs[0][1].collect { it.toString().tokenize('/').last() } == ids.collect { "${it}.genotyped.maf".toString() } },
+                { assert path(process.out.metrics[0][1]).readLines() == ['metric\tvalue'] },
+                { assert process.out.versions.size() == 1 }
+            )
+        }
+    }
+}
