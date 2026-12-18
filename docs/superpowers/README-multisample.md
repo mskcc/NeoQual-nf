@@ -260,6 +260,13 @@ Under `<outdir>/<patient>/neoedit/`:
 - `<view>.ssm_metrics.tsv` (SSMs dropped per view) and the per-view annotated JSONs (NeoantigenEditing's output)
 - `<patient>__<engine>.neoantigen_presence.tsv` (which tumor called each neoantigen)
 
+Under `<outdir>/<patient>/phylowgs/`: the joint fit (`<patient>.summ.json.gz`, `.muts.json.gz`, `.mutass.zip`;
+`<patient>-go.*` for the Go engine), its `ssm_data.txt` / `cnv_data.txt`, `sample_order.tsv` and the chain files.
+
+Under `<outdir>/<patient>/` for a failed patient: one of `hla_check_FAILED.tsv`, `union_FAILED.tsv`,
+`genotyping_FAILED.tsv`, `ssm_drop_FAILED.tsv`, `per_tumor_counts_FAILED.tsv` (same row as in
+`multisample_failed_patients.tsv`). `docs/output.md` carries the user-facing version of this layout.
+
 Under `<outdir>/<patient>/genotyped/`:
 - `<patient>.genotyped.maf`: GBCMS's `--omaf` table (42 columns, S rows per variant, `Tumor_Sample_Barcode` = tumor)
 - `<patient>.genotype_metrics.tsv` (`metric<TAB>value`; per-tumor values comma-joined in `sample_ids` order):

@@ -35,7 +35,9 @@ With `--multisample true` each patient is analysed jointly: a union MAF of the v
 | `bam`     | The tumor's BAM (`*.bam`).                                                                    |
 | `bai`     | Its index, named for that BAM: `<name>.bam.bai` or `<name>.bai` for `<name>.bam`.             |
 
-Patient-level mode also requires `--gbcms_fasta` and `--gbcms_fasta_fai`: an uncompressed reference FASTA (and its `.fai`) whose contig names match the BAMs. Optional: `--gbcms_min_base_quality` (default 15), `--gbcms_max_zero_depth_frac` (default 0.05), `--multisample_min_genotyped_alt` (default 0 = not computed).
+Patient-level mode also requires `--gbcms_fasta` and `--gbcms_fasta_fai`: an uncompressed reference FASTA (and its `.fai`) whose contig names match the BAMs and whose build is the one the MAFs were called on. The run stops at startup when `gbcms_fasta` is named `.gz`/`.bgz` or the `.fai` is malformed or does not fit the FASTA. Optional: `--gbcms_min_base_quality` (default 15), `--gbcms_max_zero_depth_frac` (default 0.05), `--multisample_max_ref_mismatch_frac` (default 0.02: a patient whose sampled SNP reference alleles disagree with `gbcms_fasta` above this fraction fails), `--multisample_min_genotyped_alt` (default 0 = not computed).
+
+A data problem in one patient (HLA mismatch, union-MAF conflict or build mismatch, genotyping, a dropped SSM, a per-tumor count check) fails only that patient: the others complete, the patient is listed in `<outdir>/multisample_failed_patients.tsv`, and the run then exits with status 1. Treat exit 1 with a non-empty table as a partial success, not as something to retry unchanged: see [docs/output.md](output.md#failed-patients).
 
 ```bash
 nextflow run mskcc/neoqual-nf \
