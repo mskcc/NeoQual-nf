@@ -1,7 +1,8 @@
 process MULTISAMPLE_GENOTYPING_FAILED {
     tag "$patient"
 
-    // <patient>/<report_name> (genotyping_FAILED.tsv, Ruling 16; ssm_drop_FAILED.tsv, Ruling 18)
+    // <patient>/<report_name> (genotyping_FAILED.tsv, Ruling 16; ssm_drop_FAILED.tsv, Ruling 18;
+    // union_FAILED.tsv and per_tumor_counts_FAILED.tsv, Ruling 19)
     // for a patient whose per-patient-failure task failed and was ignored. The same row is in
     // multisample_failed_patients.tsv, which is authoritative. A native (exec) task: it only
     // writes the row the subworkflow built, so it needs no container.

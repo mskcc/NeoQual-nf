@@ -16,6 +16,8 @@ include { NEOEDIT_PRESENCEMATRIX          } from '../../../modules/local/neoedit
 include { MULTISAMPLE_FAILED_PATIENTS     } from '../../../modules/local/multisample/failedpatients/main'
 include { MULTISAMPLE_GENOTYPING_FAILED   } from '../../../modules/local/multisample/genotypingfailed/main'
 include { MULTISAMPLE_GENOTYPING_FAILED as MULTISAMPLE_SSM_DROP_FAILED } from '../../../modules/local/multisample/genotypingfailed/main'
+include { MULTISAMPLE_GENOTYPING_FAILED as MULTISAMPLE_UNION_FAILED } from '../../../modules/local/multisample/genotypingfailed/main'
+include { MULTISAMPLE_GENOTYPING_FAILED as MULTISAMPLE_PERTUMOR_FAILED } from '../../../modules/local/multisample/genotypingfailed/main'
 
 // Columns of <view>.ssm_metrics.tsv (same order the script writes them).
 def viewMetricColumns() {
@@ -194,6 +196,12 @@ workflow MULTISAMPLE_NEOEDIT {
     PATIENT_UNION_MAF(ch_patient_mafs, ch_gbcms_fai, ch_gbcms_fasta)
     ch_versions = ch_versions.mix(PATIENT_UNION_MAF.out.versions.first())
 
+    // Ruling 19: a PATIENT_UNION_MAF failure (annotation conflict, duplicate key, contig /
+    // position / reference-allele check, any union_maf.py error) fails THAT PATIENT ONLY: the
+    // task is ignored (conf/modules.config), so the patient has no union outputs and everything
+    // below is gated on the patients that have them; unionFailures() names the others.
+    ch_union_ok_ids = PATIENT_UNION_MAF.out.sites.map { pmeta, _sites -> pmeta.id }
+
     //
     // Per patient: genotype every union site in every tumor's BAM (GBCMS_MULTI, one job per
     // patient), then split the S-rows-per-variant table into one MAF per tumor carrying real
@@ -210,6 +218,7 @@ workflow MULTISAMPLE_NEOEDIT {
     //
     ch_gbcms_in = ch_patient_stream
         .map { pmeta, ids, _mafs, _cnvs, bams, bais -> [pmeta.id, pmeta, ids, bams, bais] }
+        .combine(ch_union_ok_ids, by: 0)
         .join(PATIENT_UNION_MAF.out.sites.map { pmeta, sites -> [pmeta.id, sites] },
               failOnMismatch: true, failOnDuplicate: true)
         .map { _patient, pmeta, ids, bams, bais, sites -> [pmeta, ids, bams, bais, sites] }
@@ -439,12 +448,31 @@ workflow MULTISAMPLE_NEOEDIT {
     NEOEDIT_PERTUMORCOUNTS(ch_pertumor_in)
     ch_versions = ch_versions.mix(NEOEDIT_PERTUMORCOUNTS.out.versions.first())
 
+    // Ruling 19: a NEOEDIT_PERTUMORCOUNTS failure (any per_tumor_counts.py check) fails THAT
+    // PATIENT ONLY. The task is ignored (conf/modules.config); a patient's presence matrix, its
+    // rows of neoedit_per_tumor_counts.tsv and the per-tumor emits are released only once every
+    // one of its views (n_samples x engines, as for the view check) has counts.
+    ch_counts_ok = NEOEDIT_PERTUMORCOUNTS.out.counts
+        .map { vmeta, _tsv -> [vmeta.patient, vmeta.id] }
+        .combine(ch_views_per_patient, by: 0)
+        .map { patient, view, n -> [groupKey(patient, n), view] }
+        .groupTuple(remainder: true)
+        .filter { key, views -> views.size() == key.getGroupSize() }
+        .map { key, _views -> key.toString() }
+
+    // [vmeta, file] of the patients whose every view has per-tumor counts
+    ch_pertumor_neoantigens = gateViewsOnPatients(NEOEDIT_PERTUMORCOUNTS.out.neoantigens, ch_counts_ok)
+    ch_pertumor_annotated   = gateViewsOnPatients(NEOEDIT_PERTUMORCOUNTS.out.annotated_json, ch_counts_ok)
+    ch_pertumor_tree        = gateViewsOnPatients(NEOEDIT_PERTUMORCOUNTS.out.tree_json, ch_counts_ok)
+    ch_pertumor_counts      = gateViewsOnPatients(NEOEDIT_PERTUMORCOUNTS.out.counts, ch_counts_ok)
+
     // One presence matrix per (patient, engine), from the PRIMARY view's union table: every
     // view of a patient/engine carries the same neoantigens, and picking the primary keeps the
     // task hash stable.
     ch_presence_in = NEOANTIGENUTILS_CONVERTANNOTJSON.out.neoantigenTSV
         .filter { vmeta, _tsv -> vmeta.idx == 0 }
         .map { vmeta, tsv -> [vmeta.patient, vmeta.engine, tsv] }
+        .combine(ch_counts_ok, by: 0)
         .combine(ch_patient_mafs.map { pmeta, ids, mafs -> [pmeta.id, pmeta, ids, mafs] }, by: 0)
         .map { patient, engine, tsv, pmeta, ids, mafs ->
             [pmeta + [id: "${patient}__${engine}".toString(), patient: patient, engine: engine], ids, mafs, tsv]
@@ -454,7 +482,7 @@ workflow MULTISAMPLE_NEOEDIT {
     ch_versions = ch_versions.mix(NEOEDIT_PRESENCEMATRIX.out.versions.first())
 
     // One row per view (= per patient x tumor x engine), next to multisample_view_metrics.tsv.
-    ch_per_tumor_counts_tsv = NEOEDIT_PERTUMORCOUNTS.out.counts
+    ch_per_tumor_counts_tsv = ch_pertumor_counts
         .map { _meta, tsv -> tsv }
         .collectFile(
             name: 'neoedit_per_tumor_counts.tsv',
@@ -505,11 +533,32 @@ workflow MULTISAMPLE_NEOEDIT {
 
     MULTISAMPLE_SSM_DROP_FAILED(ch_view_failed.map { patient, check, reason -> [patient, check, reason, 'ssm_drop_FAILED.tsv'] })
 
+    // Union failures (Ruling 19): every patient handed to PATIENT_UNION_MAF vs every patient with
+    // union outputs, once the process is done.
+    ch_union_failed = ch_patient_mafs.map { pmeta, _ids, _mafs -> ['in', pmeta.id] }
+        .mix(ch_union_ok_ids.map { patient -> ['out', patient] })
+        .collect(flat: false)
+        .flatMap { recs -> unionFailures(recs) }
+    // Per-tumor-count failures (Ruling 19): every view handed to NEOEDIT_PERTUMORCOUNTS vs every
+    // view with counts.
+    ch_pertumor_failed = ch_pertumor_in.map { vmeta, _ids, _mafs, _tsv, _vin, _ann, _gmafs -> ['view', vmeta.patient, vmeta.id] }
+        .mix(NEOEDIT_PERTUMORCOUNTS.out.counts.map { vmeta, _tsv -> ['counts', vmeta.patient, vmeta.id] })
+        .collect(flat: false)
+        .flatMap { recs -> perTumorCountsFailures(recs) }
+    ch_union_failed.mix(ch_pertumor_failed).subscribe { patient, check, reason ->
+        log.warn "multisample: ${patient}: ${check} FAILED, patient dropped (other patients continue): ${reason}"
+    }
+
+    MULTISAMPLE_UNION_FAILED(ch_union_failed.map { patient, check, reason -> [patient, check, reason, 'union_FAILED.tsv'] })
+    MULTISAMPLE_PERTUMOR_FAILED(ch_pertumor_failed.map { patient, check, reason -> [patient, check, reason, 'per_tumor_counts_FAILED.tsv'] })
+
     ch_failed_tsv = ch_patients.map { pmeta, _metas -> ['all', pmeta.id, []] }
         .mix(NEOEDIT_PRESENCEMATRIX.out.presence.map { pmeta, _tsv -> ['done', pmeta.patient, []] })
         .mix(ch_hla_failed.map { patient, check, reason -> ['failed', patient, [check, reason]] })
         .mix(ch_genotyping_failed.map { patient, check, reason -> ['failed', patient, [check, reason]] })
         .mix(ch_view_failed.map { patient, check, reason -> ['failed', patient, [check, reason]] })
+        .mix(ch_union_failed.map { patient, check, reason -> ['failed', patient, [check, reason]] })
+        .mix(ch_pertumor_failed.map { patient, check, reason -> ['failed', patient, [check, reason]] })
         .collect(flat: false)
         .map { recs -> failedPatientsTable(recs) }
         .collectFile(name: 'multisample_failed_patients.tsv', storeDir: "${params.outdir}")
@@ -530,7 +579,9 @@ workflow MULTISAMPLE_NEOEDIT {
     ch_terminal_done = ch_view_metrics_tsv
         .mix(ch_per_tumor_counts_tsv, MULTISAMPLE_PEPTIDES.out.restored.map { _meta, tsv -> tsv },
              MULTISAMPLE_GENOTYPING_FAILED.out.report.map { _patient, tsv -> tsv },
-             MULTISAMPLE_SSM_DROP_FAILED.out.report.map { _patient, tsv -> tsv })
+             MULTISAMPLE_SSM_DROP_FAILED.out.report.map { _patient, tsv -> tsv },
+             MULTISAMPLE_UNION_FAILED.out.report.map { _patient, tsv -> tsv },
+             MULTISAMPLE_PERTUMOR_FAILED.out.report.map { _patient, tsv -> tsv })
         .collect()
         .ifEmpty([])
         .map { _files -> true }
@@ -543,9 +594,9 @@ workflow MULTISAMPLE_NEOEDIT {
     annotated = ch_annotated                 // channel: [ val(vmeta), annotated json ]  (one per patient x tumor x engine)
     view_metrics_tsv = ch_view_metrics_tsv   // channel: multisample_view_metrics.tsv (one row per view)
     per_tumor_counts_tsv = ch_per_tumor_counts_tsv            // channel: neoedit_per_tumor_counts.tsv
-    per_tumor_neoantigens = NEOEDIT_PERTUMORCOUNTS.out.neoantigens      // channel: [ val(vmeta), <prefix>_neoantigens.tsv ]
-    per_tumor_annotated   = NEOEDIT_PERTUMORCOUNTS.out.annotated_json   // channel: [ val(vmeta), <prefix>.annotated.json ]
-    per_tumor_tree_json   = NEOEDIT_PERTUMORCOUNTS.out.tree_json        // channel: [ val(vmeta), <prefix>.input.json ]
+    per_tumor_neoantigens = ch_pertumor_neoantigens  // channel: [ val(vmeta), <prefix>_neoantigens.tsv ] (patients with every view's counts)
+    per_tumor_annotated   = ch_pertumor_annotated    // channel: [ val(vmeta), <prefix>.annotated.json ]
+    per_tumor_tree_json   = ch_pertumor_tree         // channel: [ val(vmeta), <prefix>.input.json ]
     presence  = NEOEDIT_PRESENCEMATRIX.out.presence  // channel: [ val(pmeta), <patient>__<engine>.neoantigen_presence.tsv ]
     union_maf = ch_union_ok.map { _patient, pmeta, maf -> [pmeta, maf] }  // channel: [ val(pmeta), <patient>.union.maf ] (genotyped patients only)
     versions  = ch_versions                  // channel: [ versions.yml ]
@@ -632,18 +683,62 @@ def genotypingFailures(List recs) {
 // ['metrics', patient, view_id] per view with metrics. Fails on metrics for a view that was never
 // handed in (a wiring error).
 def viewMetricsFailures(List recs, fail_on_drop) {
-    def views   = recs.findAll { it[0] == 'view' }.collect { [it[1].toString(), it[2].toString()] }
-    def metrics = recs.findAll { it[0] == 'metrics' }.collect { [it[1].toString(), it[2].toString()] } as Set
-    def unknown = metrics - (views as Set)
-    if (unknown) {
-        error "MULTISAMPLE_NEOEDIT: view metrics for view(s) never handed to NEOEDIT_VIEWMETRICS: ${unknown.collect { it[1] }.sort()}"
-    }
     def why = fail_on_drop ? 'a dropped joint SSM (multisample_fail_on_drop) or another error of view_ssm_metrics.py' : 'an error of view_ssm_metrics.py'
-    return views.groupBy { it[0] }.findAll { _p, vs -> vs.any { !(it in metrics) } }.collect { p, vs ->
-        def bad = vs.findAll { !(it in metrics) }.collect { it[1] }.sort()
-        [p, 'view_metrics', ("NEOEDIT_VIEWMETRICS failed for ${bad.size()} of ${vs.size()} view(s) (${bad.join(', ')}): ${why}; " +
+    return failedViews(recs, 'metrics', 'view metrics', 'NEOEDIT_VIEWMETRICS').collect { p, bad, n ->
+        [p, 'view_metrics', ("NEOEDIT_VIEWMETRICS failed for ${bad.size()} of ${n} view(s) (${bad.join(', ')}): ${why}; " +
             "task ignored, patient dropped. The counts (n_ssm_joint, n_ssm_dropped, ...) are in each failed view's .command.err; work dir: the 'Error is ignored' line for NEOEDIT_VIEWMETRICS (<view>) in .nextflow.log").toString()]
-    }.sort { it[0] }
+    }
+}
+
+// Patients with at least one view that has no per-tumor counts (Ruling 19), as [patient,
+// 'per_tumor_counts', reason], from ['view', patient, view_id] per view handed to
+// NEOEDIT_PERTUMORCOUNTS and ['counts', patient, view_id] per view with counts. Fails on counts
+// for a view that was never handed in (a wiring error).
+def perTumorCountsFailures(List recs) {
+    return failedViews(recs, 'counts', 'per-tumor counts', 'NEOEDIT_PERTUMORCOUNTS').collect { p, bad, n ->
+        [p, 'per_tumor_counts', ("NEOEDIT_PERTUMORCOUNTS failed for ${bad.size()} of ${n} view(s) (${bad.join(', ')}): a per_tumor_counts.py check " +
+            "(called variants vs the union/genotyped MAFs, DEL neoantigen-key spelling, duplicate variant, input/annotated JSON mismatch) or another error; " +
+            "task ignored, patient dropped. The script's message is in each failed view's .command.err; work dir: the 'Error is ignored' line for NEOEDIT_PERTUMORCOUNTS (<view>) in .nextflow.log").toString()]
+    }
+}
+
+// [patient, sorted failed view ids, number of views] per patient with a view handed in (['view',
+// patient, view_id]) but without an output (['<outTag>', patient, view_id]), sorted by patient.
+// Fails on an output for a view that was never handed to `proc` (a wiring error).
+def failedViews(List recs, String outTag, String what, String proc) {
+    def views = recs.findAll { r -> r[0] == 'view' }.collect { r -> [r[1].toString(), r[2].toString()] }
+    def outs  = recs.findAll { r -> r[0] == outTag }.collect { r -> [r[1].toString(), r[2].toString()] } as Set
+    def unknown = outs - (views as Set)
+    if (unknown) {
+        error "MULTISAMPLE_NEOEDIT: ${what} for view(s) never handed to ${proc}: ${unknown.collect { u -> u[1] }.sort()}"
+    }
+    return views.groupBy { v -> v[0] }.findAll { _p, vs -> vs.any { v -> !(v in outs) } }.collect { p, vs ->
+        [p, vs.findAll { v -> !(v in outs) }.collect { v -> v[1] }.sort(), vs.size()]
+    }.sort { r -> r[0] }
+}
+
+// [vmeta, file] items of a per-view channel whose patient (vmeta.patient) is in ch_patients_ok.
+def gateViewsOnPatients(ch_views, ch_patients_ok) {
+    return ch_views
+        .map { vmeta, f -> [vmeta.patient, vmeta, f] }
+        .combine(ch_patients_ok, by: 0)
+        .map { _patient, vmeta, f -> [vmeta, f] }
+}
+
+// Patients whose PATIENT_UNION_MAF left no output (Ruling 19), as [patient, 'union_maf',
+// reason], from ['in', patient] per patient handed to it and ['out', patient] per patient with
+// union outputs. Fails on an output for a patient that never entered (a wiring error).
+def unionFailures(List recs) {
+    def entered = taggedIds(recs, 'in')
+    def out     = taggedIds(recs, 'out')
+    if (!entered.containsAll(out)) {
+        error "MULTISAMPLE_NEOEDIT: union outputs for patient(s) that never entered PATIENT_UNION_MAF: ${(out - entered).sort()}"
+    }
+    return (entered - out).sort().collect { p ->
+        [p, 'union_maf', ("PATIENT_UNION_MAF failed (annotation conflict across tumors, duplicate variant key, a site on a contig missing from " +
+            "gbcms_fasta_fai or past its length, reference-allele mismatch above multisample_max_ref_mismatch_frac, or another union_maf.py error); " +
+            "task ignored, patient dropped. The script's message (counts and first examples) is in the task's .command.err; work dir: the 'Error is ignored' line for PATIENT_UNION_MAF (${p}) in .nextflow.log").toString()]
+    }
 }
 
 // True when at least one patient entered GBCMS_MULTI (['in', p]) and none got a GBCMS table

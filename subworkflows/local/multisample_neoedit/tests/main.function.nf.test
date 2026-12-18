@@ -443,4 +443,131 @@ nextflow_function {
             )
         }
     }
+
+    // unionFailures / perTumorCountsFailures (Ruling 19)
+    test("union failures name the patients that left no union output") {
+
+        function "unionFailures"
+
+        when {
+            function {
+                """
+                input[0] = [['in', 'patA'], ['in', 'patB'], ['in', 'patC'], ['out', 'patB']]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result.collect { it[0..1] } == [['patA', 'union_maf'], ['patC', 'union_maf']] },
+                { assert function.result[0][2].startsWith('PATIENT_UNION_MAF failed (annotation conflict across tumors') },
+                { assert function.result[0][2].contains("'Error is ignored' line for PATIENT_UNION_MAF (patA)") },
+                { assert function.result.every { !it[2].contains('\t') && !it[2].contains('\n') } }
+            )
+        }
+    }
+
+    test("no union failure gives an empty list") {
+
+        function "unionFailures"
+
+        when {
+            function {
+                """
+                input[0] = [['in', 'patA'], ['out', 'patA']]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result == [] }
+            )
+        }
+    }
+
+    test("a union output for a patient that never entered fails") {
+
+        function "unionFailures"
+
+        when {
+            function {
+                """
+                input[0] = [['in', 'patA'], ['out', 'patA'], ['out', 'patZ']]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.failed },
+                { assert function.stdout.any { it.contains('never entered PATIENT_UNION_MAF: [patZ]') } }
+            )
+        }
+    }
+
+    test("per-tumor-count failures name the patient and its failed views") {
+
+        function "perTumorCountsFailures"
+
+        when {
+            function {
+                """
+                input[0] = [['view', 'patA', 'patA__t1__go'], ['view', 'patA', 'patA__t2__go'], ['view', 'patB', 'patB__t1__go'],
+                            ['counts', 'patA', 'patA__t1__go'], ['counts', 'patB', 'patB__t1__go']]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result.size() == 1 },
+                { assert function.result[0][0..1] == ['patA', 'per_tumor_counts'] },
+                { assert function.result[0][2].startsWith('NEOEDIT_PERTUMORCOUNTS failed for 1 of 2 view(s) (patA__t2__go): a per_tumor_counts.py check') }
+            )
+        }
+    }
+
+    test("no per-tumor-count failure gives an empty list") {
+
+        function "perTumorCountsFailures"
+
+        when {
+            function {
+                """
+                input[0] = [['view', 'patA', 'v1'], ['counts', 'patA', 'v1']]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.success },
+                { assert function.result == [] }
+            )
+        }
+    }
+
+    test("counts for a view never handed in fails") {
+
+        function "perTumorCountsFailures"
+
+        when {
+            function {
+                """
+                input[0] = [['view', 'patA', 'v1'], ['counts', 'patA', 'v1'], ['counts', 'patA', 'v9']]
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert function.failed },
+                { assert function.stdout.any { it.contains('never handed to NEOEDIT_PERTUMORCOUNTS: [v9]') } }
+            )
+        }
+    }
 }

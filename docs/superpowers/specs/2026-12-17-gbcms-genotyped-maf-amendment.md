@@ -546,10 +546,49 @@ engines with `phylowgs_engine both`); peptides/netMHC TSVs, the joint fit and th
 `multisample_view_metrics.tsv`. With `multisample_fail_on_drop` false the check never fails on a
 drop, so only a script error can fail a patient here.
 
+### Ruling 19 — A union-MAF or per-tumor-count failure fails only that patient (2026-12-18, fix wave 3; John's policy, consistent with Rulings 16 and 18)
+
+Final review 2 (I1): the two stages that read real 233-column TEMPO MAFs were still run-level
+(`errorStrategy finish`). One patient's annotation conflict (tumors re-annotated in different
+Genome Nexus batches), duplicate key, contig/position/reference-allele check (Ruling 21) in
+`PATIENT_UNION_MAF`, or any `per_tumor_counts.py` check in `NEOEDIT_PERTUMORCOUNTS` (after the
+multi-day joint fit), stopped new submissions for every patient and left no failed-patients
+table. Now each fails **that patient only**:
+
+- `conf/modules.config`: multisample-only selector
+  `.*MULTISAMPLE_NEOEDIT:(PATIENT_UNION_MAF|NEOEDIT_PERTUMORCOUNTS)` sets `errorStrategy 'ignore'`
+  (deterministic data checks: no retry).
+- Union: `MULTISAMPLE_NEOEDIT` gates `GBCMS_MULTI`'s input on the patients with union outputs
+  (`ch_union_ok_ids`, `.combine(by: 0)` before the strict `failOnMismatch` join); every later
+  stage was already gated on GBCMS/split output. `unionFailures()` lists each patient handed to
+  the union that left no output: `check` = `union_maf`, report
+  `<outdir>/<patient>/union_FAILED.tsv`. The reason names the gates and points at the task's
+  `.command.err` (the script prints counts and first examples there) and the `Error is ignored`
+  line in `.nextflow.log`. A failed patient publishes only its HLA marker/metrics and the report.
+- Per-tumor counts: a patient's presence matrix, its rows of `neoedit_per_tumor_counts.tsv` and
+  the subworkflow's per-tumor emits are released only once every one of its views (`n_samples` x
+  engines, the same count as Ruling 18) has counts (`groupKey` + `groupTuple(remainder: true)`).
+  `perTumorCountsFailures()` lists patients with a view without counts: `check` =
+  `per_tumor_counts`, report `<outdir>/<patient>/per_tumor_counts_FAILED.tsv`, reason naming the
+  failed views. Still published for that patient: everything up to NeoantigenEditing and the
+  passed views' per-tumor files under `<patient>/<tumor>/` (publishing happens per task); they are
+  NOT in the run-level per-tumor table and there is no presence matrix.
+- Both join `failedPatientsTable` and `ch_terminal_done`, so `MULTISAMPLE_FAILED_PATIENTS` exits
+  non-zero after every other patient finished, also when every patient fails (an empty downstream
+  is fine: every `collect` feeding the gate is guarded).
+- Still run-level: the Groovy list-length/tumor-id checks in both modules' script blocks
+  (Nextflow terminates the run on those whatever the errorStrategy says), and the startup checks of
+  Ruling 21. Sample-level mode is untouched (selectors anchored on `MULTISAMPLE_NEOEDIT:`).
+
+Tests: subworkflow nf-tests `union_fails_only_that_patient`,
+`per_tumor_counts_fails_only_that_patient`, `all_patients_fail_union_or_per_tumor_counts`,
+`all_patients_fail_union` (test-only switches `fail_union_patients` / `fail_pertumor_views` in
+`tests/config/genotyping_fail.config`), and six function tests of `unionFailures` /
+`perTumorCountsFailures`. Kill: with the selector back to `finish`, the four subworkflow tests fail.
+
 ### Ruling 20 — An empty `Hugo_Symbol` is a site-list placeholder, not an error (2026-12-18, fix wave 3)
 
-*(Numbered after Ruling 19, which this fix wave reserves for the per-patient union / per-tumor-count
-failure.)* Real somatic MAFs carry intergenic and some non-coding rows with an empty `Hugo_Symbol`,
+Real somatic MAFs carry intergenic and some non-coding rows with an empty `Hugo_Symbol`,
 and `MafParser` deliberately fits on all variants, so Ruling 3's "non-empty on every row" turned a
 routine row into a failed task. The constraint is GBCMS's (it exits on an empty value), so it is
 met in the **site list only**:
@@ -601,8 +640,7 @@ samtools:
    (fewer than 5 columns, non-integer, `linewidth <= linebases`), or a `.fai` contig whose last
    base lies past the end of the FASTA (a `.fai` of another file) stops the run before any task.
 
-Checks 1 and 2 fail the **patient** once Ruling 19 is in place (they run inside
-`PATIENT_UNION_MAF`); check 3 stays run-level (it is a configuration error, the same for every
+Checks 1 and 2 fail the **patient** (Ruling 19: they run inside `PATIENT_UNION_MAF`); check 3 stays run-level (it is a configuration error, the same for every
 patient). Not checked: a `.fai` that fits but belongs to another FASTA of the same size, and BAMs
 aligned to another build than the FASTA (GBCMS's own exit, Ruling 4). Tests: pytest (fixture
 `ref.fa` / `ref.fa.fai`, 2 kb, plus corrupted copies), union module nf-tests

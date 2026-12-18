@@ -1,7 +1,7 @@
 # Patient-level (multisample) mode: how to use it
 
 Design and decisions: `specs/2026-12-15-multisample-neoedit-design.md`, amended by
-`specs/2026-12-17-gbcms-genotyped-maf-amendment.md` (authoritative where they differ; Rulings 1-17).
+`specs/2026-12-17-gbcms-genotyped-maf-amendment.md` (authoritative where they differ; Rulings 1-21).
 Default behaviour is unchanged: with `--multisample` off the pipeline is the sample-level pipeline.
 
 ## What it does
@@ -147,11 +147,29 @@ The dropped-SSM counts are in the failed view task's `.command.err` (`n_ssm_join
 published for that patient: its union MAF, genotyping, joint PhyloWGS fit, restored netMHC TSVs and the passed views'
 `ssm_metrics.tsv` (and their rows in `multisample_view_metrics.tsv`). The run exits non-zero at the end, as above.
 
+### Failed patients (union MAF or per-tumor counts)
+
+A `PATIENT_UNION_MAF` failure (annotation conflict across tumors, duplicate variant key, a site on a contig missing from
+`gbcms_fasta_fai` or past its length, reference-allele mismatch above `multisample_max_ref_mismatch_frac`) or a
+`NEOEDIT_PERTUMORCOUNTS` failure also fails **that patient only** (amendment Ruling 19). Both are ignored at once (no
+retry: deterministic checks).
+
+| | union failure | per-tumor-count failure |
+|---|---|---|
+| `check` in `multisample_failed_patients.tsv` | `union_maf` | `per_tumor_counts` (reason names the failed views) |
+| report | `<patient>/union_FAILED.tsv` | `<patient>/per_tumor_counts_FAILED.tsv` |
+| what still ran for the patient | HLA check, chrom normalisation, CNVs | everything up to NeoantigenEditing and every view's per-tumor task |
+| published for the patient | `hla/` marker and metrics, the report | everything up to NeoantigenEditing, the passed views' `<patient>/<tumor>/` files, the report |
+| not produced | union MAF/site list, genotyping, peptides, fit, views, presence matrix | presence matrix; no rows in `neoedit_per_tumor_counts.tsv` |
+
+The script's own message (counts and first examples) is in the failed task's `.command.err`; the `Error is ignored`
+line in `.nextflow.log` names the work dir. The run exits non-zero at the end, as above.
+
 ### Run-level gates
 
-The other hard gates are still **run-level**: a union-MAF annotation conflict, a site on a contig missing from the
-GBCMS reference `.fai` (in `PATIENT_UNION_MAF`) and a peptide-id collision fail the task
-and so stop new submissions for every patient (`errorStrategy finish`). An empty or unreadable HLA input, a missing
+The other hard gates are still **run-level**: a peptide-id collision fails the task and so stops new submissions for
+every patient (`errorStrategy finish`). At startup (Ruling 21): a `gbcms_fasta` named `.gz`/`.bgz`, a malformed
+`.fai` or one that does not fit the FASTA. An empty or unreadable HLA input, a missing
 `gbcms_fasta` / `gbcms_fasta_fai`, a BAI not named for its BAM, and GBCMS_MULTI's / the splitter's Groovy input
 checks are also run-level errors, not patient failures. Only the index's *name* is checked: an index of another BAM
 with the same file name (for example from another run directory) is not detected, since that would mean reading the
@@ -324,8 +342,8 @@ go negative. Fixing that needs a change in neoantigen-utils (`cbioportal_summari
 - `chr`-prefixed MAFs are dropped by PhyloWGS; normalised only in patient-level mode.
 - ALIGNTOIEDB on the Go path: diagnosed, not fixed or confirmed.
 - Pilot: `select_pilot.py` and `engine_compare.py` exist in the `neoantigen_reporun` repo; the pilot has not run.
-- HLA mismatch and a GBCMS/splitter failure fail only that patient (see "Failed patients"); the gates under
-  "Run-level gates" still abort the whole run.
+- HLA mismatch and union, GBCMS/splitter, view-check and per-tumor-count failures fail only that patient (see "Failed
+  patients"); the gates under "Run-level gates" still abort the whole run.
 
 ## Notes (evidence and design)
 

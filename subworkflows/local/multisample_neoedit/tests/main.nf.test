@@ -657,4 +657,261 @@ nextflow_workflow {
             )
         }
     }
+
+    // Ruling 19: patA's PATIENT_UNION_MAF fails (exit 1: a deterministic data error, not retried). patA gets
+    // nothing after the union; patB completes; the run exits non-zero.
+    test("union_fails_only_that_patient") {
+
+        options "-stub"
+        config "../../../../tests/config/multisample_stub_genotyping_fail.config"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                fail_union_patients = 'patA'
+            }
+            workflow {
+                """
+                def fx = "${projectDir}/tests/fixtures/multisample"
+                def a1 = [id: 'tA1', patient: 'patA', order: 1, idx: 0]
+                def a2 = [id: 'tA2', patient: 'patA', order: 2, idx: 1]
+                def b1 = [id: 'tB1', patient: 'patB', order: 1, idx: 0]
+                def b2 = [id: 'tB2', patient: 'patB', order: 2, idx: 1]
+                input[0] = channel.of(
+                    [a1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [a2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")],
+                    [b1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [b2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")]
+                )
+                input[1] = channel.of([[id: 'patA', n_samples: 2], [a1, a2]], [[id: 'patB', n_samples: 2], [b1, b2]])
+                input[2] = channel.of(
+                    [a1, 'HLA-A*02:01,HLA-A*24:02'],
+                    [a2, 'HLA-A*24:02,HLA-A*02:01'],
+                    [b1, 'HLA-A*02:01,HLA-A*24:02'],
+                    [b2, 'HLA-A*24:02,HLA-A*02:01']
+                )
+                input[3] = channel.value(file("\${fx}/placeholder.maf"))
+                input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[6] = file("\${fx}/placeholder_cncf.txt")
+                """
+            }
+        }
+
+        then {
+            def names     = workflow.trace.tasks().collect { it.name }
+            def failed    = workflow.trace.failed().collect { it.name }
+            def published = getAllFilesFromDir(params.outdir, relative: true, includeDir: false).collect { it.toString() }
+            def summary   = file("${params.outdir}/multisample_failed_patients.tsv").readLines()
+            def patA_tasks = names.findAll { it =~ /patA|tA[12]/ }
+            def count     = { String p -> names.findAll { it.contains(p) }.size() }
+            assertAll(
+                { assert workflow.failed },
+                // one attempt (deterministic data error, exit 1: not retried), then the gate
+                { assert failed.toSet() == ['MULTISAMPLE_NEOEDIT:PATIENT_UNION_MAF (patA)',
+                                            'MULTISAMPLE_NEOEDIT:MULTISAMPLE_FAILED_PATIENTS (multisample_failed_patients)'] as Set },
+                { assert failed.size() == 2 },
+                // patA stops at the union: no GBCMS, split, peptides, fit or anything after
+                { assert patA_tasks.toSet() == ['MULTISAMPLE_NEOEDIT:HLA_CHECK (patA)', 'MULTISAMPLE_NEOEDIT:MAF_NORMALISE_CHROM (tA1)',
+                                                'MULTISAMPLE_NEOEDIT:MAF_NORMALISE_CHROM (tA2)', 'MULTISAMPLE_NEOEDIT:PHYLOWGS_PARSECNVS (tA1)',
+                                                'MULTISAMPLE_NEOEDIT:PHYLOWGS_PARSECNVS (tA2)', 'MULTISAMPLE_NEOEDIT:PATIENT_UNION_MAF (patA)',
+                                                'MULTISAMPLE_NEOEDIT:MULTISAMPLE_UNION_FAILED (patA)'] as Set },
+                { assert summary.size() == 2 && summary[0] == 'patient\tcheck\treason' },
+                { assert summary[1].startsWith('patA\tunion_maf\tPATIENT_UNION_MAF failed (annotation conflict across tumors') },
+                { assert summary[1].contains(".command.err") && summary[1].contains("'Error is ignored' line for PATIENT_UNION_MAF (patA)") },
+                { assert file("${params.outdir}/patA/union_FAILED.tsv").readLines() == summary },
+                // patA's only outputs: the HLA marker/metrics and the report
+                { assert published.findAll { it.startsWith('patA/') }.toSet() == ['patA/union_FAILED.tsv', 'patA/hla/patA.hla_check.txt',
+                                                                                   'patA/hla/patA.hla_check_metrics.tsv'] as Set },
+                // no genotyping failure is reported for patA (it never entered GBCMS)
+                { assert !file("${params.outdir}/patA/genotyping_FAILED.tsv").exists() },
+                // patB ran the whole chain
+                { assert names.findAll { it.contains('GBCMS_MULTI') } == ['MULTISAMPLE_NEOEDIT:GBCMS_MULTI (patB)'] },
+                { assert count('GENERATEMUTFASTA') == 1 && names.find { it.contains('GENERATEMUTFASTA') }.endsWith('(patB)') },
+                { assert count('NEOEDIT_PERTUMORCOUNTS') == 4 },
+                { assert count('NEOEDIT_PRESENCEMATRIX') == 2 },
+                { assert published.findAll { it ==~ /^patB\/neoedit\/patB__(python|go)\.neoantigen_presence\.tsv$/ }.size() == 2 },
+                { assert file("${params.outdir}/neoedit_per_tumor_counts.tsv").exists() }
+            )
+        }
+    }
+
+    // Ruling 19: one of patA's NEOEDIT_PERTUMORCOUNTS views fails (exit 1, not retried). patA gets no
+    // presence matrix and no rows in neoedit_per_tumor_counts.tsv; patB completes.
+    test("per_tumor_counts_fails_only_that_patient") {
+
+        options "-stub"
+        config "../../../../tests/config/multisample_stub_genotyping_fail.config"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                fail_pertumor_views = 'patA__tA2__go'
+            }
+            workflow {
+                """
+                def fx = "${projectDir}/tests/fixtures/multisample"
+                def a1 = [id: 'tA1', patient: 'patA', order: 1, idx: 0]
+                def a2 = [id: 'tA2', patient: 'patA', order: 2, idx: 1]
+                def b1 = [id: 'tB1', patient: 'patB', order: 1, idx: 0]
+                def b2 = [id: 'tB2', patient: 'patB', order: 2, idx: 1]
+                input[0] = channel.of(
+                    [a1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [a2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")],
+                    [b1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [b2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")]
+                )
+                input[1] = channel.of([[id: 'patA', n_samples: 2], [a1, a2]], [[id: 'patB', n_samples: 2], [b1, b2]])
+                input[2] = channel.of(
+                    [a1, 'HLA-A*02:01,HLA-A*24:02'],
+                    [a2, 'HLA-A*24:02,HLA-A*02:01'],
+                    [b1, 'HLA-A*02:01,HLA-A*24:02'],
+                    [b2, 'HLA-A*24:02,HLA-A*02:01']
+                )
+                input[3] = channel.value(file("\${fx}/placeholder.maf"))
+                input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[6] = file("\${fx}/placeholder_cncf.txt")
+                """
+            }
+        }
+
+        then {
+            def names     = workflow.trace.tasks().collect { it.name }
+            def failed    = workflow.trace.failed().collect { it.name }
+            def published = getAllFilesFromDir(params.outdir, relative: true, includeDir: false).collect { it.toString() }
+            def summary   = file("${params.outdir}/multisample_failed_patients.tsv").readLines()
+            def counts    = file("${params.outdir}/neoedit_per_tumor_counts.tsv").readLines()
+            def count     = { String p -> names.findAll { it.contains(p) }.size() }
+            assertAll(
+                { assert workflow.failed },
+                { assert failed.toSet() == ['MULTISAMPLE_NEOEDIT:NEOEDIT_PERTUMORCOUNTS (patA__tA2__go)',
+                                            'MULTISAMPLE_NEOEDIT:MULTISAMPLE_FAILED_PATIENTS (multisample_failed_patients)'] as Set },
+                { assert failed.size() == 2 },
+                { assert summary.size() == 2 },
+                { assert summary[1].startsWith('patA\tper_tumor_counts\tNEOEDIT_PERTUMORCOUNTS failed for 1 of 4 view(s) (patA__tA2__go): a per_tumor_counts.py check') },
+                { assert file("${params.outdir}/patA/per_tumor_counts_FAILED.tsv").readLines() == summary },
+                // every patA view was counted, but patA gets no presence matrix and no rows in the
+                // run-level per-tumor table
+                { assert names.count { it.contains('NEOEDIT_PERTUMORCOUNTS (patA__') } == 4 },
+                { assert names.findAll { it.contains('NEOEDIT_PRESENCEMATRIX') }.every { it.contains('(patB__') } },
+                { assert published.findAll { it.startsWith('patA/') && it.contains('neoantigen_presence') }.isEmpty() },
+                { assert counts.size() == 5 && counts.drop(1).every { it.contains('patB') && !it.contains('patA') } },
+                // patB completed
+                { assert count('NEOEDIT_PRESENCEMATRIX') == 2 },
+                { assert published.findAll { it ==~ /^patB\/neoedit\/patB__(python|go)\.neoantigen_presence\.tsv$/ }.size() == 2 }
+            )
+        }
+    }
+
+    // Ruling 19, every patient fails (patA at the union, patB at the per-tumor counts): the gate still fires.
+    test("all_patients_fail_union_or_per_tumor_counts") {
+
+        options "-stub"
+        config "../../../../tests/config/multisample_stub_genotyping_fail.config"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                fail_union_patients = 'patA'
+                fail_pertumor_views = 'patB__tB1__python'
+            }
+            workflow {
+                """
+                def fx = "${projectDir}/tests/fixtures/multisample"
+                def a1 = [id: 'tA1', patient: 'patA', order: 1, idx: 0]
+                def a2 = [id: 'tA2', patient: 'patA', order: 2, idx: 1]
+                def b1 = [id: 'tB1', patient: 'patB', order: 1, idx: 0]
+                def b2 = [id: 'tB2', patient: 'patB', order: 2, idx: 1]
+                input[0] = channel.of(
+                    [a1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [a2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")],
+                    [b1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [b2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")]
+                )
+                input[1] = channel.of([[id: 'patA', n_samples: 2], [a1, a2]], [[id: 'patB', n_samples: 2], [b1, b2]])
+                input[2] = channel.of(
+                    [a1, 'HLA-A*02:01,HLA-A*24:02'],
+                    [a2, 'HLA-A*24:02,HLA-A*02:01'],
+                    [b1, 'HLA-A*02:01,HLA-A*24:02'],
+                    [b2, 'HLA-A*24:02,HLA-A*02:01']
+                )
+                input[3] = channel.value(file("\${fx}/placeholder.maf"))
+                input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[6] = file("\${fx}/placeholder_cncf.txt")
+                """
+            }
+        }
+
+        then {
+            def names   = workflow.trace.tasks().collect { it.name }
+            def failed  = workflow.trace.failed().collect { it.name }
+            def summary = file("${params.outdir}/multisample_failed_patients.tsv").readLines()
+            assertAll(
+                { assert workflow.failed },
+                { assert failed.toSet() == ['MULTISAMPLE_NEOEDIT:PATIENT_UNION_MAF (patA)', 'MULTISAMPLE_NEOEDIT:NEOEDIT_PERTUMORCOUNTS (patB__tB1__python)',
+                                            'MULTISAMPLE_NEOEDIT:MULTISAMPLE_FAILED_PATIENTS (multisample_failed_patients)'] as Set },
+                { assert summary.size() == 3 },
+                { assert summary[1].startsWith('patA\tunion_maf\t') },
+                { assert summary[2].startsWith('patB\tper_tumor_counts\tNEOEDIT_PERTUMORCOUNTS failed for 1 of 4 view(s) (patB__tB1__python)') },
+                { assert file("${params.outdir}/patA/union_FAILED.tsv").exists() && file("${params.outdir}/patB/per_tumor_counts_FAILED.tsv").exists() },
+                { assert names.findAll { it =~ /NEOEDIT_PRESENCEMATRIX/ }.isEmpty() },
+                // header-only per-tumor table: no patient completed
+                { assert !file("${params.outdir}/neoedit_per_tumor_counts.tsv").exists() || file("${params.outdir}/neoedit_per_tumor_counts.tsv").readLines().size() <= 1 }
+            )
+        }
+    }
+
+    // Ruling 19, every patient fails at the union: nothing downstream starts, nothing hangs, the gate fires.
+    test("all_patients_fail_union") {
+
+        options "-stub"
+        config "../../../../tests/config/multisample_stub_genotyping_fail.config"
+
+        when {
+            params {
+                outdir = "$outputDir"
+                fail_union_patients = 'patA,patB'
+            }
+            workflow {
+                """
+                def fx = "${projectDir}/tests/fixtures/multisample"
+                def a1 = [id: 'tA1', patient: 'patA', order: 1, idx: 0]
+                def a2 = [id: 'tA2', patient: 'patA', order: 2, idx: 1]
+                def b1 = [id: 'tB1', patient: 'patB', order: 1, idx: 0]
+                def b2 = [id: 'tB2', patient: 'patB', order: 2, idx: 1]
+                input[0] = channel.of(
+                    [a1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [a2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")],
+                    [b1, file("\${fx}/s1.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s1.bam"), file("\${fx}/bams/s1.bam.bai")],
+                    [b2, file("\${fx}/s2.maf"), file("\${fx}/placeholder_cncf.txt"), file("\${fx}/polysolver_hla.txt"), file("\${fx}/bams/s2.bam"), file("\${fx}/bams/s2.bam.bai")]
+                )
+                input[1] = channel.of([[id: 'patA', n_samples: 2], [a1, a2]], [[id: 'patB', n_samples: 2], [b1, b2]])
+                input[2] = channel.of(
+                    [a1, 'HLA-A*02:01,HLA-A*24:02'],
+                    [a2, 'HLA-A*24:02,HLA-A*02:01'],
+                    [b1, 'HLA-A*02:01,HLA-A*24:02'],
+                    [b2, 'HLA-A*24:02,HLA-A*02:01']
+                )
+                input[3] = channel.value(file("\${fx}/placeholder.maf"))
+                input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[6] = file("\${fx}/placeholder_cncf.txt")
+                """
+            }
+        }
+
+        then {
+            def names   = workflow.trace.tasks().collect { it.name }
+            def summary = file("${params.outdir}/multisample_failed_patients.tsv").readLines()
+            assertAll(
+                { assert workflow.failed },
+                { assert summary.size() == 3 },
+                { assert summary.drop(1).collect { it.split('\t')[0..1] } == [['patA', 'union_maf'], ['patB', 'union_maf']] },
+                { assert names.findAll { it =~ /GBCMS_MULTI|MAF_SPLITGENOTYPED|GENERATEMUTFASTA|PHYLOWGS_JOINT/ }.isEmpty() },
+                { assert names.count { it.contains('MULTISAMPLE_FAILED_PATIENTS') } == 1 }
+            )
+        }
+    }
 }
