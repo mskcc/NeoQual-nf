@@ -16,10 +16,16 @@ def gbcmsOmafHeader() {
         't_total_count_forward t_ref_count_forward t_alt_count_forward').split(' ').join('\t')
 }
 
+def gbcmsBaseName(f) {
+    return f.toString().tokenize('/').last()
+}
+
 // One `--bam <id>:<bam>` per element, in list order. Fails before the task script runs on what
 // GBCMS would reject or mis-parse: lists of different length, a repeated id (GBCMS exits on a
-// duplicate sample), an id that is empty or holds `:` or whitespace, or a BAM name holding `:`
-// (GBCMS splits `--bam` on `:` and requires exactly two pieces).
+// duplicate sample), an id that is empty or holds `:` or whitespace, a BAM name holding `:`
+// (GBCMS splits `--bam` on `:` and requires exactly two pieces), or an index that is not named
+// for its BAM (bai[k] must be `<bam>.bai` or `<stem>.bai`, the two names GBCMS looks for; a
+// transposed bais list would otherwise make GBCMS read a foreign index).
 def gbcmsBamArgs(pmeta, sample_ids, bams, bais) {
     def ids      = sample_ids instanceof List ? sample_ids : [sample_ids]
     def bam_list = bams instanceof List ? bams : [bams]
@@ -38,6 +44,16 @@ def gbcmsBamArgs(pmeta, sample_ids, bams, bais) {
     def bad_bams = bam_list.findAll { it.toString().contains(':') }
     if (bad_bams) {
         error "GBCMS_MULTI (${pmeta.id}): BAM name(s) ${bad_bams} contain ':' (GBCMS splits --bam on ':')"
+    }
+    def unpaired = bam_list.indexed().findAll { i, b ->
+        def bam = gbcmsBaseName(b)
+        def bai = gbcmsBaseName(bai_list[i])
+        !(bai == "${bam}.bai" || (bam.endsWith('.bam') && bai == bam[0..-5] + '.bai'))
+    }
+    if (unpaired) {
+        error "GBCMS_MULTI (${pmeta.id}): index not named for its BAM at position(s) " +
+            unpaired.collect { i, b -> "${i}: ${gbcmsBaseName(b)} vs ${gbcmsBaseName(bai_list[i])}" }.join('; ') +
+            " (expected <bam>.bai or <stem>.bai)"
     }
     return ids.indexed().collect { i, id -> "--bam ${id}:${bam_list[i]}" }.join(' ')
 }
@@ -70,6 +86,7 @@ process GBCMS_MULTI {
     script:
     def args     = task.ext.args ?: ''
     def bam_args = gbcmsBamArgs(pmeta, sample_ids, bams, bais)
+    def n_bams   = (sample_ids instanceof List ? sample_ids : [sample_ids]).size()
     // --omaf is not an ext.arg: the output format is a contract with MAF_SPLITGENOTYPED.
     """
     GetBaseCountsMultiSample \\
@@ -79,6 +96,18 @@ process GBCMS_MULTI {
         --output ${pmeta.id}.genotyped.maf \\
         ${bam_args} \\
         ${args}
+
+    # Post-run gate: GBCMS must have written rows for every one of the ${n_bams} --bam sample(s).
+    # A header-only or partial table is a failure, never an output.
+    awk -F'\\t' -v s=${n_bams} -v f=${pmeta.id}.genotyped.maf '
+        NR == 1 { for (i = 1; i <= NF; i++) if (\$i == "Tumor_Sample_Barcode") c = i; next }
+        { n++; if (c) seen[\$c] = 1 }
+        END {
+            k = 0; for (x in seen) k++
+            if (!c)     { print "GBCMS_MULTI: no Tumor_Sample_Barcode column in " f > "/dev/stderr"; exit 1 }
+            if (n == 0) { print "GBCMS_MULTI: " f " has 0 data rows" > "/dev/stderr"; exit 1 }
+            if (k != s) { print "GBCMS_MULTI: " f " has " k " distinct Tumor_Sample_Barcode value(s), expected " s > "/dev/stderr"; exit 1 }
+        }' ${pmeta.id}.genotyped.maf
 
     cat <<-END_VERSIONS > versions.yml
 	"${task.process}":

@@ -5,8 +5,10 @@ description: >
   (one `--bam <sample_id>:<bam>` per tumor, `--omaf` output). The output holds S rows per variant,
   Tumor_Sample_Barcode = the sample id, and keeps only GBCMS's own columns (annotation is
   re-attached from the union MAF by MAF_SPLITGENOTYPED). Fails before running when the three
-  per-tumor lists differ in length, a sample id repeats, or an id is empty or contains ':' or
-  whitespace (GBCMS splits `--bam` on ':').
+  per-tumor lists differ in length, a sample id repeats, an id is empty or contains ':' or
+  whitespace, a BAM name contains ':' (GBCMS splits `--bam` on ':'), or an index is not named
+  `<bam>.bai` / `<stem>.bai` for its BAM. Fails after running when the output has no data rows
+  or fewer distinct Tumor_Sample_Barcode values than BAMs.
 keywords:
   - gbcms
   - genotyping

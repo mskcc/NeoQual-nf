@@ -18,19 +18,31 @@ Mirrored from the source:
   by position; consumers must not rely on order). Center/NCBI_Build come from the first row when
   those columns exist, else `msk`/`hg19`; Caller from a `Caller` column, else empty. Counts are
   printed the way C++ prints a float with setprecision(10) (`12`, `0.3333333433`).
-* Every other option (`--thread`, `--maq`, `--baq`, `--filter_duplicate`, ...) is accepted and
-  ignored; `--fasta` must exist.
+* Options are checked against the v1.2.5 `long_options` table (exact names, no abbreviations):
+  an unknown option or a missing value exits 1, as getopt_long makes the real binary do. Quality
+  and filter options are accepted and ignored; `--bam_fof`, `--vcf`, `--negative_count 1`,
+  `--fragment_count 1`, `--positive_count 0` change the output shape and exit 2 (not
+  implemented). `--fasta` must exist.
 
-Fake-only: `--counts TSV` (columns sample, Chromosome, Start_Position, Reference_Allele,
-Tumor_Seq_Allele2, t_ref_count, t_alt_count, t_total_count and optionally the three `_forward`
-columns; tests/fixtures/multisample/gbcms_expected_counts.tsv is one). With `--counts`, every
-(sample, variant) cell must be in the table (exit 1 with the count otherwise, never a silent
-zero). Without it, counts are a deterministic function of the (variant, sample) indices.
+Fake-only checks and options (NOT real GBCMS behaviour):
+* Pairing: each `--bam NAME` must equal the `SM` of the BAM's `@RG` header line (exit 1
+  otherwise). Real GBCMS never reads SM; this is how the fixture tests catch a sample id paired
+  with the wrong BAM. Pairing on real data is only checked on the real binary (G7).
+* `--counts TSV` (columns sample, Chromosome, Start_Position, Reference_Allele,
+  Tumor_Seq_Allele2, t_ref_count, t_alt_count, t_total_count and optionally the three `_forward`
+  columns; tests/fixtures/multisample/gbcms_expected_counts.tsv is one). With `--counts`, every
+  (sample, variant) cell must be in the table (exit 1 with the count otherwise, never a silent
+  zero). Without it, counts are a deterministic function of the (variant, sample) indices.
+* `--fake_header_only` writes the header and no rows; `--fake_drop_sample NAME` omits that
+  sample's rows. Both exit 0, to imitate a GBCMS that "succeeds" with a bad table (used to kill
+  GBCMS_MULTI's post-run output gate).
 Only `--omaf` output is implemented; without `--omaf` the fake exits 2.
 """
 import argparse
 import csv
+import gzip
 import os
+import re
 import struct
 import sys
 
@@ -65,19 +77,63 @@ def cfmt(x):
     return "%.10g" % f32(x)
 
 
+# v1.2.5 long_options (GetBaseCountsMultiSample.cpp): name -> takes a value
+REAL_OPTIONS = {
+    "fasta": True, "bam": True, "bam_fof": True, "maf": True, "vcf": True, "output": True,
+    "thread": True, "omaf": False, "maq": True, "baq": True, "filter_duplicate": True,
+    "filter_improper_pair": True, "filter_qc_failed": True, "filter_indel": True,
+    "filter_non_primary": True, "positive_count": True, "negative_count": True,
+    "fragment_count": True, "fragment_fractional_weight": False, "suppress_warning": True,
+    "max_block_size": True, "max_block_dist": True, "generic_counting": False, "help": False,
+}
+FAKE_OPTIONS = {"counts": True, "fake_header_only": False, "fake_drop_sample": True}
+
+
+class ArgError(Exception):
+    pass
+
+
+class StrictParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ArgError(message)
+
+
 def parse_args(argv):
     if "--help" in argv or "-h" in argv:
         print(f"\n{VERSION}\nUsage: (fake)")
         sys.exit(1)
-    ap = argparse.ArgumentParser(add_help=False)
-    ap.add_argument("--fasta", required=True)
-    ap.add_argument("--maf", required=True)
-    ap.add_argument("--output", required=True)
-    ap.add_argument("--bam", action="append", default=[])
-    ap.add_argument("--omaf", action="store_true")
-    ap.add_argument("--counts")
-    a, _ignored = ap.parse_known_args(argv)
+    ap = StrictParser(add_help=False, allow_abbrev=False)
+    for name, takes_value in {**REAL_OPTIONS, **FAKE_OPTIONS}.items():
+        if name == "help":
+            continue
+        if name == "bam":
+            ap.add_argument("--bam", action="append", default=[])
+        elif takes_value:
+            ap.add_argument(f"--{name}")
+        else:
+            ap.add_argument(f"--{name}", action="store_true")
+    try:
+        a = ap.parse_args(argv)
+    except ArgError as e:
+        die(f"invalid command line: {e}")
+    for req in ("fasta", "maf", "output"):
+        if getattr(a, req) is None:
+            die(f"--{req} is required")
+    if a.bam_fof or a.vcf or a.negative_count == "1" or a.fragment_count == "1" or a.positive_count == "0":
+        die("fake_gbcms does not implement --bam_fof/--vcf/--negative_count 1/--fragment_count 1/"
+            "--positive_count 0", 2)
     return a
+
+
+def bam_sample_names(path):
+    """SM values of the @RG lines in a BAM header (stdlib only: BGZF is multi-member gzip)."""
+    with gzip.open(path, "rb") as fh:
+        if fh.read(4) != b"BAM\1":
+            die(f"not a BAM file: {path}")
+        l_text = struct.unpack("<i", fh.read(4))[0]
+        text = fh.read(l_text).decode("ascii", "replace")
+    return [m.group(1) for line in text.splitlines() if line.startswith("@RG")
+            for m in [re.search(r"\tSM:([^\t]+)", line)] if m]
 
 
 def parse_bams(bam_args):
@@ -94,6 +150,9 @@ def parse_bams(bam_args):
         idx1, idx2 = path[:-3] + "bai", path + ".bai"   # GBCMS tries X.bai, then X.bam.bai
         if not (os.path.exists(idx1) or os.path.exists(idx2)):
             die(f"fail to open input bam index file: {idx1}, or {idx2}")
+        sms = bam_sample_names(path)
+        if sms != [name]:
+            die(f"fake pairing check: --bam name {name!r} but {path} has @RG SM {sms}")
         samples.append(name)
     if not samples:
         die("Please specify at least one bam file")
@@ -188,6 +247,10 @@ def main(argv):
             out_rows.append(row + [cfmt(dpp), cfmt(rdp), cfmt(adp)])
     if n_missing:
         die(f"--counts table lacks {n_missing} of {len(variants) * len(samples)} (variant, sample) cells")
+    if a.fake_header_only:
+        out_rows = []
+    if a.fake_drop_sample:
+        out_rows = [r for r in out_rows if r[15] != a.fake_drop_sample]
     with open(a.output, "w", newline="\n") as fh:
         fh.write("\t".join(OMAF + FORWARD) + "\n")
         for row in out_rows:

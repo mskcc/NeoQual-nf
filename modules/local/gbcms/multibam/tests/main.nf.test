@@ -12,8 +12,10 @@ nextflow_process {
 
     // Containerless: GetBaseCountsMultiSample is the fake (tests/fixtures/multisample/fake_gbcms.py,
     // symlinked onto PATH), fed the designed counts of the synthetic BAM fixture
-    // (make_bam_fixture.py -> gbcms_expected_counts.tsv). The real binary is only run in plan G7
-    // (Iris); nothing here verifies the real --omaf layout or real counts.
+    // (make_bam_fixture.py -> gbcms_expected_counts.tsv). The fake checks every `--bam NAME` against
+    // the BAM's @RG SM (fixture-only pairing check) and rejects options v1.2.5 does not define.
+    // The real binary is only run in plan G7 (Iris): nothing here verifies the real --omaf layout,
+    // real counts, real option spellings or real pairing.
 
     // A directory holding `GetBaseCountsMultiSample` -> fake_gbcms.py.
     def fakeBin = { String fx ->
@@ -23,22 +25,43 @@ nextflow_process {
         d.toString()
     }
 
-    // Copy a fixture BAM and its index under a fresh dir as `tumor.bam` + the given index name,
-    // so every BAM has the same basename (worst-case staging) and both index spellings are used.
-    def stageBam = { String fx, String sample, String baiName ->
+    // Copy fixture BAM `sample` and its index into a fresh dir as `<bamName>` + `<baiName>` (the
+    // real layout is <sample>.bam + <sample>.bam.bai). baiName null -> no index is written, but its
+    // would-be path is still returned.
+    def stageBam = { String fx, String sample, String bamName, String baiName ->
         def d = java.nio.file.Files.createTempDirectory('gbcms_bam')
         def src = java.nio.file.Paths.get("${fx}/bams")
-        java.nio.file.Files.copy(src.resolve("${sample}.bam"), d.resolve('tumor.bam'))
-        java.nio.file.Files.copy(src.resolve("${sample}.bam.bai"), d.resolve(baiName))
-        [ d.resolve('tumor.bam').toString(), d.resolve(baiName).toString() ]
+        java.nio.file.Files.copy(src.resolve("${sample}.bam"), d.resolve(bamName))
+        def bai = baiName ?: "${bamName}.bai"
+        if (baiName) {
+            java.nio.file.Files.copy(src.resolve("${sample}.bam.bai"), d.resolve(baiName))
+        }
+        [ d.resolve(bamName).toString(), d.resolve(bai).toString() ]
+    }
+    def std = { String fx, String sample -> stageBam(fx, sample, "${sample}.bam", "${sample}.bam.bai") }
+
+    // The process input block for ids / [bam, bai] pairs (bais may be given in another order).
+    def inputs = { String fx, List ids, List bams, List bais ->
+        def q = { "'${it}'" }
+        """
+        input[0] = [
+            [ id:'pat' ],
+            [ ${ids.collect(q).join(', ')} ],
+            [ ${bams.collect { "file('${it}')" }.join(', ')} ],
+            [ ${bais.collect { "file('${it}')" }.join(', ')} ],
+            file('${fx}/gbcms_sites.maf', checkIfExists: true)
+        ]
+        input[1] = file('${fx}/ref.fa', checkIfExists: true)
+        input[2] = file('${fx}/ref.fa.fai', checkIfExists: true)
+        """
     }
 
     test("three_bams_fake") {
 
         def fx = "${projectDir}/tests/fixtures/multisample"
-        def b1 = stageBam(fx, 's1', 'tumor.bam.bai')
-        def b2 = stageBam(fx, 's2', 'tumor.bai')
-        def b3 = stageBam(fx, 's3', 'tumor.bam.bai')
+        def b1 = std(fx, 's1')
+        def b2 = stageBam(fx, 's2', 's2.bam', 's2.bai')   // the other index spelling GBCMS accepts
+        def b3 = std(fx, 's3')
         def bin = fakeBin(fx)
 
         when {
@@ -46,19 +69,7 @@ nextflow_process {
                 fake_gbcms_bin  = bin
                 fake_gbcms_args = "--counts ${fx}/gbcms_expected_counts.tsv --thread 4 --maq 20 --baq 0 --filter_duplicate 1"
             }
-            process {
-                """
-                input[0] = [
-                    [ id:'pat' ],
-                    [ 's1', 's2', 's3' ],
-                    [ file('${b1[0]}'), file('${b2[0]}'), file('${b3[0]}') ],
-                    [ file('${b1[1]}'), file('${b2[1]}'), file('${b3[1]}') ],
-                    file('${fx}/gbcms_sites.maf', checkIfExists: true)
-                ]
-                input[1] = file('${fx}/ref.fa', checkIfExists: true)
-                input[2] = file('${fx}/ref.fa.fai', checkIfExists: true)
-                """
-            }
+            process { inputs(fx, ['s1', 's2', 's3'], [b1[0], b2[0], b3[0]], [b1[1], b2[1], b3[1]]) }
         }
 
         then {
@@ -87,7 +98,8 @@ nextflow_process {
                 { assert rows.every { it.size() == 42 } },
                 { assert rows.collect { it[col('Tumor_Sample_Barcode')] }.toSet() == ['s1', 's2', 's3'] as Set },
                 { assert perVariant.size() == nVariants },
-                { assert perVariant.values().every { g -> g.collect { it[col('Tumor_Sample_Barcode')] } == ['s1', 's2', 's3'] } },
+                // matched by key, not by row order (real GBCMS sorts variants by position)
+                { assert perVariant.values().every { g -> g.collect { it[col('Tumor_Sample_Barcode')] }.sort() == ['s1', 's2', 's3'] } },
                 // designed cases (gbcms_expected_counts.tsv): V1 called in s1 only, ref-only in s2
                 { assert cell('200', 'A', 's1', 't_alt_count') == '4' },
                 { assert cell('200', 'A', 's2', 't_alt_count') == '0' && cell('200', 'A', 's2', 't_ref_count') == '10' },
@@ -100,28 +112,148 @@ nextflow_process {
         }
     }
 
-    test("duplicate_sample_id_fails") {
+    test("single_bam") {
 
         def fx = "${projectDir}/tests/fixtures/multisample"
-        def b1 = stageBam(fx, 's1', 'tumor.bam.bai')
-        def b2 = stageBam(fx, 's2', 'tumor.bam.bai')
+        def b1 = std(fx, 's1')
+        def bin = fakeBin(fx)
+
+        when {
+            params {
+                fake_gbcms_bin  = bin
+                fake_gbcms_args = "--counts ${fx}/gbcms_expected_counts.tsv"
+            }
+            process { inputs(fx, ['s1'], [b1[0]], [b1[1]]) }
+        }
+
+        then {
+            def rows = path(process.out.maf[0][1].toString()).readLines().drop(1)
+            assertAll(
+                { assert process.success },
+                { assert rows.size() == 6 },
+                { assert rows.every { it.split('\t', -1)[15] == 's1' } }
+            )
+        }
+    }
+
+    test("swapped_bam_pairing_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = std(fx, 's1')
+        def b2 = std(fx, 's2')
         def bin = fakeBin(fx)
 
         when {
             params { fake_gbcms_bin = bin }
-            process {
-                """
-                input[0] = [
-                    [ id:'pat' ],
-                    [ 's1', 's1' ],
-                    [ file('${b1[0]}'), file('${b2[0]}') ],
-                    [ file('${b1[1]}'), file('${b2[1]}') ],
-                    file('${fx}/gbcms_sites.maf', checkIfExists: true)
-                ]
-                input[1] = file('${fx}/ref.fa', checkIfExists: true)
-                input[2] = file('${fx}/ref.fa.fai', checkIfExists: true)
-                """
+            process { inputs(fx, ['s2', 's1'], [b1[0], b2[0]], [b1[1], b2[1]]) }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains("--bam name 's2' but bam1/s1.bam has @RG SM ['s1']") }
+            )
+        }
+    }
+
+    test("swapped_bais_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = std(fx, 's1')
+        def b2 = std(fx, 's2')
+        def bin = fakeBin(fx)
+
+        when {
+            params { fake_gbcms_bin = bin }
+            process { inputs(fx, ['s1', 's2'], [b1[0], b2[0]], [b2[1], b1[1]]) }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('index not named for its BAM at position(s) 0: s1.bam vs s2.bam.bai; 1: s2.bam vs s1.bam.bai') }
+            )
+        }
+    }
+
+    test("unknown_option_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = std(fx, 's1')
+        def bin = fakeBin(fx)
+
+        when {
+            params {
+                fake_gbcms_bin  = bin
+                fake_gbcms_args = "--counts ${fx}/gbcms_expected_counts.tsv --filter_duplicates 1"
             }
+            process { inputs(fx, ['s1'], [b1[0]], [b1[1]]) }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('unrecognized arguments: --filter_duplicates 1') }
+            )
+        }
+    }
+
+    test("header_only_output_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = std(fx, 's1')
+        def b2 = std(fx, 's2')
+        def bin = fakeBin(fx)
+
+        when {
+            params {
+                fake_gbcms_bin  = bin
+                fake_gbcms_args = "--counts ${fx}/gbcms_expected_counts.tsv --fake_header_only"
+            }
+            process { inputs(fx, ['s1', 's2'], [b1[0], b2[0]], [b1[1], b2[1]]) }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('GBCMS_MULTI: pat.genotyped.maf has 0 data rows') }
+            )
+        }
+    }
+
+    test("missing_sample_output_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = std(fx, 's1')
+        def b2 = std(fx, 's2')
+        def bin = fakeBin(fx)
+
+        when {
+            params {
+                fake_gbcms_bin  = bin
+                fake_gbcms_args = "--counts ${fx}/gbcms_expected_counts.tsv --fake_drop_sample s2"
+            }
+            process { inputs(fx, ['s1', 's2'], [b1[0], b2[0]], [b1[1], b2[1]]) }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('has 1 distinct Tumor_Sample_Barcode value(s), expected 2') }
+            )
+        }
+    }
+
+    test("duplicate_sample_id_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = std(fx, 's1')
+        def b2 = std(fx, 's2')
+        def bin = fakeBin(fx)
+
+        when {
+            params { fake_gbcms_bin = bin }
+            process { inputs(fx, ['s1', 's1'], [b1[0], b2[0]], [b1[1], b2[1]]) }
         }
 
         then {
@@ -135,25 +267,13 @@ nextflow_process {
     test("colon_in_sample_id_fails") {
 
         def fx = "${projectDir}/tests/fixtures/multisample"
-        def b1 = stageBam(fx, 's1', 'tumor.bam.bai')
-        def b2 = stageBam(fx, 's2', 'tumor.bam.bai')
+        def b1 = std(fx, 's1')
+        def b2 = std(fx, 's2')
         def bin = fakeBin(fx)
 
         when {
             params { fake_gbcms_bin = bin }
-            process {
-                """
-                input[0] = [
-                    [ id:'pat' ],
-                    [ 's1', 'tum:B' ],
-                    [ file('${b1[0]}'), file('${b2[0]}') ],
-                    [ file('${b1[1]}'), file('${b2[1]}') ],
-                    file('${fx}/gbcms_sites.maf', checkIfExists: true)
-                ]
-                input[1] = file('${fx}/ref.fa', checkIfExists: true)
-                input[2] = file('${fx}/ref.fa.fai', checkIfExists: true)
-                """
-            }
+            process { inputs(fx, ['s1', 'tum:B'], [b1[0], b2[0]], [b1[1], b2[1]]) }
         }
 
         then {
@@ -165,28 +285,78 @@ nextflow_process {
         }
     }
 
-    test("list_length_mismatch_fails") {
+    test("whitespace_in_sample_id_fails") {
 
         def fx = "${projectDir}/tests/fixtures/multisample"
-        def b1 = stageBam(fx, 's1', 'tumor.bam.bai')
-        def b2 = stageBam(fx, 's2', 'tumor.bam.bai')
+        def b1 = std(fx, 's1')
+        def b2 = std(fx, 's2')
         def bin = fakeBin(fx)
 
         when {
             params { fake_gbcms_bin = bin }
-            process {
-                """
-                input[0] = [
-                    [ id:'pat' ],
-                    [ 's1', 's2' ],
-                    [ file('${b1[0]}'), file('${b2[0]}') ],
-                    [ file('${b1[1]}') ],
-                    file('${fx}/gbcms_sites.maf', checkIfExists: true)
-                ]
-                input[1] = file('${fx}/ref.fa', checkIfExists: true)
-                input[2] = file('${fx}/ref.fa.fai', checkIfExists: true)
-                """
-            }
+            process { inputs(fx, ['s1', 'tum B'], [b1[0], b2[0]], [b1[1], b2[1]]) }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains("'tum B'") },
+                { assert process.errorReport.contains("containing ':' or whitespace") }
+            )
+        }
+    }
+
+    test("empty_sample_id_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = std(fx, 's1')
+        def b2 = std(fx, 's2')
+        def bin = fakeBin(fx)
+
+        when {
+            params { fake_gbcms_bin = bin }
+            process { inputs(fx, ['s1', ''], [b1[0], b2[0]], [b1[1], b2[1]]) }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains("['']") },
+                { assert process.errorReport.contains('empty or containing') }
+            )
+        }
+    }
+
+    test("colon_in_bam_name_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = std(fx, 's1')
+        def b2 = stageBam(fx, 's2', 'run:s2.bam', 'run:s2.bam.bai')
+        def bin = fakeBin(fx)
+
+        when {
+            params { fake_gbcms_bin = bin }
+            process { inputs(fx, ['s1', 's2'], [b1[0], b2[0]], [b1[1], b2[1]]) }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains("BAM name(s) [bam2/run:s2.bam] contain ':'") }
+            )
+        }
+    }
+
+    test("list_length_mismatch_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = std(fx, 's1')
+        def b2 = std(fx, 's2')
+        def bin = fakeBin(fx)
+
+        when {
+            params { fake_gbcms_bin = bin }
+            process { inputs(fx, ['s1', 's2'], [b1[0], b2[0]], [b1[1]]) }
         }
 
         then {
@@ -197,30 +367,60 @@ nextflow_process {
         }
     }
 
+    test("missing_bam_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = std(fx, 's1')
+        def b2 = std(fx, 's2')
+        new File(b2[0]).delete()
+        def bin = fakeBin(fx)
+
+        when {
+            params { fake_gbcms_bin = bin }
+            process { inputs(fx, ['s1', 's2'], [b1[0], b2[0]], [b1[1], b2[1]]) }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                // Nextflow stages a dangling link; the failure is GBCMS's own (mirrored by the fake)
+                { assert process.errorReport.contains('Unable to access bam file:bam2/s2.bam') }
+            )
+        }
+    }
+
+    test("missing_index_fails") {
+
+        def fx = "${projectDir}/tests/fixtures/multisample"
+        def b1 = std(fx, 's1')
+        def b2 = stageBam(fx, 's2', 's2.bam', null)
+        def bin = fakeBin(fx)
+
+        when {
+            params { fake_gbcms_bin = bin }
+            process { inputs(fx, ['s1', 's2'], [b1[0], b2[0]], [b1[1], b2[1]]) }
+        }
+
+        then {
+            assertAll(
+                { assert process.failed },
+                { assert process.errorReport.contains('fail to open input bam index file: bam2/s2.bai, or bam2/s2.bam.bai') }
+            )
+        }
+    }
+
     test("stub") {
 
         options "-stub"
 
         def fx = "${projectDir}/tests/fixtures/multisample"
-        def b1 = stageBam(fx, 's1', 'tumor.bam.bai')
-        def b2 = stageBam(fx, 's2', 'tumor.bam.bai')
+        def b1 = std(fx, 's1')
+        def b2 = std(fx, 's2')
         def bin = fakeBin(fx)
 
         when {
             params { fake_gbcms_bin = bin }
-            process {
-                """
-                input[0] = [
-                    [ id:'pat' ],
-                    [ 's1', 's2' ],
-                    [ file('${b1[0]}'), file('${b2[0]}') ],
-                    [ file('${b1[1]}'), file('${b2[1]}') ],
-                    file('${fx}/gbcms_sites.maf', checkIfExists: true)
-                ]
-                input[1] = file('${fx}/ref.fa', checkIfExists: true)
-                input[2] = file('${fx}/ref.fa.fai', checkIfExists: true)
-                """
-            }
+            process { inputs(fx, ['s1', 's2'], [b1[0], b2[0]], [b1[1], b2[1]]) }
         }
 
         then {
