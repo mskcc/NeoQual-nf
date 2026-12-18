@@ -238,7 +238,12 @@ Fixed in `conf/modules.config`, not params: GBCMS `--maq 20 --filter_duplicate 1
 **Reference.** No default is set for `gbcms_fasta`. It must be the build the MAFs were called against, uncompressed,
 with contigs named exactly as in the BAM headers. Checked (Ruling 21): at startup, a `.gz`/`.bgz` name, a malformed
 `.fai` or a `.fai` that does not fit the FASTA stops the run; per patient, a site past its contig's `.fai` length or a
-reference-allele mismatch fraction above `multisample_max_ref_mismatch_frac` fails `PATIENT_UNION_MAF`. Example only (Iris, bare contig names, GRCh37 plus viral contigs):
+reference-allele mismatch fraction above `multisample_max_ref_mismatch_frac` fails `PATIENT_UNION_MAF`.
+The test is `mismatches / checked > threshold`, so with the default 0.02 a patient with **fewer than 50 checked SNP
+sites fails on a single mismatch** (for example an IUPAC or `N` base in the reference at a called site). Look at
+`n_ref_checked` / `n_ref_mismatch` and the examples in that patient's `.command.err`; if the mismatch is genuine and
+the build is right, re-run with a higher threshold (`--multisample_max_ref_mismatch_frac 0.1`, or `1` to disable
+the check). A wrong build gives about 75% mismatches and still fails at any of these thresholds below that. Example only (Iris, bare contig names, GRCh37 plus viral contigs):
 
 ```
 --gbcms_fasta     /data1/core006/ccs_pipelines/pipeline_resources/mskcc-igenomes/grch37/viral_reference/human_g1k_v37_plus_all_viruses.fa
