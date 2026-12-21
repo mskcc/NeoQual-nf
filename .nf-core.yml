@@ -21,6 +21,12 @@ lint:
   nextflow_config: false
 nf_core_version: 4.1.0
 repository_type: pipeline
+update:
+  https://github.com/nf-core/modules.git:
+    nf-core:
+      utils_nfcore_pipeline: False
+      utils_nextflow_pipeline: False
+      utils_nfschema_plugin: False
 template:
   author: Nikhil Kumar
   description: Pipeline for computing neoantigen qualities from DNA and RNA-Seq data
