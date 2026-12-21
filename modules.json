@@ -7,12 +7,12 @@
                 "msk": {
                     "generatemutfasta": {
                         "branch": "develop",
-                        "git_sha": "fe649e84738329125c46ec863d8d297207930f07",
+                        "git_sha": "55215e5ac3372a246d5b7dc65beec63d872a1d08",
                         "installed_by": ["generate_mutated_peptides", "modules"]
                     },
                     "mutalyzer/retriever": {
                         "branch": "develop",
-                        "git_sha": "1247701453320d08b54e21d903717a8a6f9f1740",
+                        "git_sha": "38ddd466d69fcd584c31f4fb7c81b5795d16c539",
                         "installed_by": ["generate_mutated_peptides", "modules"]
                     },
                     "neoantigenediting/aligntoiedb": {
@@ -32,12 +32,12 @@
                     },
                     "neoantigenutils/formatnetmhcpan": {
                         "branch": "develop",
-                        "git_sha": "1247701453320d08b54e21d903717a8a6f9f1740",
+                        "git_sha": "38ddd466d69fcd584c31f4fb7c81b5795d16c539",
                         "installed_by": ["modules", "netmhcstabandpan"]
                     },
                     "neoantigenutils/generatehlastring": {
                         "branch": "develop",
-                        "git_sha": "6c01ebe6d2808ca1c956f819bf312b27af42e429",
+                        "git_sha": "55215e5ac3372a246d5b7dc65beec63d872a1d08",
                         "installed_by": ["generate_mutated_peptides", "modules"]
                     },
                     "neoantigenutils/neoantigeninput": {
@@ -47,7 +47,7 @@
                     },
                     "neosv": {
                         "branch": "develop",
-                        "git_sha": "1247701453320d08b54e21d903717a8a6f9f1740",
+                        "git_sha": "38ddd466d69fcd584c31f4fb7c81b5795d16c539",
                         "installed_by": ["generate_mutated_peptides", "modules"]
                     },
                     "netmhc3": {
@@ -91,7 +91,7 @@
                 "msk": {
                     "generate_mutated_peptides": {
                         "branch": "develop",
-                        "git_sha": "fe649e84738329125c46ec863d8d297207930f07",
+                        "git_sha": "55215e5ac3372a246d5b7dc65beec63d872a1d08",
                         "installed_by": ["subworkflows"]
                     },
                     "neoantigen_editing": {
@@ -101,12 +101,12 @@
                     },
                     "netmhcstabandpan": {
                         "branch": "develop",
-                        "git_sha": "f8e7239e3352c14778f8a64b8e331e76ce41e4f2",
+                        "git_sha": "3c99c3133716ac8e7e8f6b78c720623a468aba9b",
                         "installed_by": ["subworkflows"]
                     },
                     "phylowgs": {
                         "branch": "develop",
-                        "git_sha": "cd48156aed141b00fedf1bc887966ad4664ba001",
+                        "git_sha": "3c99c3133716ac8e7e8f6b78c720623a468aba9b",
                         "installed_by": ["subworkflows"]
                     }
                 }
