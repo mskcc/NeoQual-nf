@@ -27,7 +27,7 @@
                     },
                     "neoantigenutils/convertannotjson": {
                         "branch": "develop",
-                        "git_sha": "1247701453320d08b54e21d903717a8a6f9f1740",
+                        "git_sha": "38ddd466d69fcd584c31f4fb7c81b5795d16c539",
                         "installed_by": ["modules"]
                     },
                     "neoantigenutils/formatnetmhcpan": {
@@ -42,7 +42,7 @@
                     },
                     "neoantigenutils/neoantigeninput": {
                         "branch": "develop",
-                        "git_sha": "917e69110e18620d1ba21b7034432396ace6f480",
+                        "git_sha": "f036d39622f8168ec559d7584b8a6ccf77daea67",
                         "installed_by": ["modules"]
                     },
                     "neosv": {
@@ -117,12 +117,12 @@
                 "nf-core": {
                     "fastqc": {
                         "branch": "master",
-                        "git_sha": "18eb358065b06f2d3419e37383b002fe7db3da02",
+                        "git_sha": "e53065dc88b45d4764d0149f32d76e6270e1c9d6",
                         "installed_by": ["modules"]
                     },
                     "multiqc": {
                         "branch": "master",
-                        "git_sha": "98403d15b0e50edae1f3fec5eae5e24982f1fade",
+                        "git_sha": "772fed86c946e28a6cbf34c5c97967f01250a6d1",
                         "installed_by": ["modules"]
                     }
                 }
