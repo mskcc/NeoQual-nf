@@ -25,7 +25,7 @@ include { PHYLOWGS_STUB } from '../modules/local/phylowgs/stub/main'
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
-workflow NEOQUAL_NF {
+workflow NEOQUAL-NF {
 
     take:
     ch_samplesheet // channel: samplesheet read in from --input It should have maf, polysolver file, facets gene level file
