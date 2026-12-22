@@ -22,7 +22,7 @@
                     "formatNetmhcpanOutput": "format_netmhcpan_output.py 1.0"
                 },
                 "NEOANTIGENUTILS_GENERATEHLASTRING": {
-                    "generateHLAstring": "1.6.1"
+                    "generateHLAstring": "1.1.0"
                 },
                 "NEOANTIGENUTILS_NEOANTIGENINPUT": {
                     "neoantigeninput": "generate_input.py 1.11"
@@ -108,19 +108,19 @@
                 "tumor_normal2/phylowgs/tumor_normal2.summ.json.gz"
             ],
             [
-                "versions.yml:md5,98c6698376730bd0e8c4c8f096ccee78",
-                "tumor_normal.MUT.sequences.fa:md5,3d2ff66590a4329f9a24e03bdf84e0ab",
-                "tumor_normal.WT.sequences.fa:md5,4bfcfc4d29d01ddc4108f39350936228",
-                "tumor_normal_netmhcpan.output.MUT.tsv:md5,4808b06dd9ff97927549b536494f6252",
-                "tumor_normal_netmhcpan.output.WT.tsv:md5,3742cd11b75c0e78f4ff37f10811d5d5",
-                "tumor_normal_netmhcstabpan.output.MUT.tsv:md5,3405a5776e2dbb95906ca97a0cabfddf",
-                "tumor_normal_netmhcstabpan.output.WT.tsv:md5,98d97fc3e16b4bcccfbacb056b6ab5a4",
-                "tumor_normal2.MUT.sequences.fa:md5,3d2ff66590a4329f9a24e03bdf84e0ab",
-                "tumor_normal2.WT.sequences.fa:md5,4bfcfc4d29d01ddc4108f39350936228",
-                "tumor_normal2_netmhcpan.output.MUT.tsv:md5,4808b06dd9ff97927549b536494f6252",
-                "tumor_normal2_netmhcpan.output.WT.tsv:md5,3742cd11b75c0e78f4ff37f10811d5d5",
-                "tumor_normal2_netmhcstabpan.output.MUT.tsv:md5,3405a5776e2dbb95906ca97a0cabfddf",
-                "tumor_normal2_netmhcstabpan.output.WT.tsv:md5,98d97fc3e16b4bcccfbacb056b6ab5a4"
+                "versions.yml:md5,d5096fdad72e72e60bde040bdca3a1bd",
+                "tumor_normal.MUT.sequences.fa:md5,c6ca4ae56a0b335d43c60b719e2549ec",
+                "tumor_normal.WT.sequences.fa:md5,a4ce79b3b4de736678c89bbfc90c9790",
+                "tumor_normal_netmhcpan.output.MUT.tsv:md5,c1c4230aec9ff31985a7c57b2f950b84",
+                "tumor_normal_netmhcpan.output.WT.tsv:md5,459b53d0fa5c42a743ae262e618e9762",
+                "tumor_normal_netmhcstabpan.output.MUT.tsv:md5,8d37991b0fded378210122e90b7a06c0",
+                "tumor_normal_netmhcstabpan.output.WT.tsv:md5,7b388abb8135d749cc383e8d2301a2a8",
+                "tumor_normal2.MUT.sequences.fa:md5,c6ca4ae56a0b335d43c60b719e2549ec",
+                "tumor_normal2.WT.sequences.fa:md5,a4ce79b3b4de736678c89bbfc90c9790",
+                "tumor_normal2_netmhcpan.output.MUT.tsv:md5,c1c4230aec9ff31985a7c57b2f950b84",
+                "tumor_normal2_netmhcpan.output.WT.tsv:md5,459b53d0fa5c42a743ae262e618e9762",
+                "tumor_normal2_netmhcstabpan.output.MUT.tsv:md5,8d37991b0fded378210122e90b7a06c0",
+                "tumor_normal2_netmhcstabpan.output.WT.tsv:md5,7b388abb8135d749cc383e8d2301a2a8"
             ]
         ],
         "meta": {
@@ -152,7 +152,7 @@
                     "formatNetmhcpanOutput": "format_netmhcpan_output.py 1.0"
                 },
                 "NEOANTIGENUTILS_GENERATEHLASTRING": {
-                    "generateHLAstring": "1.6.1"
+                    "generateHLAstring": "1.1.0"
                 },
                 "NEOANTIGENUTILS_NEOANTIGENINPUT": {
                     "neoantigeninput": "generate_input.py 1.11"
@@ -242,21 +242,21 @@
                 "tumor_normal2/phylowgs/tumor_normal2.summ.json.gz"
             ],
             [
-                "versions.yml:md5,98c6698376730bd0e8c4c8f096ccee78",
-                "tumor_normal.MUT.sequences.fa:md5,3d2ff66590a4329f9a24e03bdf84e0ab",
-                "tumor_normal.WT.sequences.fa:md5,4bfcfc4d29d01ddc4108f39350936228",
-                "tumor_normal_netmhc.output.MUT.tsv:md5,3bb2e5167ae1211f7872650c53c7f816",
-                "tumor_normal_netmhc.output.WT.tsv:md5,f0fbd063b1bb18a8be0c1716e7500bb8",
-                "tumor_normal_netmhcstabpan.output.MUT.tsv:md5,3405a5776e2dbb95906ca97a0cabfddf",
-                "tumor_normal_netmhcstabpan.output.WT.tsv:md5,98d97fc3e16b4bcccfbacb056b6ab5a4",
+                "versions.yml:md5,d5096fdad72e72e60bde040bdca3a1bd",
+                "tumor_normal.MUT.sequences.fa:md5,c6ca4ae56a0b335d43c60b719e2549ec",
+                "tumor_normal.WT.sequences.fa:md5,a4ce79b3b4de736678c89bbfc90c9790",
+                "tumor_normal_netmhc.output.MUT.tsv:md5,c156ed969d02ab136eb5b87976e0288a",
+                "tumor_normal_netmhc.output.WT.tsv:md5,0a21245f5af81dc26a195a269494707c",
+                "tumor_normal_netmhcstabpan.output.MUT.tsv:md5,8d37991b0fded378210122e90b7a06c0",
+                "tumor_normal_netmhcstabpan.output.WT.tsv:md5,7b388abb8135d749cc383e8d2301a2a8",
                 "tumor_normal.hla_accepted.txt:md5,ccc4b3e5c2a2c7cad3581bfc72ef8106",
                 "tumor_normal.hla_rejected.txt:md5,d41d8cd98f00b204e9800998ecf8427e",
-                "tumor_normal2.MUT.sequences.fa:md5,3d2ff66590a4329f9a24e03bdf84e0ab",
-                "tumor_normal2.WT.sequences.fa:md5,4bfcfc4d29d01ddc4108f39350936228",
-                "tumor_normal2_netmhc.output.MUT.tsv:md5,3bb2e5167ae1211f7872650c53c7f816",
-                "tumor_normal2_netmhc.output.WT.tsv:md5,f0fbd063b1bb18a8be0c1716e7500bb8",
-                "tumor_normal2_netmhcstabpan.output.MUT.tsv:md5,3405a5776e2dbb95906ca97a0cabfddf",
-                "tumor_normal2_netmhcstabpan.output.WT.tsv:md5,98d97fc3e16b4bcccfbacb056b6ab5a4",
+                "tumor_normal2.MUT.sequences.fa:md5,c6ca4ae56a0b335d43c60b719e2549ec",
+                "tumor_normal2.WT.sequences.fa:md5,a4ce79b3b4de736678c89bbfc90c9790",
+                "tumor_normal2_netmhc.output.MUT.tsv:md5,c156ed969d02ab136eb5b87976e0288a",
+                "tumor_normal2_netmhc.output.WT.tsv:md5,0a21245f5af81dc26a195a269494707c",
+                "tumor_normal2_netmhcstabpan.output.MUT.tsv:md5,8d37991b0fded378210122e90b7a06c0",
+                "tumor_normal2_netmhcstabpan.output.WT.tsv:md5,7b388abb8135d749cc383e8d2301a2a8",
                 "tumor_normal2.hla_accepted.txt:md5,ccc4b3e5c2a2c7cad3581bfc72ef8106",
                 "tumor_normal2.hla_rejected.txt:md5,d41d8cd98f00b204e9800998ecf8427e"
             ]
@@ -290,7 +290,7 @@
                     "formatNetmhcpanOutput": "format_netmhcpan_output.py 1.0"
                 },
                 "NEOANTIGENUTILS_GENERATEHLASTRING": {
-                    "generateHLAstring": "1.6.1"
+                    "generateHLAstring": "1.1.0"
                 },
                 "NEOANTIGENUTILS_NEOANTIGENINPUT": {
                     "neoantigeninput": "generate_input.py 1.11"
@@ -393,22 +393,22 @@
                 "tumor_normal2/phylowgs/tumor_normal2.summ.json.gz"
             ],
             [
-                "versions.yml:md5,98c6698376730bd0e8c4c8f096ccee78",
-                "tumor_normal.MUT.sequences.fa:md5,3d2ff66590a4329f9a24e03bdf84e0ab",
-                "tumor_normal.WT.sequences.fa:md5,4bfcfc4d29d01ddc4108f39350936228",
-                "tumor_normal_netmhcpan.output.MUT.tsv:md5,4808b06dd9ff97927549b536494f6252",
-                "tumor_normal_netmhcpan.output.WT.tsv:md5,3742cd11b75c0e78f4ff37f10811d5d5",
-                "tumor_normal_netmhcstabpan.output.MUT.tsv:md5,3405a5776e2dbb95906ca97a0cabfddf",
-                "tumor_normal_netmhcstabpan.output.WT.tsv:md5,98d97fc3e16b4bcccfbacb056b6ab5a4",
+                "versions.yml:md5,d5096fdad72e72e60bde040bdca3a1bd",
+                "tumor_normal.MUT.sequences.fa:md5,c6ca4ae56a0b335d43c60b719e2549ec",
+                "tumor_normal.WT.sequences.fa:md5,a4ce79b3b4de736678c89bbfc90c9790",
+                "tumor_normal_netmhcpan.output.MUT.tsv:md5,c1c4230aec9ff31985a7c57b2f950b84",
+                "tumor_normal_netmhcpan.output.WT.tsv:md5,459b53d0fa5c42a743ae262e618e9762",
+                "tumor_normal_netmhcstabpan.output.MUT.tsv:md5,8d37991b0fded378210122e90b7a06c0",
+                "tumor_normal_netmhcstabpan.output.WT.tsv:md5,7b388abb8135d749cc383e8d2301a2a8",
                 "cnv_data.txt:md5,d21429e1b930a20e4fc673454225b8fe",
                 "cnvs.txt:md5,5c454343c6d1b16a234e892af8a06429",
                 "ssm_data.txt:md5,23ef29d9231d13586b5ef42c1b90e330",
-                "tumor_normal2.MUT.sequences.fa:md5,3d2ff66590a4329f9a24e03bdf84e0ab",
-                "tumor_normal2.WT.sequences.fa:md5,4bfcfc4d29d01ddc4108f39350936228",
-                "tumor_normal2_netmhcpan.output.MUT.tsv:md5,4808b06dd9ff97927549b536494f6252",
-                "tumor_normal2_netmhcpan.output.WT.tsv:md5,3742cd11b75c0e78f4ff37f10811d5d5",
-                "tumor_normal2_netmhcstabpan.output.MUT.tsv:md5,3405a5776e2dbb95906ca97a0cabfddf",
-                "tumor_normal2_netmhcstabpan.output.WT.tsv:md5,98d97fc3e16b4bcccfbacb056b6ab5a4",
+                "tumor_normal2.MUT.sequences.fa:md5,c6ca4ae56a0b335d43c60b719e2549ec",
+                "tumor_normal2.WT.sequences.fa:md5,a4ce79b3b4de736678c89bbfc90c9790",
+                "tumor_normal2_netmhcpan.output.MUT.tsv:md5,c1c4230aec9ff31985a7c57b2f950b84",
+                "tumor_normal2_netmhcpan.output.WT.tsv:md5,459b53d0fa5c42a743ae262e618e9762",
+                "tumor_normal2_netmhcstabpan.output.MUT.tsv:md5,8d37991b0fded378210122e90b7a06c0",
+                "tumor_normal2_netmhcstabpan.output.WT.tsv:md5,7b388abb8135d749cc383e8d2301a2a8",
                 "cnv_data.txt:md5,d21429e1b930a20e4fc673454225b8fe",
                 "cnvs.txt:md5,5c454343c6d1b16a234e892af8a06429",
                 "ssm_data.txt:md5,23ef29d9231d13586b5ef42c1b90e330"
