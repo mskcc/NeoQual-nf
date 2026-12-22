@@ -25,7 +25,7 @@
                     "generateHLAstring": "1.6.1"
                 },
                 "NEOANTIGENUTILS_NEOANTIGENINPUT": {
-                    "neoantigeninput": "generate_input.py 1.10"
+                    "neoantigeninput": "generate_input.py 1.11"
                 },
                 "NETMHCPAN4": {
                     "netmhcpan": "v4.1"
@@ -155,7 +155,7 @@
                     "generateHLAstring": "1.6.1"
                 },
                 "NEOANTIGENUTILS_NEOANTIGENINPUT": {
-                    "neoantigeninput": "generate_input.py 1.10"
+                    "neoantigeninput": "generate_input.py 1.11"
                 },
                 "NETMHC3": {
                     "netmhc": "v3.4"
@@ -293,7 +293,7 @@
                     "generateHLAstring": "1.6.1"
                 },
                 "NEOANTIGENUTILS_NEOANTIGENINPUT": {
-                    "neoantigeninput": "generate_input.py 1.10"
+                    "neoantigeninput": "generate_input.py 1.11"
                 },
                 "NETMHCPAN4": {
                     "netmhcpan": "v4.1"
