@@ -30,7 +30,7 @@ template:
   org: mskcc
   outdir: .
   skip_features: []
-  version: 1.4.0
+  version: 2.0.0
 update:
   https://github.com/nf-core/modules.git:
     nf-core:
