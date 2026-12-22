@@ -7,7 +7,7 @@
                 "msk": {
                     "generatemutfasta": {
                         "branch": "develop",
-                        "git_sha": "55215e5ac3372a246d5b7dc65beec63d872a1d08",
+                        "git_sha": "05c91e492582bba12ee0648b2522627e521246f6",
                         "installed_by": ["generate_mutated_peptides", "modules"]
                     },
                     "mutalyzer/retriever": {
