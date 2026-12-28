@@ -1,7 +1,7 @@
 process PEPTIDE_DEDUPE {
     tag "$meta.id"
     label 'process_single'
-    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1"
+    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.4"
 
     // INTERFACE CONTRACT: fasta is ONE renamed peptide FASTA (PEPTIDE_RENAME_IDS output, ids
     // V<idx36>_<M|W>) and sidecar is that rename's peptide_ids.tsv (optional, used only to check

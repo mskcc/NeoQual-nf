@@ -6,7 +6,7 @@ def pertumorShellQuote(s) {
 process NEOEDIT_PERTUMORCOUNTS {
     tag "$meta.id"
     label 'process_single'
-    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1"
+    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.4"
 
     // INTERFACE CONTRACT: one task per VIEW (patient x tumor x engine) in patient-level mode.
     // `neoantigens_tsv`, `view_input` and `annotated_json` must come from ONE join on the view

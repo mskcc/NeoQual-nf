@@ -6,7 +6,7 @@ def presenceShellQuote(s) {
 process NEOEDIT_PRESENCEMATRIX {
     tag "$pmeta.id"
     label 'process_single'
-    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1"
+    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.4"
 
     // INTERFACE CONTRACT: one task per PATIENT (per engine, if both engines run), not per view.
     // `neoantigens_tsv` is ONE view's union neoantigen table of that patient -- every view of a

@@ -1,7 +1,7 @@
 process SPLIT_PEPLIST {
     tag "$meta.id"
     label 'process_single'
-    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1"
+    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.4"
 
     // INTERFACE CONTRACT: pep is ONE peptide list (PEPTIDE_DEDUPE's `unique.pep`: one peptide per
     // line, sorted, deduplicated) and chunkSize is the number of peptides per chunk - a VALUE input,

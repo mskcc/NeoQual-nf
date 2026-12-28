@@ -1,7 +1,7 @@
 process PEPTIDE_EXPAND {
     tag "$meta.id"
     label 'process_single'
-    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1"
+    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.4"
 
     // INTERFACE CONTRACT: results is the FORMATTED TSV of a netMHCpan peptide-list run
     // (-p -inptype 1, after NEOANTIGENUTILS_FORMATNETMHCPAN and, when scattered, after the chunk

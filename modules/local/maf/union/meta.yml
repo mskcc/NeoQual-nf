@@ -7,7 +7,7 @@ description: >
   "chr" stripped, M/chrM -> MT; PhyloWGS drops chr-prefixed rows) and Tumor_Sample_Barcode is rewritten to the
   patient id. Annotation disagreement between tumors for the same variant fails the task
   (metrics are still written). The script is stdlib-only python3; python3 availability in the
-  neoantigen-utils-base:1.6.1 container was checked locally (see task report) but is otherwise
+  neoantigen-utils-base:1.6.4 container was checked locally (see task report) but is otherwise
   assumed.
   With the reference .fai it also writes the GetBaseCountsMultiSample site list from the same
   representative rows: canonical contigs (1-22, X, Y) only, renamed to the .fai's contig style,

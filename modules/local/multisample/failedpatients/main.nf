@@ -1,7 +1,7 @@
 process MULTISAMPLE_FAILED_PATIENTS {
     tag "multisample_failed_patients"
     label 'process_single'
-    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1"
+    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.4"
 
     // The run-level exit status of patient-level mode. The caller hands it the published
     // multisample_failed_patients.tsv (header + one row per failed patient) ONLY after every

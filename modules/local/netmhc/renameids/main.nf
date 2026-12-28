@@ -1,7 +1,7 @@
 process PEPTIDE_RENAME_IDS {
     tag "$meta.id"
     label 'process_single'
-    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1"
+    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.4"
 
     // INTERFACE CONTRACT: fasta is ONE generateMutFasta primary FASTA (*.MUT.sequences.fa or
     // *.WT.sequences.fa, never *.altMUT.fa/*.altWT.fa) and maf is the MAF generateMutFasta was

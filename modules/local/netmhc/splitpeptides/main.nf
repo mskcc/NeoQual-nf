@@ -1,7 +1,7 @@
 process SPLIT_PEPTIDES {
     tag "$meta.id"
     label 'process_single'
-    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1"
+    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.4"
 
     // INTERFACE CONTRACT: fasta is one or more peptide FASTAs that ONE netMHCpan run would read,
     // in the order it would read them (NETMHCPAN4 runs `cat inputFasta inputSVFasta`). Chunks

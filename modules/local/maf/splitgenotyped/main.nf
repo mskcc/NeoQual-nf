@@ -30,7 +30,7 @@ def splitShellQuote(s) {
 process MAF_SPLITGENOTYPED {
     tag "$pmeta.id"
     label 'process_single'
-    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1"
+    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.4"
 
     // INTERFACE CONTRACT (as GBCMS_MULTI / PHYLOWGS_CREATEINPUTMULTI): sample_ids and called_mafs
     // are parallel lists built from ONE rank-sorted stream; called_mafs[k] is tumor k's own

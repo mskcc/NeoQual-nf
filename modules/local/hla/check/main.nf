@@ -1,7 +1,7 @@
 process HLA_CHECK {
     tag "$pmeta.id"
     label 'process_single'
-    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1"
+    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.4"
 
     // INTERFACE CONTRACT: sample_ids, hla_strings and raw_hla are parallel lists built from
     // ONE rank-sorted stream (primary first). raw_hla are the POLYSOLVER files (staged as

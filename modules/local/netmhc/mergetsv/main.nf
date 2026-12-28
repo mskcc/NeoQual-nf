@@ -1,7 +1,7 @@
 process MERGE_NETMHC_TSV {
     tag "$meta.id"
     label 'process_single'
-    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1"
+    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.4"
 
     // INTERFACE CONTRACT: tsvs are the FORMATNETMHCPAN outputs of ONE (sample, MUT|WT) scatter,
     // named `<id>.chunk_<k>_<rest>.tsv`, in ANY order; manifest is the SPLIT_PEPTIDES manifest of

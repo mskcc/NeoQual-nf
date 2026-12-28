@@ -6,7 +6,7 @@ def unionShellQuote(s) {
 process PATIENT_UNION_MAF {
     tag "$pmeta.id"
     label 'process_single'
-    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1"
+    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.4"
 
     // INTERFACE CONTRACT: sample_ids and mafs are parallel lists built from ONE rank-sorted
     // stream (same rule as PHYLOWGS_CREATEINPUTMULTI). The FIRST maf is the primary tumor:

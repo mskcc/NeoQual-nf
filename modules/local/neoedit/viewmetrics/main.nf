@@ -6,7 +6,7 @@ def viewmetricsShellQuote(s) {
 process NEOEDIT_VIEWMETRICS {
     tag "$meta.id"
     label 'process_single'
-    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1"
+    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.4"
 
     // INTERFACE CONTRACT: view_input is the view's *_input.json straight from
     // NEOANTIGENUTILS_NEOANTIGENINPUT (generate_input.py output, BEFORE compute_fitness deletes

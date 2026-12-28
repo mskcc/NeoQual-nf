@@ -5,7 +5,7 @@ description: >
   "chr" is stripped, M/chrM become MT. Comment lines, column order and line endings are kept and
   an already-bare MAF is written out byte-for-byte. Two rows that collide on the variant key only
   after normalisation and differ in annotation fail the task. Needed because PhyloWGS drops
-  chr-prefixed MAF rows. Stdlib python3 (neoantigen-utils-base:1.6.1).
+  chr-prefixed MAF rows. Stdlib python3 (neoantigen-utils-base:1.6.4).
 keywords:
   - maf
   - multisample

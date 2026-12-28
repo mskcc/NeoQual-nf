@@ -1,7 +1,7 @@
 process MAF_NORMALISE_CHROM {
     tag "$meta.id"
     label 'process_single'
-    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.1"
+    container "ghcr.io/mskcc-omics-workflows/neoantigen-utils-base:1.6.4"
 
     // Patient-level mode only: PhyloWGS drops chr-prefixed MAF rows and names ssms bare, so each
     // per-tumor MAF gets bare chromosome names (bin/normalise_maf_chrom.py). The input is staged
