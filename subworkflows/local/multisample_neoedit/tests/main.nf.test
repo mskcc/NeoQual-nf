@@ -47,7 +47,7 @@ nextflow_workflow {
                 )
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cdna.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
             }
@@ -155,7 +155,7 @@ nextflow_workflow {
                 input[2] = channel.of([a1, 'HLA-A*02:01,HLA-A*24:02'], [a2, 'HLA-A*02:01,HLA-A*24:01'])
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cdna.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
             }
@@ -199,7 +199,7 @@ nextflow_workflow {
                 input[2] = channel.of([mA, 'HLA-A*02:01,HLA-A*24:02'], [mB, 'HLA-A*24:02,HLA-A*02:01'])
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cdna.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
             }
@@ -262,7 +262,7 @@ nextflow_workflow {
                 )
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cdna.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
             }
@@ -344,7 +344,7 @@ nextflow_workflow {
                 )
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cdna.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
             }
@@ -414,7 +414,7 @@ nextflow_workflow {
                 )
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cdna.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
             }
@@ -472,7 +472,7 @@ nextflow_workflow {
                 )
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cdna.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
             }
@@ -514,7 +514,7 @@ nextflow_workflow {
                 input[2] = channel.of([a1, 'HLA-A*02:01,HLA-A*24:02'], [a2, 'HLA-A*24:02,HLA-A*02:01'])
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cdna.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
             }
@@ -570,7 +570,7 @@ nextflow_workflow {
                 )
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cdna.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
             }
@@ -636,7 +636,7 @@ nextflow_workflow {
                 )
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cdna.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
             }
@@ -692,7 +692,7 @@ nextflow_workflow {
                 )
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cdna.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
             }
@@ -771,7 +771,7 @@ nextflow_workflow {
                 )
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cdna.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
             }
@@ -839,7 +839,7 @@ nextflow_workflow {
                 )
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cdna.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
             }
@@ -897,7 +897,7 @@ nextflow_workflow {
                 )
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cdna.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
             }
@@ -953,7 +953,7 @@ nextflow_workflow {
                 )
                 input[3] = channel.value(file("\${fx}/placeholder.maf"))
                 input[4] = channel.value(file("\${fx}/placeholder_cncf.txt"))
-                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cncf.txt")])
+                input[5] = channel.value([file("\${fx}/placeholder_cncf.txt"), file("\${fx}/placeholder_cdna.txt")])
                 input[6] = file("\${fx}/placeholder_cncf.txt")
                 """
             }
