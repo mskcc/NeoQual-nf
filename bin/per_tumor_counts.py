@@ -27,14 +27,17 @@ Outputs, per view (<prefix> = the view id):
 patient-level and are never changed. Only `neoantigen_load` and `NA_Mut` get a `_called`
 counterpart; TMB has none (a per-tumor missense count is `n_missense_called_in_tumor`).
 
-Two id spellings, both built per tumor and each matched against its own field (1.6.1 keeps the
-`chrom_pos_dict` KEY, which `neoantigens[].mutation_id` carries, and its `["id"]`, which
-`mutations[].id` and `clone_mutations` carry; for DEL they differ by one -- fixed upstream in
-1.6.2 by a3f0c93, after which both are the canonical spelling):
+Two id sets, both built per tumor and each matched against its own field (`mutations[].id` /
+`clone_mutations` against `mutation_ids`, `neoantigens[].mutation_id` against `neoantigen_keys`).
+With the pinned neoantigen-utils >= 1.6.2 both carry the canonical spelling:
 
   mutation_ids    SNP/DNP/TNP {chrom}_{start}_{ref}_{alt} | INS {chrom}_{start}_I_{alt}
                   | DEL {chrom}_{start}_{ref}_D
-  neoantigen_keys the same, except DEL {chrom}_{start-1}_{ref}_D   (1.6.1)
+  neoantigen_keys the same
+
+neoantigen-utils 1.6.1 wrote a DEL neoantigen's mutation_id as {chrom}_{start-1}_{ref}_D (its
+`chrom_pos_dict` KEY, not its `["id"]`; fixed upstream in 1.6.2 by a3f0c93). Artifacts in that
+spelling are not matched: they raise, naming both versions.
 
 Genotyped MAFs (amendment 2026-12-17, Rulings 5-6). A per-sample `<id>.genotyped.maf` holds EVERY
 union variant, so membership would make `called` trivially TRUE. When a MAF has a `called` column
@@ -47,7 +50,7 @@ It never feeds any other count.
 It RAISES, never reports a plausible 0, on: a header-only MAF, a tumor key absent from the
 supplied MAFs, a neoantigen whose mutation id is in no tumor's MAF (naming the 1.6.1/1.6.2 DEL
 spelling when that is the cause), a TSV that is not the annotated JSON's view, and duplicate ids.
-stdlib only (container neoantigen-utils-base:1.6.1).
+stdlib only (container neoantigen-utils-base:1.6.4).
 """
 import argparse
 import copy
@@ -128,7 +131,7 @@ def variant_ids(row, where="MAF"):
         raise ValueError(f"{where}: unparseable Start_Position {start_raw!r}") from None
     ref, alt = _clean(row["Reference_Allele"]), _clean(row["Tumor_Seq_Allele2"])
     if variant_type == "DEL":
-        return f"{chrom}_{start}_{ref}_D", f"{chrom}_{start - 1}_{ref}_D"
+        return (f"{chrom}_{start}_{ref}_D",) * 2
     if variant_type == "INS":
         return (f"{chrom}_{start}_I_{alt}",) * 2
     return (f"{chrom}_{start}_{ref}_{alt}",) * 2
@@ -251,32 +254,38 @@ def _require_tumor(tumor, called_by_tumor):
 
 
 def check_mutation_ids_resolvable(neo_mutation_ids, called_by_tumor, where):
-    """Every neoantigen mutation id must be called by >= 1 tumor, in the 1.6.1 key spelling.
+    """Every neoantigen mutation id must be called by >= 1 tumor, in the canonical spelling.
 
-    When the unresolved ids are DELs that match the canonical `mutations[].id` spelling instead,
-    the artifacts came from neoantigen-utils >= 1.6.2 (a3f0c93) and the error says so.
+    When the unresolved ids are DELs in neoantigen-utils 1.6.1's {chrom}_{start-1}_{ref}_D
+    spelling instead, the artifacts came from 1.6.1 (before a3f0c93) and the error says so.
     """
-    keys, canonical = set(), set()
+    keys = set()
     for called in called_by_tumor.values():
         keys |= called["neoantigen_keys"]
-        canonical |= called["mutation_ids"]
     orphans = sorted({m for m in neo_mutation_ids if m not in keys})
     if not orphans:
         return
-    other_spelling = [m for m in orphans if m.endswith("_D") and m in canonical]
+    old_spelling = {_del_id_1_6_1(k) for k in keys if k.endswith("_D")}
+    other_spelling = [m for m in orphans if m in old_spelling]
     if len(other_spelling) == len(orphans):
         raise ValueError(
-            f"{where}: {len(orphans)} DEL neoantigen mutation id(s) use the canonical "
-            "{chrom}_{start}_{ref}_D spelling of neoantigen-utils >= 1.6.2, but this step "
-            "implements 1.6.1's {chrom}_{start-1}_{ref}_D (the pinned "
-            f"neoantigen-utils-base:1.6.1). Mixed versions? e.g. {orphans[:3]}"
+            f"{where}: {len(orphans)} DEL neoantigen mutation id(s) use neoantigen-utils 1.6.1's "
+            "{chrom}_{start-1}_{ref}_D spelling, but this step implements the canonical "
+            "{chrom}_{start}_{ref}_D of neoantigen-utils >= 1.6.2 (the pinned "
+            f"neoantigen-utils-base:1.6.4). Mixed versions? e.g. {orphans[:3]}"
         )
     raise ValueError(
         f"{where}: {len(orphans)} neoantigen mutation id(s) are in no tumor's MAF, so the union "
         f"lost a variant or the MAFs are not the ones it was built from: {orphans[:5]}"
-        + (f" ({len(other_spelling)} of them are DELs in the >= 1.6.2 spelling)"
+        + (f" ({len(other_spelling)} of them are DELs in the 1.6.1 spelling)"
            if other_spelling else "")
     )
+
+
+def _del_id_1_6_1(canonical_del_id):
+    """{chrom}_{start}_{ref}_D -> the {chrom}_{start-1}_{ref}_D neoantigen-utils 1.6.1 wrote."""
+    chrom, start, ref, _d = canonical_del_id.rsplit("_", 3)
+    return f"{chrom}_{int(start) - 1}_{ref}_D"
 
 
 # --- the neoantigen TSV ---------------------------------------------------------------------------

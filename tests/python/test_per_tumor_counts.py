@@ -216,39 +216,37 @@ def _del_tsv(tmp_path, del_mutation_id):
     return tsv
 
 
-def test_deletion_id_spelling_both_matched(tmp_path):
-    """mutations[].id is Start, neoantigens[].mutation_id is Start-1, for a DEL in 1.6.1.
+def test_deletion_id_canonical_in_both_sets(tmp_path):
+    """mutations[].id and neoantigens[].mutation_id are both Start for a DEL (>= 1.6.2).
 
-    Each field must be matched against its own set: the mutation id against `mutation_ids`,
-    the neoantigen's mutation_id against `neoantigen_keys`.
+    The 1.6.1 Start-1 spelling of the neoantigen's mutation_id is not a key.
     """
     maf = tmp_path / "del.maf"
     maf.write_text(DEL_MAF)
     called = ptc.called_ids(maf)
     assert "2_2000100_AGG_D" in called["mutation_ids"]
-    assert "2_2000099_AGG_D" in called["neoantigen_keys"]
-    assert "2_2000100_AGG_D" not in called["neoantigen_keys"]
-    # SNP and INS have one spelling only, in both sets.
+    assert "2_2000100_AGG_D" in called["neoantigen_keys"]
+    assert "2_2000099_AGG_D" not in called["neoantigen_keys"]
     assert {"1_1000000_C_T", "3_3000000_I_TT"} <= called["mutation_ids"] & called["neoantigen_keys"]
     out = tmp_path / "f.tsv"
-    ptc.filter_neoantigens_tsv(_del_tsv(tmp_path, "2_2000099_AGG_D"), called, out)
+    ptc.filter_neoantigens_tsv(_del_tsv(tmp_path, "2_2000100_AGG_D"), called, out)
     assert _ids(out) == {"neo_snp", "neo_del"}
 
 
-def test_deletion_in_1_6_2_spelling_names_both_versions(tmp_path):
-    """neoantigen-utils >= 1.6.2 writes the DEL neoantigen with the canonical Start spelling.
+def test_deletion_in_1_6_1_spelling_names_both_versions(tmp_path):
+    """neoantigen-utils 1.6.1 wrote the DEL neoantigen with the Start-1 spelling.
 
     That is not 'the union lost a variant': the error must say which spelling it found.
     """
     maf = tmp_path / "del.maf"
     maf.write_text(DEL_MAF)
     called = {"t1": ptc.called_ids(maf)}
-    with pytest.raises(ValueError, match=r">= 1\.6\.2.*1\.6\.1"):
-        ptc.check_resolvable(_del_tsv(tmp_path, "2_2000100_AGG_D"), called)
+    with pytest.raises(ValueError, match=r"1\.6\.1's.*>= 1\.6\.2"):
+        ptc.check_resolvable(_del_tsv(tmp_path, "2_2000099_AGG_D"), called)
 
 
 def test_real_maf_fixtures_del_spelling_and_overlap():
-    """The real-shaped two-tumor MAFs: both spellings built, and the tumors genuinely differ.
+    """The real-shaped two-tumor MAFs: DELs keyed canonically, and the tumors genuinely differ.
 
     tests/fixtures/multisample/s1.maf carries literal `""` cells in 267 rows (s2.maf has true
     empties); they sit in annotation columns, never in the id fields, and `_clean` would absorb
@@ -258,7 +256,7 @@ def test_real_maf_fixtures_del_spelling_and_overlap():
     s1, s2 = ptc.called_ids(mult / "s1.maf"), ptc.called_ids(mult / "s2.maf")
     assert len(s1["mutation_ids"]) == 267 and len(s2["mutation_ids"]) == 243
     dels = {i for i in s1["mutation_ids"] if i.endswith("_D")}
-    assert dels and dels.isdisjoint(s1["neoantigen_keys"])
+    assert dels and dels <= s1["neoantigen_keys"]
     # In these fixtures s2's variants are a strict subset of s1's: 24 are private to s1.
     assert len(s1["mutation_ids"] - s2["mutation_ids"]) == 24
     assert s2["mutation_ids"] < s1["mutation_ids"]
