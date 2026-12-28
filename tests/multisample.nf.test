@@ -862,7 +862,7 @@ nextflow_pipeline {
                 reference_fasta = "${projectDir}/tests/fixtures/multisample/placeholder.maf"
                 reference_gff3  = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
                 gtf             = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
-                cdna            = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
+                cdna            = "${projectDir}/tests/fixtures/multisample/placeholder_cdna.txt"
                 iedbfasta       = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
             }
         }
@@ -901,7 +901,7 @@ nextflow_pipeline {
                 reference_fasta = "${projectDir}/tests/fixtures/multisample/placeholder.maf"
                 reference_gff3  = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
                 gtf             = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
-                cdna            = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
+                cdna            = "${projectDir}/tests/fixtures/multisample/placeholder_cdna.txt"
                 iedbfasta       = "${projectDir}/tests/fixtures/multisample/placeholder_cncf.txt"
             }
         }

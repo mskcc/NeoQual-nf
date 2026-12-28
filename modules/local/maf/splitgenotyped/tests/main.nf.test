@@ -220,7 +220,7 @@ nextflow_process {
         when {
             process {
                 """
-                input[0] = [ [ id:'pat' ], [ 's1', 's2' ], file('${fx}/gbcms_sites.maf'), file('${fx}/gbcms_sites.maf'),
+                input[0] = [ [ id:'pat' ], [ 's1', 's2' ], file('${fx}/gbcms_sites.maf'), file('${fx}/placeholder.maf'),
                              [ file('${fx}/s1.maf') ] ]
                 """
             }
@@ -240,7 +240,7 @@ nextflow_process {
         when {
             process {
                 """
-                input[0] = [ [ id:'pat' ], [ 's1', 's1' ], file('${fx}/gbcms_sites.maf'), file('${fx}/gbcms_sites.maf'),
+                input[0] = [ [ id:'pat' ], [ 's1', 's1' ], file('${fx}/gbcms_sites.maf'), file('${fx}/placeholder.maf'),
                              [ file('${fx}/s1.maf'), file('${fx}/s2.maf') ] ]
                 """
             }
@@ -260,7 +260,7 @@ nextflow_process {
         when {
             process {
                 """
-                input[0] = [ [ id:'pat' ], [ 's1', 'a=b' ], file('${fx}/gbcms_sites.maf'), file('${fx}/gbcms_sites.maf'),
+                input[0] = [ [ id:'pat' ], [ 's1', 'a=b' ], file('${fx}/gbcms_sites.maf'), file('${fx}/placeholder.maf'),
                              [ file('${fx}/s1.maf'), file('${fx}/s2.maf') ] ]
                 """
             }
@@ -280,7 +280,7 @@ nextflow_process {
         when {
             process {
                 """
-                input[0] = [ [ id:'pat' ], [ ${ids.collect(q).join(', ')} ], file('${fx}/gbcms_sites.maf'), file('${fx}/gbcms_sites.maf'),
+                input[0] = [ [ id:'pat' ], [ ${ids.collect(q).join(', ')} ], file('${fx}/gbcms_sites.maf'), file('${fx}/placeholder.maf'),
                              [ ${ids.collect { "file('${fx}/${it}.maf')" }.join(', ')} ] ]
                 """
             }

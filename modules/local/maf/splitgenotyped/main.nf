@@ -43,7 +43,7 @@ process MAF_SPLITGENOTYPED {
     // Explicit names, not a glob: the list is in sample_ids (rank) order, and a missing file
     // fails the task (the module's check that what was written matches sample_ids).
     // Written under split/: the GBCMS input is itself `<patient>.genotyped.maf` in the task dir.
-    tuple val(pmeta), path(splitGenotypedNames(pmeta, sample_ids, called_mafs)), emit: mafs
+    tuple val(pmeta), path { splitGenotypedNames(pmeta, sample_ids, called_mafs) }, emit: mafs
     tuple val(pmeta), path("${pmeta.id}.genotype_metrics.tsv")                  , emit: metrics
     path "versions.yml"                                                          , emit: versions
 
