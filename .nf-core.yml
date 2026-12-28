@@ -19,15 +19,21 @@ lint:
     - .prettierignore
   included_configs: false
   nextflow_config: false
-nf_core_version: 4.1.0
+nf_core_version: 4.2.2
 repository_type: pipeline
 template:
   author: Nikhil Kumar
   description: Pipeline for computing neoantigen qualities from DNA and RNA-Seq data
   force: false
   is_nfcore: false
-  name: neoqual-nf
+  name: neoqual
   org: mskcc
   outdir: .
   skip_features: []
   version: 1.4.0
+update:
+  https://github.com/nf-core/modules.git:
+    nf-core:
+      utils_nextflow_pipeline: false
+      utils_nfcore_pipeline: false
+      utils_nfschema_plugin: false

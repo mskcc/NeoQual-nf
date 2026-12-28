@@ -13,7 +13,7 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
-include { NEOQUAL_NF  } from './workflows/neoqual-nf'
+include { NEOQUAL  } from './workflows/neoqual'
 include { PIPELINE_INITIALISATION } from './subworkflows/local/utils_nfcore_neoqual-nf_pipeline'
 include { PIPELINE_COMPLETION     } from './subworkflows/local/utils_nfcore_neoqual-nf_pipeline'
 include { getGenomeAttribute      } from './subworkflows/local/utils_nfcore_neoqual-nf_pipeline'
@@ -35,7 +35,7 @@ params.fasta = getGenomeAttribute('fasta')
 //
 // WORKFLOW: Run main analysis pipeline depending on type of input
 //
-workflow MSKCC_NEOQUAL_NF {
+workflow MSKCC_NEOQUAL {
 
     take:
     samplesheet // channel: samplesheet read in from --input
@@ -45,13 +45,13 @@ workflow MSKCC_NEOQUAL_NF {
     //
     // WORKFLOW: Run pipeline
     //
-    NEOQUAL_NF (
+    NEOQUAL (
         samplesheet,
         params.outdir
     )
     emit:
-    out = NEOQUAL_NF.out.neo_out
-    tsv = NEOQUAL_NF.out.tsv_out
+    out = NEOQUAL.out.neo_out
+    tsv = NEOQUAL.out.tsv_out
 
 }
 /*
@@ -81,7 +81,7 @@ workflow {
     //
     // WORKFLOW: Run main workflow
     //
-    MSKCC_NEOQUAL_NF (
+    MSKCC_NEOQUAL (
         PIPELINE_INITIALISATION.out.samplesheet
     )
     //
@@ -93,7 +93,7 @@ workflow {
         params.plaintext_email,
         params.outdir,
         params.monochrome_logs,
-        MSKCC_NEOQUAL_NF.out.out
+        MSKCC_NEOQUAL.out.out
     )
 }
 

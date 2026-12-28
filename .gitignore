@@ -13,3 +13,5 @@ test_results/
 .nf-test.log
 .lineage/
 uv.lock
+.nf-test/
+.nf-test.log

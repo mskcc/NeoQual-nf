@@ -17,7 +17,10 @@ include { NETMHCSTABANDPAN } from '../subworkflows/msk/netmhcstabandpan/main'
 include { NEOANTIGENUTILS_NEOANTIGENINPUT } from '../modules/msk/neoantigenutils/neoantigeninput'
 include { NEOANTIGEN_EDITING } from '../subworkflows/msk/neoantigen_editing'
 include { NEOANTIGENUTILS_CONVERTANNOTJSON } from '../modules/msk/neoantigenutils/convertannotjson'
+include { NEOANTIGENUTILS_GENERATEHLASTRING } from '../modules/msk/neoantigenutils/generatehlastring/main'
 include { PHYLOWGS_STUB } from '../modules/local/phylowgs/stub/main'
+include { MULTISAMPLE_INPUT } from '../subworkflows/local/multisample_input/main'
+include { MULTISAMPLE_NEOEDIT } from '../subworkflows/local/multisample_neoedit/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -38,8 +41,55 @@ workflow NEOQUAL {
 
     ch_gtf_and_cdna = Channel.value([file(params.gtf), file(params.cdna)])
 
+    // multisample (patient-level) mode: group the samplesheet by patient, then hand everything
+    // to MULTISAMPLE_NEOEDIT, which runs the HLA check, the per-patient union MAF, ONE
+    // peptide/netMHC stage per patient on that union MAF (so every view of a patient sees the
+    // same neoantigens), the joint fit and the per-view/per-tumor outputs. Patient-level mode
+    // therefore runs NO per-tumor GENERATE_MUTATED_PEPTIDES / NETMHCSTABANDPAN; single-sample
+    // mode keeps the entire graph in the else branch unchanged.
+    // netmhc_scatter / netmhc_dedupe exist only in patient-level mode: the sample-level graph
+    // below always runs NETMHCSTABANDPAN unchanged, so setting them there would be a silent no-op.
+    if ( !params.multisample && ( params.netmhc_scatter || params.netmhc_dedupe != 'off' ) ) {
+        error "--netmhc_scatter / --netmhc_dedupe are patient-level options and need --multisample true (sample-level mode ignores them)"
+    }
+
+    if ( params.multisample ) {
+        if ( !params.run_phylowgs ) { log.warn "multisample mode runs the per-patient joint PhyloWGS fit itself: --run_phylowgs false is ignored" }
+        MULTISAMPLE_INPUT(ch_samplesheet)
+        MULTISAMPLE_INPUT.out.rejected.view { msg -> msg }
+        ch_tumors   = MULTISAMPLE_INPUT.out.tumors
+        ch_patients = MULTISAMPLE_INPUT.out.patients
+
+        // Per-tumor HLA strings: the input to the per-patient HLA equality check (U5), which
+        // must pass BEFORE any netMHC task starts. In single-sample mode this module runs
+        // inside GENERATE_MUTATED_PEPTIDES instead.
+        NEOANTIGENUTILS_GENERATEHLASTRING(
+            ch_tumors.map { meta, _maf, _facets_hisens_cncf, hla_file, _bam, _bai -> [meta, hla_file] }
+        )
+        ch_versions = ch_versions.mix(NEOANTIGENUTILS_GENERATEHLASTRING.out.versions)
+
+        MULTISAMPLE_NEOEDIT(
+            ch_tumors,
+            ch_patients,
+            NEOANTIGENUTILS_GENERATEHLASTRING.out.hlastring,
+            Channel.value(file(params.reference_fasta)),
+            Channel.value(file(params.reference_gff3)),
+            ch_gtf_and_cdna,
+            file(params.iedbfasta)
+        )
+
+        ch_versions = ch_versions.mix(MULTISAMPLE_NEOEDIT.out.versions)
+
+        ch_neo_out = MULTISAMPLE_NEOEDIT.out.annotated
+        ch_tsv_out = MULTISAMPLE_NEOEDIT.out.view_metrics_tsv
+
+    } else {
+
+    ch_tumors   = ch_samplesheet
+    ch_patients = channel.empty()
+
     // Generate mutated peptides (MUTALYZER_RETRIEVER + GENERATEMUTFASTA + GENERATEHLASTRING + NEOSV)
-    ch_maf_hla_sv = ch_samplesheet.map { meta, maf, facets_hisens_cncf, hla_file ->
+    ch_maf_hla_sv = ch_tumors.map { meta, maf, facets_hisens_cncf, hla_file ->
         [meta, maf, hla_file, null]  // null sv = no structural variants
     }
 
@@ -56,7 +106,7 @@ workflow NEOQUAL {
         .join(GENERATE_MUTATED_PEPTIDES.out.wt_fasta)
         .join(GENERATE_MUTATED_PEPTIDES.out.hla_string)
 
-    ch_samplesheet.map {
+    ch_tumors.map {
             meta, maf, facets_hisens_cncf, hla_file ->
                 [meta, maf, hla_file]
 
@@ -64,7 +114,7 @@ workflow NEOQUAL {
         .set { netMHCpan_input_ch }
 
 
-    ch_samplesheet.map {
+    ch_tumors.map {
             meta, maf, facets_hisens_cncf, hla_file ->
                 [meta, maf, facets_hisens_cncf]
 
@@ -74,7 +124,8 @@ workflow NEOQUAL {
     ch_sv = GENERATE_MUTATED_PEPTIDES.out.sv_mut_fasta
         .join(GENERATE_MUTATED_PEPTIDES.out.sv_wt_fasta)
 
-    // phylowgs workflow (optional)
+    // phylowgs workflow (optional). The per-patient joint fit of multisample mode runs inside
+    // MULTISAMPLE_NEOEDIT, which is the other branch of this `if`.
     if ( params.run_phylowgs ) {
         PHYLOWGS(phylowgs_input_ch)
         ch_versions = ch_versions.mix(PHYLOWGS.out.versions)
@@ -129,6 +180,11 @@ workflow NEOQUAL {
 
     ch_versions = ch_versions.mix(NEOANTIGENUTILS_CONVERTANNOTJSON.out.versions)
 
+    ch_neo_out = NEOANTIGEN_EDITING.out.annotated_output
+    ch_tsv_out = NEOANTIGENUTILS_CONVERTANNOTJSON.out.neoantigenTSV
+
+    }
+
     //
     // Collate and save software versions
     //
@@ -161,8 +217,8 @@ workflow NEOQUAL {
 
     emit:
     versions         = ch_versions                 // channel: [ path(versions.yml) ]
-    neo_out          = NEOANTIGEN_EDITING.out.annotated_output
-    tsv_out          = NEOANTIGENUTILS_CONVERTANNOTJSON.out.neoantigenTSV
+    neo_out          = ch_neo_out
+    tsv_out          = ch_tsv_out
 }
 
 def merge_for_input_generation(netMHCpan_input_ch, summ_ch, muts_ch, mutass_ch, netmhcpan_mut_tsv_ch, netmhcpan_wt_tsv_ch ) {
