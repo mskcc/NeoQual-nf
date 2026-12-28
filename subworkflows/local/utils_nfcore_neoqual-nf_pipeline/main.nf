@@ -50,6 +50,11 @@ workflow PIPELINE_INITIALISATION {
         workflow.profile.tokenize(',').intersect(['conda', 'mamba']).size() >= 1
     )
 
+    // nf-schema 2.7.3's parameter summary (in UTILS_NFSCHEMA_PLUGIN below) crashes on a param set
+    // to null before validateInputParameters() can report it, so the unset multisample numbers
+    // are rejected here with their own message.
+    multisampleNumberParamsSet()
+
     //
     // Validate parameters and generate parameter summary to stdout
     //
@@ -168,6 +173,24 @@ def samplesheetChannel(input, multisample) {
     return channel
         .fromList(samplesheetToList(input, "${projectDir}/assets/schema_input.json"))
         .map { meta, maf, facets_gene, hla_file -> [meta, maf, facets_gene, hla_file] }
+}
+
+//
+// An unset (null) multisample number is an error, never a disabled check. Same messages as
+// validateInputParameters(), which still checks type and range.
+//
+def multisampleNumberParamsSet() {
+    def expected = [
+        gbcms_max_zero_depth_frac        : 'a finite number in [0, 1]',
+        multisample_min_genotyped_alt    : 'an integer >= 0',
+        gbcms_min_base_quality           : 'an integer >= 0',
+        multisample_max_ref_mismatch_frac: 'a finite number in [0, 1]',
+    ]
+    expected.each { name, what ->
+        if (params[name] == null) {
+            error("--${name} must be ${what}; got null")
+        }
+    }
 }
 
 //
