@@ -1,7 +1,45 @@
-# mskcc/neoantigenpipeline: Changelog
+# mskcc/neoqual-nf: Changelog
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## v2.0.0 - 2026-12-29
+
+### `Added`
+
+- Added `kd_cutoff_fitness` to control which neoantigens are eligible for clone-level fitness scoring, independently of the `kd_cutoff` used during neoantigen input generation
+- Added `pyensembl_cache_dir` to allow sharing the PyEnsembl annotation index between runs
+- Added `peptide_lengths` support to `GENERATEMUTFASTA` for configuring generated peptide lengths; production and test profiles default to 9-mers
+- Added reusable subworkflows for PhyloWGS, neoantigen editing, and NetMHCstabandpan
+- Expanded end-to-end tests to cover the full test profile and NetMHC 3-column output
+
+### `Changed`
+
+- Renamed the pipeline from `mskcc/neoantigenpipeline` to `mskcc/neoqual-nf` (NeoQual-nf); update pipeline run and pull commands to use the new repository name
+- Production defaults now enable PhyloWGS with 1,000 burn-in samples, 2,500 MCMC samples, and 15 chains; the default `kd_cutoff` is now 2,000 nM, `peptide_lengths` is set to `9`, and `netmhc3` is disabled in the production profile
+- PhyloWGS multi-evolve now checkpoints chains and can resume after an interrupted or timed-out attempt; per-sample walltime and checkpoint I/O settings were updated for long runs
+- Pinned the IEDB FASTA reference to an immutable commit for reproducible runs
+- Updated the nf-core template from 4.0.2 to 4.2.2, including associated CI and linting workflows
+
+### `Fixed`
+
+- MAF parsing now skips leading `#` metadata lines
+- Updated neoantigen module commands for the current shared utility image, including the fitness Kd cutoff and IEDB sample-file options
+- PyEnsembl cache handling now supports shared cache paths and avoids building the default cache under `$HOME` on IRIS
+- HLA string generation no longer truncates three-field alleles and supports HLA-HD input
+- Increased Juno resource limits and configured per-sample PhyloWGS walltime to accommodate long-running chains
+
+### `Dependencies`
+
+| Module / Tool      | Change                                      |
+| ------------------ | ------------------------------------------- |
+| `neoantigen-utils` | Updated shared base image to v1.6.4         |
+| MSK modules        | Updated to modules repository release 0.3.0 |
+| `nf-schema`        | Updated from v2.5.1 to v2.7.3               |
+| Nextflow           | Minimum version raised to 25.10.4           |
+| nf-core template   | Updated from v4.0.2 to v4.2.2               |
+
+---
 
 ## v1.4.0 - 2026-05-08
 
@@ -149,7 +187,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### `Fixed`
 
-- Versions output file renamed from generic `pipeline_software_mqc_versions.yml` to `neoantigenpipeline_software_mqc_versions.yml`
+- Versions output file renamed from generic `pipeline_software_mqc_versions.yml` to `neoqual_software_versions.yml`
 - Singularity profile: disabled Apptainer fallback to fix container engine conflicts in CI
 - Reverted unstable `download_pipeline` config change that broke CI
 
@@ -197,7 +235,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## v1.0.0 - 2024-07-31
 
-Initial release of mskcc/neoantigenpipeline, created with the [nf-core](https://nf-co.re/) template.
+Initial release of mskcc/neoqual-nf, created with the [nf-core](https://nf-co.re/) template.
 
 ### `Added`
 

@@ -12,3 +12,5 @@ test_results/
 .nf-test/
 .nf-test.log
 .lineage/
+.nf-test/
+.nf-test.log

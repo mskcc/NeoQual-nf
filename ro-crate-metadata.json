@@ -22,8 +22,8 @@
             "@id": "./",
             "@type": "Dataset",
             "creativeWorkStatus": "Stable",
-            "datePublished": "2026-05-07T18:46:49+00:00",
-            "description": "# mskcc/neoantigenpipeline\n\n[![Open in GitHub Codespaces](https://img.shields.io/badge/Open_In_GitHub_Codespaces-black?labelColor=grey&logo=github)](https://github.com/codespaces/new/mskcc/neoantigenpipeline)\n[![GitHub Actions CI Status](https://github.com/mskcc/neoantigenpipeline/actions/workflows/nf-test.yml/badge.svg)](https://github.com/mskcc/neoantigenpipeline/actions/workflows/nf-test.yml)\n[![GitHub Actions Linting Status](https://github.com/mskcc/neoantigenpipeline/actions/workflows/linting.yml/badge.svg)](https://github.com/mskcc/neoantigenpipeline/actions/workflows/linting.yml)[![Cite with Zenodo](http://img.shields.io/badge/DOI-10.5281/zenodo.XXXXXXX-1073c8?labelColor=000000)](https://doi.org/10.5281/zenodo.XXXXXXX)\n[![nf-test](https://img.shields.io/badge/unit_tests-nf--test-337ab7.svg)](https://www.nf-test.com)\n\n[![Nextflow](https://img.shields.io/badge/version-%E2%89%A525.10.4-green?style=flat&logo=nextflow&logoColor=white&color=%230DC09D&link=https%3A%2F%2Fnextflow.io)](https://www.nextflow.io/)\n[![nf-core template version](https://img.shields.io/badge/nf--core_template-4.0.2-green?style=flat&logo=nfcore&logoColor=white&color=%2324B064&link=https%3A%2F%2Fnf-co.re)](https://github.com/nf-core/tools/releases/tag/4.0.2)\n[![run with conda](http://img.shields.io/badge/run%20with-conda-3EB049?labelColor=000000&logo=anaconda)](https://docs.conda.io/en/latest/)\n[![run with docker](https://img.shields.io/badge/run%20with-docker-0db7ed?labelColor=000000&logo=docker)](https://www.docker.com/)\n[![run with singularity](https://img.shields.io/badge/run%20with-singularity-1d355c.svg?labelColor=000000)](https://sylabs.io/docs/)\n[![Launch on Seqera Platform](https://img.shields.io/badge/Launch%20%F0%9F%9A%80-Seqera%20Platform-%234256e7)](https://cloud.seqera.io/launch?pipeline=https://github.com/mskcc/neoantigenpipeline)\n\n## Introduction\n\n**mskcc/neoantigenpipeline** is a bioinformatics pipeline that adapts Luksza et al.'s neoantigenEditing and fitness pipeline for usage by investigators in MSK. The pipeline curently supports working with TEMPO output mafs, Facets gene-level copy number calls, and Polysolver outputs. It outputs a json representation of the clonal structure of the tumor annotated with neoantigen burden, driver burden, and fitness of the clone. Also individual neoantigens are labeled with the quality of the neoantigen as described by Luksza et al.\n\n![Workflow Diagram](assets/workflow_diagram.png)\n\n1. Create phylogenetic trees using [PhyloWGS](https://genomebiology.biomedcentral.com/articles/10.1186/s13059-015-0602-8)\n2. Use [netMHCpan-4](https://services.healthtech.dtu.dk/services/NetMHCpan-4.1/) to calculate binding affinities\n3. Use [netMHCpanStab](https://services.healthtech.dtu.dk/services/NetMHCstabpan-1.0/) to calculate stability scores\n4. Use Luksza et al.'s neoantigen quality and fitness computations tool ([NeoantigenEditing](https://github.com/LukszaLab/NeoantigenEditing)) to evaluate peptides\n\n## Usage\n\n> [!NOTE]\n> If you are new to Nextflow and nf-core, please refer to [this page](https://nf-co.re/docs/get_started/environment_setup/overview) on how to set-up Nextflow. Make sure to [test your setup](https://nf-co.re/docs/get_started/run-your-first-pipeline) with `-profile test` before running the workflow on actual data.\n\nFirst, prepare a samplesheet with your input data that looks as follows:\n\n`samplesheet.csv`:\n\n```csv\nsample,maf,facets_hisens_cncf,hla_file\ntumor_normal,temp_test_somatic_unfiltered.maf,facets_hisens.cncf.txt,winners.hla.txt\ntumor_normal2,temp_test_somatic_unfiltered.maf,facets_hisens.cncf.txt,winners.hla.txt\n```\n\nNow, you can run the pipeline using:\n\n```bash\nnextflow run mskcc/neoantigenpipeline \\\n   -profile prod,<docker/singularity> \\\n   --input samplesheet.csv \\\n   --outdir <OUTDIR>\n```\n\n> [!tip]\n> If you are running the pipeline on the MKSCC IRIS cluster you can use `-profile iris,prod`\n\n> [!WARNING]\n> Please provide pipeline parameters via the CLI or Nextflow `-params-file` option. Custom config files including those provided by the `-c` Nextflow option can be used to provide any configuration _**except for parameters**_; see [docs](https://nf-co.re/docs/running/run-pipelines#using-parameter-files).\n\n## Credits\n\nWe thank the following people for their extensive assistance in the development of this pipeline:\n\n- Nikhil ([@nikhil](https://github.com/nikhil))\n- John ([@johnoooh](https://github.com/johnoooh))\n- Alex ([@pintoa1-mskcc](https://github.com/pintoa1-mskcc))\n- Martina ([@BradicM](https://github.com/BradicM))\n- Allison ([@arichards2564](https://github.com/arichards2564))\n\n## Contributions and Support\n\nIf you would like to contribute to this pipeline, please see the [contributing guidelines](docs/CONTRIBUTING.md).\n\n## Citations\n\n- Deshwar, A. G., Vembu, S., Yung, C. K., Jang, G. H., Stein, L., & Morris, Q. (2015). PhyloWGS: reconstructing subclonal composition and evolution from whole-genome sequencing of tumors. Genome biology, 16(1), 35. https://doi.org/10.1186/s13059-015-0602-8\n- Jurtz, V., Paul, S., Andreatta, M., Marcatili, P., Peters, B., & Nielsen, M. (2017). NetMHCpan-4.0: Improved Peptide-MHC Class I Interaction Predictions Integrating Eluted Ligand and Peptide Binding Affinity Data. Journal of immunology (Baltimore, Md. : 1950), 199(9), 3360\u20133368. https://doi.org/10.4049/jimmunol.1700893\n- \u0141uksza, M., Sethna, Z.M., Rojas, L.A. et al. Neoantigen quality predicts immunoediting in survivors of pancreatic cancer. Nature 606, 389\u2013395 (2022). https://doi.org/10.1038/s41586-022-04735-9\n- Rasmussen, M., Fenoy, E., Harndahl, M., Kristensen, A. B., Nielsen, I. K., Nielsen, M., & Buus, S. (2016). Pan-Specific Prediction of Peptide-MHC Class I Complex Stability, a Correlate of T Cell Immunogenicity. Journal of immunology (Baltimore, Md. : 1950), 197(4), 1517\u20131524. https://doi.org/10.4049/jimmunol.1600582\n\nAn extensive list of references for the tools used by the pipeline can be found in the [`CITATIONS.md`](CITATIONS.md) file.\n\nThis pipeline uses code and infrastructure developed and maintained by the [nf-core](https://nf-co.re) community, reused here under the [MIT license](https://github.com/nf-core/tools/blob/main/LICENSE).\n\n> **The nf-core framework for community-curated bioinformatics pipelines.**\n>\n> Philip Ewels, Alexander Peltzer, Sven Fillinger, Harshil Patel, Johannes Alneberg, Andreas Wilm, Maxime Ulysse Garcia, Paolo Di Tommaso & Sven Nahnsen.\n>\n> _Nat Biotechnol._ 2020 Feb 13. doi: [10.1038/s41587-020-0439-x](https://dx.doi.org/10.1038/s41587-020-0439-x).\n",
+            "datePublished": "2026-12-22T18:11:10+00:00",
+            "description": "# mskcc/neoqual-nf\n\n[![Open in GitHub Codespaces](https://img.shields.io/badge/Open_In_GitHub_Codespaces-black?labelColor=grey&logo=github)](https://github.com/codespaces/new/mskcc/neoqual-nf)\n[![GitHub Actions CI Status](https://github.com/mskcc/neoqual-nf/actions/workflows/nf-test.yml/badge.svg)](https://github.com/mskcc/neoqual-nf/actions/workflows/nf-test.yml)\n[![GitHub Actions Linting Status](https://github.com/mskcc/neoqual-nf/actions/workflows/linting.yml/badge.svg)](https://github.com/mskcc/neoqual-nf/actions/workflows/linting.yml)[![Cite with Zenodo](http://img.shields.io/badge/DOI-10.5281/zenodo.XXXXXXX-1073c8?labelColor=000000)](https://doi.org/10.5281/zenodo.XXXXXXX)\n[![nf-test](https://img.shields.io/badge/unit_tests-nf--test-337ab7.svg)](https://www.nf-test.com)\n\n[![Nextflow](https://img.shields.io/badge/version-%E2%89%A525.10.4-green?style=flat&logo=nextflow&logoColor=white&color=%230DC09D&link=https%3A%2F%2Fnextflow.io)](https://www.nextflow.io/)\n[![nf-core template version](https://img.shields.io/badge/nf--core_template-4.2.2-green?style=flat&logo=nfcore&logoColor=white&color=%2324B064&link=https%3A%2F%2Fnf-co.re)](https://github.com/nf-core/tools/releases/tag/4.2.2)\n[![run with conda](http://img.shields.io/badge/run%20with-conda-3EB049?labelColor=000000&logo=anaconda)](https://docs.conda.io/en/latest/)\n[![run with docker](https://img.shields.io/badge/run%20with-docker-0db7ed?labelColor=000000&logo=docker)](https://www.docker.com/)\n[![run with singularity](https://img.shields.io/badge/run%20with-singularity-1d355c.svg?labelColor=000000)](https://sylabs.io/docs/)\n[![Launch on Seqera Platform](https://img.shields.io/badge/Launch%20%F0%9F%9A%80-Seqera%20Platform-%234256e7)](https://cloud.seqera.io/launch?pipeline=https://github.com/mskcc/NeoQual-nf)\n\n## Introduction\n\n**mskcc/neoqual-nf** is a bioinformatics pipeline that adapts Luksza et al.'s neoantigenEditing and fitness pipeline for usage by investigators in MSK. The pipeline curently supports working with TEMPO output mafs, Facets gene-level copy number calls, and Polysolver outputs. It outputs a json representation of the clonal structure of the tumor annotated with neoantigen burden, driver burden, and fitness of the clone. Also individual neoantigens are labeled with the quality of the neoantigen as described by Luksza et al.\n\n![Workflow Diagram](assets/workflow_diagram.png)\n\n1. Create phylogenetic trees using [PhyloWGS](https://genomebiology.biomedcentral.com/articles/10.1186/s13059-015-0602-8)\n2. Use [netMHCpan-4](https://services.healthtech.dtu.dk/services/NetMHCpan-4.1/) to calculate binding affinities\n3. Use [netMHCpanStab](https://services.healthtech.dtu.dk/services/NetMHCstabpan-1.0/) to calculate stability scores\n4. Use Luksza et al.'s neoantigen quality and fitness computations tool ([NeoantigenEditing](https://github.com/LukszaLab/NeoantigenEditing)) to evaluate peptides\n\n## Usage\n\n> [!NOTE]\n> If you are new to Nextflow and nf-core, please refer to [this page](https://nf-co.re/docs/get_started/environment_setup/overview) on how to set-up Nextflow. Make sure to [test your setup](https://nf-co.re/docs/get_started/run-your-first-pipeline) with `-profile test` before running the workflow on actual data.\n\nFirst, prepare a samplesheet with your input data that looks as follows:\n\n`samplesheet.csv`:\n\n```csv\nsample,maf,facets_hisens_cncf,hla_file\ntumor_normal,temp_test_somatic_unfiltered.maf,facets_hisens.cncf.txt,winners.hla.txt\ntumor_normal2,temp_test_somatic_unfiltered.maf,facets_hisens.cncf.txt,winners.hla.txt\n```\n\nNow, you can run the pipeline using:\n\n```bash\nnextflow run mskcc/neoqual-nf \\\n   -profile prod,<docker/singularity> \\\n   --input samplesheet.csv \\\n   --outdir <OUTDIR>\n```\n\n> [!tip]\n> If you are running the pipeline on the MKSCC IRIS cluster you can use `-profile iris,prod`\n\n> [!WARNING]\n> Please provide pipeline parameters via the CLI or Nextflow `-params-file` option. Custom config files including those provided by the `-c` Nextflow option can be used to provide any configuration _**except for parameters**_; see [docs](https://nf-co.re/docs/running/run-pipelines#using-parameter-files).\n\n## Credits\n\nWe thank the following people for their extensive assistance in the development of this pipeline:\n\n- Nikhil ([@nikhil](https://github.com/nikhil))\n- John ([@johnoooh](https://github.com/johnoooh))\n- Alex ([@pintoa1-mskcc](https://github.com/pintoa1-mskcc))\n- Martina ([@BradicM](https://github.com/BradicM))\n- Allison ([@arichards2564](https://github.com/arichards2564))\n\n## Contributions and Support\n\nIf you would like to contribute to this pipeline, please see the [contributing guidelines](docs/CONTRIBUTING.md).\n\n## Citations\n\n- Deshwar, A. G., Vembu, S., Yung, C. K., Jang, G. H., Stein, L., & Morris, Q. (2015). PhyloWGS: reconstructing subclonal composition and evolution from whole-genome sequencing of tumors. Genome biology, 16(1), 35. https://doi.org/10.1186/s13059-015-0602-8\n- Jurtz, V., Paul, S., Andreatta, M., Marcatili, P., Peters, B., & Nielsen, M. (2017). NetMHCpan-4.0: Improved Peptide-MHC Class I Interaction Predictions Integrating Eluted Ligand and Peptide Binding Affinity Data. Journal of immunology (Baltimore, Md. : 1950), 199(9), 3360\u20133368. https://doi.org/10.4049/jimmunol.1700893\n- \u0141uksza, M., Sethna, Z.M., Rojas, L.A. et al. Neoantigen quality predicts immunoediting in survivors of pancreatic cancer. Nature 606, 389\u2013395 (2022). https://doi.org/10.1038/s41586-022-04735-9\n- Rasmussen, M., Fenoy, E., Harndahl, M., Kristensen, A. B., Nielsen, I. K., Nielsen, M., & Buus, S. (2016). Pan-Specific Prediction of Peptide-MHC Class I Complex Stability, a Correlate of T Cell Immunogenicity. Journal of immunology (Baltimore, Md. : 1950), 197(4), 1517\u20131524. https://doi.org/10.4049/jimmunol.1600582\n\nAn extensive list of references for the tools used by the pipeline can be found in the [`CITATIONS.md`](CITATIONS.md) file.\n\nThis pipeline uses code and infrastructure developed and maintained by the [nf-core](https://nf-co.re) community, reused here under the [MIT license](https://github.com/nf-core/tools/blob/main/LICENSE).\n\n> **The nf-core framework for community-curated bioinformatics pipelines.**\n>\n> Philip Ewels, Alexander Peltzer, Sven Fillinger, Harshil Patel, Johannes Alneberg, Andreas Wilm, Maxime Ulysse Garcia, Paolo Di Tommaso & Sven Nahnsen.\n>\n> _Nat Biotechnol._ 2020 Feb 13. doi: [10.1038/s41587-020-0439-x](https://dx.doi.org/10.1038/s41587-020-0439-x).\n",
             "hasPart": [
                 {
                     "@id": "main.nf"
@@ -38,7 +38,13 @@
                     "@id": "docs/"
                 },
                 {
+                    "@id": "docs/images/"
+                },
+                {
                     "@id": "modules/"
+                },
+                {
+                    "@id": "modules/local/"
                 },
                 {
                     "@id": "modules/nf-core/"
@@ -84,19 +90,22 @@
                 },
                 {
                     "@id": ".prettierignore"
+                },
+                {
+                    "@id": ".prettierrc"
                 }
             ],
-            "isBasedOn": "https://github.com/mskcc/neoantigenpipeline",
+            "isBasedOn": "https://github.com/mskcc/neoqual-nf",
             "license": "MIT",
             "mainEntity": {
                 "@id": "main.nf"
             },
             "mentions": [
                 {
-                    "@id": "#68e5e368-a6d7-4f3a-a578-0f9930b8d1c0"
+                    "@id": "#b8e883fe-d61c-493a-af82-5cc746663768"
                 }
             ],
-            "name": "mskcc/neoantigenpipeline"
+            "name": "mskcc/neoqual-nf"
         },
         {
             "@id": "ro-crate-metadata.json",
@@ -120,13 +129,24 @@
                 "SoftwareSourceCode",
                 "ComputationalWorkflow"
             ],
+            "author": [
+                {
+                    "@id": "https://orcid.org/0000-0003-4859-1391"
+                }
+            ],
             "contributor": [
                 {
-                    "@id": "#6715e373-0ce2-47a6-9259-057681d21cbb"
+                    "@id": "#8cc5b3c8-d952-4bdd-b1d7-5f5a5a768c1f"
+                },
+                {
+                    "@id": "#6ec21ede-f7d2-4afb-b670-5527906c8f81"
+                },
+                {
+                    "@id": "#0610a582-b74d-4591-a60b-d34dc486ba96"
                 }
             ],
             "dateCreated": "",
-            "dateModified": "2026-05-07T14:46:49Z",
+            "dateModified": "2026-12-22T13:11:10Z",
             "dct:conformsTo": "https://bioschemas.org/profiles/ComputationalWorkflow/1.0-RELEASE/",
             "keywords": [
                 "nf-core",
@@ -135,8 +155,13 @@
             "license": [
                 "MIT"
             ],
+            "maintainer": [
+                {
+                    "@id": "https://orcid.org/0000-0003-4578-0218"
+                }
+            ],
             "name": [
-                "mskcc/neoantigenpipeline"
+                "mskcc/neoqual-nf"
             ],
             "programmingLanguage": {
                 "@id": "https://w3id.org/workflowhub/workflow-ro-crate#nextflow"
@@ -145,11 +170,11 @@
                 "@id": "https://nf-co.re/"
             },
             "url": [
-                "https://github.com/mskcc/neoantigenpipeline",
-                "https://nf-co.re/mskcc/neoantigenpipeline/1.0.0/"
+                "https://github.com/mskcc/neoqual-nf",
+                "https://nf-co.re/mskcc/neoqual-nf/2.0.0/"
             ],
             "version": [
-                "1.0.0"
+                "2.0.0"
             ]
         },
         {
@@ -165,23 +190,23 @@
             "version": "!>=25.10.4"
         },
         {
-            "@id": "#68e5e368-a6d7-4f3a-a578-0f9930b8d1c0",
+            "@id": "#b8e883fe-d61c-493a-af82-5cc746663768",
             "@type": "TestSuite",
             "instance": [
                 {
-                    "@id": "#840a39cd-8e08-433b-afc1-51fa6c378e1e"
+                    "@id": "#337890f8-9eb1-4c23-98ae-3c9453a27d2f"
                 }
             ],
             "mainEntity": {
                 "@id": "main.nf"
             },
-            "name": "Test suite for mskcc/neoantigenpipeline"
+            "name": "Test suite for mskcc/neoqual-nf"
         },
         {
-            "@id": "#840a39cd-8e08-433b-afc1-51fa6c378e1e",
+            "@id": "#337890f8-9eb1-4c23-98ae-3c9453a27d2f",
             "@type": "TestInstance",
-            "name": "GitHub Actions workflow for testing mskcc/neoantigenpipeline",
-            "resource": "repos/mskcc/neoantigenpipeline/actions/workflows/nf-test.yml",
+            "name": "GitHub Actions workflow for testing mskcc/neoqual-nf",
+            "resource": "repos/mskcc/neoqual-nf/actions/workflows/nf-test.yml",
             "runsOn": {
                 "@id": "https://w3id.org/ro/terms/test#GithubService"
             },
@@ -211,9 +236,19 @@
             "description": "Markdown files for documenting the pipeline"
         },
         {
+            "@id": "docs/images/",
+            "@type": "Dataset",
+            "description": "Images for the documentation files"
+        },
+        {
             "@id": "modules/",
             "@type": "Dataset",
             "description": "Modules used by the pipeline"
+        },
+        {
+            "@id": "modules/local/",
+            "@type": "Dataset",
+            "description": "Pipeline-specific modules"
         },
         {
             "@id": "modules/nf-core/",
@@ -291,16 +326,52 @@
             "description": "Ignore file for prettier"
         },
         {
+            "@id": ".prettierrc",
+            "@type": "File",
+            "description": "Configuration file for prettier"
+        },
+        {
             "@id": "https://nf-co.re/",
             "@type": "Organization",
             "name": "nf-core",
             "url": "https://nf-co.re/"
         },
         {
-            "@id": "#6715e373-0ce2-47a6-9259-057681d21cbb",
+            "@id": "https://orcid.org/0000-0003-4859-1391",
             "@type": "Person",
+            "affiliation": "MSKCC",
             "email": "nikhilkumar516@gmail.com",
-            "name": "Nikhil Kumar"
+            "name": "Nikhil Kumar",
+            "url": "https://github.com/nikhil"
+        },
+        {
+            "@id": "https://orcid.org/0000-0003-4578-0218",
+            "@type": "Person",
+            "affiliation": "MSKCC",
+            "email": "65687576+johnoooh@users.noreply.github.com",
+            "name": "John Orgera",
+            "url": "https://github.com/johnoooh"
+        },
+        {
+            "@id": "#8cc5b3c8-d952-4bdd-b1d7-5f5a5a768c1f",
+            "@type": "Person",
+            "affiliation": "MSKCC",
+            "name": "Alex Dymun",
+            "url": "https://github.com/pintoa1-mskcc"
+        },
+        {
+            "@id": "#6ec21ede-f7d2-4afb-b670-5527906c8f81",
+            "@type": "Person",
+            "affiliation": "MSKCC",
+            "name": "Martina Bradic",
+            "url": "https://github.com/BradicM"
+        },
+        {
+            "@id": "#0610a582-b74d-4591-a60b-d34dc486ba96",
+            "@type": "Person",
+            "affiliation": "MSKCC",
+            "name": "Allison Richards",
+            "url": "https://github.com/arichards2564"
         }
     ]
 }
