@@ -85,6 +85,12 @@
                     "description": "Maximum Kd (nM) for a neoantigen to be eligible for clone-level fitness scoring (--kd_cutoff_fitness). Distinct from kd_cutoff, which filters weak binders earlier at NEOANTIGENUTILS_NEOANTIGENINPUT.",
                     "fa_icon": "fas fa-calculator"
                 },
+                "peptide_lengths": {
+                    "type": ["string", "integer"],
+                    "default": "9",
+                    "description": "Peptide length(s) to generate, passed to generateMutFasta.py as --peptide_lengths.",
+                    "fa_icon": "fas fa-ruler-horizontal"
+                },
                 "run_phylowgs": {
                     "type": "boolean",
                     "default": true,
