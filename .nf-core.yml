@@ -15,6 +15,7 @@ lint:
     - docs/images/nf-core-neoqual-nf_logo_light.png
     - docs/images/nf-core-neoqual-nf_logo_dark.png
     - .github/ISSUE_TEMPLATE/bug_report.yml
+    - .github/workflows/branch.yml
     - .github/workflows/download_pipeline.yml
     - .prettierignore
   included_configs: false
